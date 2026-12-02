@@ -121,6 +121,9 @@ Verdict: ✅ worth it · ⚠️ worth it with the change noted · 💤 fine but 
   exactly what is copied, since entries can hold API keys; never log them — later — #41
 - ⚠️ **Same cards on every PC** through a sync folder (OneDrive / Google Drive); sign-ins never travel — later — #42 —
   `ideas/sync.md`
+- ⚠️ **Antigravity tab**: provider toggles (Claude / Antigravity), the look follows the provider, one card per Google
+  account, and a button that changes the account `agy` uses; blocked until Antigravity can keep one sign-in per profile —
+  later — #61 — `ideas/antigravity.md`
 - 💤 Open several accounts at once / groups (heavy on memory, rarely needed), search box, compact list view
 - 💤 Automatic account photo (only if Claude desktop ever exposes one)
 
