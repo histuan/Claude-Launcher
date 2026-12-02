@@ -116,6 +116,8 @@ it where to keep its own data, and the app signs in and talks to Google by itsel
 Write the results into this file. If both paths fail, the tab still ships with the official sign-out and sign-in.
 
 ## Path 2: one active account, the others kept signed in
+Plan B only. If path 1 passes Step 0, only path 1 is built. Path 2 is built if path 1 fails on this PC, or later if
+an Antigravity update breaks path 1, so the tab keeps working.
 - Only one Antigravity account runs at a time. Switching closes the app, `language_server.exe` and `agy.exe` first,
   then puts the chosen card's saved sign-in into the shared `gemini:antigravity` entry. App and CLI switch together,
   since they share it.
