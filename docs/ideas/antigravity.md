@@ -1,9 +1,17 @@
 # Antigravity tab (second provider) - idea, later (#61)
 
-Verdict (2026-12-01, revised the same night): test first, on the PC, with shortcuts and no launcher code (see
-"Step 0"). If two Google accounts can run side by side and survive a restart and an update, the tab is worth
-building; if not, drop the multi-account part. Building it in the launcher waits for the Tauri go/no-go decision.
-The cheap part that helps now is designing the Claude Desktop adapter (R1 in the F14 plan) so a second provider fits.
+Verdict (2026-12-01, revised the same night): test first on the PC, with no launcher code (see "Step 0"). The tab is
+worth building either way: several Antigravity windows at once is the ideal, one account at a time with the others
+kept signed in is enough. Building it in the launcher waits for the Tauri go/no-go decision. The cheap part that
+helps now is designing the Claude Desktop adapter (R1 in the F14 plan) so a second provider fits.
+
+## Decisions (2026-12-01)
+- Everything runs under one Windows user. Family members share that user, each with their own card and Google
+  account. Separate Windows users are not an option.
+- Several Antigravity windows open at once is the ideal, not a requirement. If it does not work, the tab ships with
+  one active account at a time and the others kept signed in.
+- The CLI (`agy`) uses one account at a time; a button picks which.
+- No spare test account: the tests run on the real accounts.
 
 ## Goal
 Two separate parts:
@@ -86,56 +94,52 @@ it where to keep its own data, and the app signs in and talks to Google by itsel
   ([196609](https://discuss.ai.google.dev/t/bug-gemini-4-argon-shows-0-weekly-quota-on-a-separate-paid-google-ai-pro-account-with-virtually-no-antigravity-usage/196609)).
 - None of this is in Google's docs; Step 0 measures it.
 
-## Step 0: test on the PC (no launcher code)
-1. Install Antigravity 2.x. Sign in with account A the normal way. `cmdkey /list` (target names only): note
-   whether `gemini:antigravity` appears.
-2. Copy the shortcut, add `--user-data-dir="%APPDATA%\Antigravity-B"`, open it. Expected: a second window already
-   signed in as A (confirms the shared login on this PC).
-3. A `.cmd` file that sets the file-storage variable for profile B (try `SSH_CONNECTION` first, then
-   `WSL_INTEROP=1` with `HOME`/`USERPROFILE` set to a profile folder) and starts `Antigravity.exe` with the B folder.
-   Sign in as B.
-4. Pass criteria, all needed: A and B open at the same time with different accounts; both still right after closing
-   and reopening; after a reboot; after the next Antigravity update; the default window (A) never changes account;
-   git and ssh still work inside B's agent.
-5. Family quota: use account A for a while, then read B's quota in B's window.
-6. Part B check: in a terminal with B's variables, does `agy` start as B while a plain terminal stays A?
+## Facts on the PC (2026-12-01, read-only probe: names, versions, sizes)
+- App 2.37.0 at `%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe`, `resources\bin\language_server.exe` beside it.
+- `agy.exe` at `%LOCALAPPDATA%\agy\bin\`.
+- Data: `%APPDATA%\Antigravity` (Electron profile, plus a `credential-user-scope` file) and `~\.gemini`
+  (`antigravity`, `antigravity-cli`, `config`, `sandbox`).
+- One Credential Manager entry `LegacyGeneric:target=gemini:antigravity`, user `antigravity`: the single slot.
 
-Write the results into this file. If step 4 fails, the multi-account part is dropped; the provider look and the
-"one active account" version below can still be considered.
+## Step 0: tests on the PC (no launcher code), in this order
+1. Quota. Sign in with the official sign-out/sign-in: use account A until its quota drops, then sign in as B (same
+   family group) and read B's quota. Result decides whether family accounts give separate quota or one shared pool.
+2. Several windows (path 1). A second shortcut with `--user-data-dir="%APPDATA%\Antigravity-B"` (expected: opens
+   already as A, confirming the single slot), then a `.cmd` that also sets the file-storage variable (try
+   `SSH_CONNECTION` first, then `WSL_INTEROP=1` with `HOME`/`USERPROFILE` set to a profile folder) and sign in as B.
+   Pass: A and B open at the same time with different accounts, still right after reopening, a reboot and the next
+   Antigravity update; window A never changes account; git and ssh work inside B's agent.
+3. One at a time, others kept (path 2), only if step 2 fails. With Antigravity and `agy` fully closed, copy the
+   `gemini:antigravity` entry to a per-card entry, sign in as B, then put A's copy back. Pass: A opens without a
+   sign-in prompt and shows A; repeat A to B to A several times, then after a reboot and an update.
 
-## If Step 0 fails: one active account, the others kept signed in
-Most of the time one account at a time is enough, so this version still covers the main use: one person with several
-accounts, or several people sharing one PC, each with their own card.
+Write the results into this file. If both paths fail, the tab still ships with the official sign-out and sign-in.
+
+## Path 2: one active account, the others kept signed in
 - Only one Antigravity account runs at a time. Switching closes the app, `language_server.exe` and `agy.exe` first,
-  then makes the chosen card's sign-in the active one. App and CLI switch together, since they share it.
-- Keeping the other accounts signed in means putting each card's saved sign-in back into the shared
-  `gemini:antigravity` entry on every switch. The copy is an opaque blob moved with the Windows credential API
-  (CredRead/CredWrite), stored as a separate Credential Manager entry per card, never decoded or logged. The Claude
-  sign-in flow already stashes and restores profile folders without reading them; this is the same idea.
-- Test it as Step 0b with a spare Google account, not the paid one: switch A to B to A twenty times, reopen, reboot,
-  update; each switch must open without a sign-in prompt and Antigravity must show the card's account.
-- Risk: this is the closest thing to what the account managers do (they also add automatic rotation and proxies,
-  which we never do), and the forum answer of 2026-10-19 asks for switching through the official sign-in. If the
-  spare account is flagged, drop the swap.
-- Without the swap: "Use this account" runs the official sign-out and sign-in with a banner "Choose <e-mail> in the
-  browser".
-- Family members sharing one Windows user can open each other's cards and see each other's project files. A Windows
-  user per person isolates more; the README should say so. Google requires family members to be 18+ for these AI
-  features (forum thread 115617).
+  then puts the chosen card's saved sign-in into the shared `gemini:antigravity` entry. App and CLI switch together,
+  since they share it.
+- The saved copy is an opaque blob moved with the Windows credential API (CredRead/CredWrite) and stored as a
+  separate Credential Manager entry per card, never decoded or logged. The Claude sign-in flow already stashes and
+  restores profile folders without reading them; this is the same idea.
+- Before each switch, save the active entry back to its card, so a sign-in Google refreshed while the app ran is
+  not lost.
+- Risk accepted: this is the closest thing to what the account managers do. They also add automatic rotation and
+  proxies, which the launcher never does. Switching only happens on a click.
+- Family members on one Windows user can open each other's cards and see each other's project files; the tab says so
+  once. Google requires family members to be 18+ for these AI features (forum thread 115617).
 
 ## Part B: the CLI account
-- If Step 0 item 6 passes: the launcher writes one small script per card (for example `agy-work.cmd`) that sets that
-  card's variables and runs `agy`. Choosing the account for the CLI means running that card's script; no shared
-  entry is rewritten, and a plain `agy` keeps the default account. Same idea as #40 (Claude Code profiles with
+- One account at a time. A button (or a card menu item) picks which account `agy` uses.
+- With path 2 this is the same switch as the app. With path 1, the launcher writes one small script per card (for
+  example `agy-work.cmd`) that sets that card's variables and runs `agy`; same idea as #40 (Claude Code profiles with
   `CLAUDE_CONFIG_DIR`).
-- If it fails: the only way is the official sign-out and sign-in, which changes the app's account too.
 - Delegating from Claude Code to `agy` stays unsettled (see "Terms of service"); ask for an official answer that
   names the exact flow, or use a Gemini API key for delegated work.
-
 ## Rules for this tab
 - Never decode, log or send a sign-in anywhere: not the Credential Manager entry, not `state.vscdb`, not the token
   files inside profiles. Logs and diagnostics hold names, sizes and types only, as on the Claude side. The one copy
-  allowed is the Step 0b swap above.
+  allowed is the path 2 swap above.
 - Environment variables are allowed only to tell the official app or `agy` where to keep its own sign-in.
 - Never switch accounts by itself (on low quota, on a schedule, on error). Every switch is a click.
 - No local API proxy, no MCP bridge to Antigravity models, no quota pooling.
@@ -160,7 +164,7 @@ accounts, or several people sharing one PC, each with their own card.
 ## When to do what
 | When | What | Cost |
 |---|---|---|
-| Now | Step 0 on the PC | One evening |
+| Now | Step 0 on the PC (quota first) | One evening |
 | R1 (Claude Desktop adapter, after 1.0.2) | Design the adapter interface so a second provider fits: launch, close, sign-in flow, version detection, profile location. No Antigravity code. | Part of R1 |
 | Phase 9 (1.2.0) | Theme presets become the base of the provider look | Part of Phase 9 |
 | Tauri step 0 (spike) | Go/no-go for Rust | Already planned |
