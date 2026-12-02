@@ -103,10 +103,25 @@ it where to keep its own data, and the app signs in and talks to Google by itsel
 Write the results into this file. If step 4 fails, the multi-account part is dropped; the provider look and the
 "one active account" version below can still be considered.
 
-## Version if Step 0 fails: one active account
-- Cards are labels: name, e-mail typed by the user, photo. One card is marked active.
-- "Use this account" closes Antigravity (app, `language_server.exe`, `agy.exe`), runs the official sign-out and
-  sign-in, with a banner "Choose <e-mail> in the browser". The user confirms the account afterwards.
+## If Step 0 fails: one active account, the others kept signed in
+Most of the time one account at a time is enough, so this version still covers the main use: one person with several
+accounts, or several people sharing one PC, each with their own card.
+- Only one Antigravity account runs at a time. Switching closes the app, `language_server.exe` and `agy.exe` first,
+  then makes the chosen card's sign-in the active one. App and CLI switch together, since they share it.
+- Keeping the other accounts signed in means putting each card's saved sign-in back into the shared
+  `gemini:antigravity` entry on every switch. The copy is an opaque blob moved with the Windows credential API
+  (CredRead/CredWrite), stored as a separate Credential Manager entry per card, never decoded or logged. The Claude
+  sign-in flow already stashes and restores profile folders without reading them; this is the same idea.
+- Test it as Step 0b with a spare Google account, not the paid one: switch A to B to A twenty times, reopen, reboot,
+  update; each switch must open without a sign-in prompt and Antigravity must show the card's account.
+- Risk: this is the closest thing to what the account managers do (they also add automatic rotation and proxies,
+  which we never do), and the forum answer of 2026-10-19 asks for switching through the official sign-in. If the
+  spare account is flagged, drop the swap.
+- Without the swap: "Use this account" runs the official sign-out and sign-in with a banner "Choose <e-mail> in the
+  browser".
+- Family members sharing one Windows user can open each other's cards and see each other's project files. A Windows
+  user per person isolates more; the README should say so. Google requires family members to be 18+ for these AI
+  features (forum thread 115617).
 
 ## Part B: the CLI account
 - If Step 0 item 6 passes: the launcher writes one small script per card (for example `agy-work.cmd`) that sets that
@@ -118,8 +133,9 @@ Write the results into this file. If step 4 fails, the multi-account part is dro
   names the exact flow, or use a Gemini API key for delegated work.
 
 ## Rules for this tab
-- Never read, copy, decode or write tokens: not the Credential Manager entry, not `state.vscdb`, not the token files
-  inside profiles. Names, sizes and types only, as on the Claude side.
+- Never decode, log or send a sign-in anywhere: not the Credential Manager entry, not `state.vscdb`, not the token
+  files inside profiles. Logs and diagnostics hold names, sizes and types only, as on the Claude side. The one copy
+  allowed is the Step 0b swap above.
 - Environment variables are allowed only to tell the official app or `agy` where to keep its own sign-in.
 - Never switch accounts by itself (on low quota, on a schedule, on error). Every switch is a click.
 - No local API proxy, no MCP bridge to Antigravity models, no quota pooling.
