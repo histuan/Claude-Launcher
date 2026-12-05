@@ -186,8 +186,30 @@ an Antigravity update breaks path 1, so the tab keeps working.
 
 ## Name
 With a Google side the launcher is no longer Claude-only, and "for Claude" stops describing it. A new name must not
-contain either company's mark. The name is open; what a rename touches is not:
+contain either company's mark.
 
+**Chosen (2026-12-05): Multi-Account Launcher for AI Apps.** "Multi-Account Launcher" stays, so current users see
+almost the same name; "for AI Apps" replaces "for Claude". The repository description names the apps ("for Claude,
+Gemini and Antigravity") so searches still find it. Rename before the LinkedIn post and the SignPath application.
+Names with "Multi-<app>" or "Switcher" were left out: many tools already use them (see "Similar tools").
+
+### Similar tools (2026-12-05)
+| Tool | Apps | Platform | Form |
+|---|---|---|---|
+| Multi Instance for Claude Desktop | Claude | Windows (Microsoft Store, free) | GUI |
+| Claude Accounts (v0.1.0, 2026-11-09) | Claude | Windows 11 | GUI, open source |
+| Zoltak-Dev/ai-multi-instance | Claude, Codex | Windows | Terminal menu, Python; snapshot sign-in |
+| vodongha/claude-desktop-clone | Claude | Windows | PowerShell + VBScript shortcuts |
+| Claude Sessions Pro | Claude | macOS, Windows | GUI, paid |
+| Multi-Claude, Claude Accounts (Mac), claude-fix, claude-multiprofile, Duplex | Claude (Duplex: any Electron app) | macOS | GUI or scripts |
+| JamesAlaHZS/antigravity-multi-launcher | Antigravity 2.0 and IDE, Codex / ChatGPT | Windows, macOS | GUI, Electron |
+| Antigravity Manager (Draculabo, lbjlaq) | Antigravity, Claude via proxy | Windows, macOS, Linux | GUI; token rotation and proxy |
+| aisw, AI Account Switcher, cc-switch | Claude Code, Codex, Gemini CLI | various | CLI tools |
+
+All Claude ones use the same mechanism (`--user-data-dir`). No tool found that puts Claude Desktop, the Gemini app
+and Antigravity accounts in one Windows GUI.
+
+What a rename touches:
 | What | Today | Risk | Rule |
 |---|---|---|---|
 | `build.appId` | `com.histuan.claude-launcher` | A new appId is a different app for Windows: second install side by side, the old one never updates | Never change it |
