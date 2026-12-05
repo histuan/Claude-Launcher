@@ -21,8 +21,8 @@ per profile, with no signing out and back in.
 - I decide, test on my PC, merge and publish.
 - Every task file starts with `ROUTE · model`: 1 = Neon directly; 2 = Claude Code; 3 = Claude Code hands the whole
   task to Neon (`agy -p`). The route follows the quota of the day: any agent can continue another one's task.
-- Neon effort: Low for docs and one-line CI; Medium for 1-2 files; High for features and audits (default); Extra only
-  for the sign-in core, hard diagnosis and reviews.
+- Neon effort: High by default (`gemini-4-neon-high`), for everything; Extra (`gemini-4-neon-xhigh`) for the sign-in
+  core, the other high-risk areas, hard diagnosis and reviews. Low and Medium are not used here.
 
 ## Tasks: issue + task folder
 
