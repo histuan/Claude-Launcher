@@ -93,8 +93,9 @@ Install the PR artifact (or 1.0.2 from the Releases page) over 1.0.1. Accounts, 
 3. **Receive memories.** ⋯ → **Receive memories from…** → pick an account → **Proceed** → paste any text → **Next**:
    step 2 shows no **Choose a file…** link. **Cancel** to leave.
 4. **Add account, then close the window at once** (title-bar X while the dialog still says "Closing Claude…" or
-   "Preparing…"): the launcher closes a moment later, by itself. Open it again: no recovery dialog, and Main opens
-   with its account as before.
+   "Preparing…"). Known issue in 1.0.2: the window stays until the start ends, then the launcher quits and the
+   sign-in window stays open; the next start shows the recovery dialog, and **Restore main profile** puts Main back.
+   Fix planned for 1.0.4.
 5. A normal **Add account** → sign in → the new card opens signed in, and Main is unchanged.
 
 Not covered by a PC step (tests with fakes only): the recovery after a launcher killed between the marker write and

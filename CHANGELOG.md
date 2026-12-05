@@ -8,9 +8,9 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
-## [1.0.2] - 2026-11-15
+## [1.0.2] - 2026-12-05
 
-Six fixes, no new features.
+Five fixes, no new features, and one known issue.
 
 ### Highlights
 
@@ -29,14 +29,18 @@ Six fixes, no new features.
   profile. With a marker that says the main profile was stashed and no stash on disk, the finish only restores, and
   **Continue sign-in** only restores. Before, a launcher that quit between the marker write and the stash left that
   state, and Continue treated the main profile as a new sign-in.
-- Sign-in: closing the window while a sign-in is starting waits for the start to end and then cancels it. Before, the
-  launcher could quit between the marker write and the stash.
 - Startup recovery: when the process query fails, the sign-in ends not active and the marker stays for the next
   start. Before, the flow stayed active after the error message, and the detection could still finish a sign-in on
   the main profile, also after **Restore**. A restore now runs with the detection off.
 - Remove account and Close and remove: the dialog opens with the focus on **Cancel** instead of the red button.
 - An element with the `hidden` attribute is never displayed (`[hidden] { display: none !important; }`).
   `#memories .text-link { display: block }` used to win over `.text-link[hidden]`.
+
+### Known issue
+
+- Closing the window while a sign-in is starting does not cancel the sign-in yet. The window stays open until the
+  start ends, then the launcher quits and leaves the sign-in window open, and the next start shows **A sign-in was
+  interrupted**. **Restore main profile** puts the main profile back. A fix is planned for 1.0.4.
 
 ### Changed
 
