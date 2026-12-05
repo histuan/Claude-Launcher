@@ -66,9 +66,13 @@ Read: `docs/ideas/resilience.md`, the Phase 7 summary.
 | 4 | Core bug-hunt findings 3 to 9 | 1.0.4 |
 | 5 | #59 (session ended inside Claude) and #60 (memories split) | 1.0.5 |
 | 6 | R1, the provider adapter (where a second provider plugs in), and the Tauri spike (F13 step 0: go or no-go) | none |
-| 7 | Google tab: provider switch, Gemini app, Antigravity accounts (#61, `docs/ideas/antigravity.md`) | Tauri go: 2.0.0 is the migration and 2.1.0 the Google tab. No-go: 1.1.0 in Electron |
+| 7 | Tauri go only: the migration, same features on the new engine, nothing else in that release | 1.1.0 |
+| 8 | Google tab: provider switch, Gemini app, Antigravity accounts (#61, `docs/ideas/antigravity.md`) | 1.2.0 (1.1.0 if Tauri is no-go) |
 
-Phases 8 to 15 follow step 7, each one minor version later than written below. The Tauri decision moved up from
+Phases 8 to 15 follow, each one or two minor versions later than written below. The migration is not a MAJOR bump:
+nothing changes for the person using the app except a smaller, faster launcher. 2.0.0 stays a deliberate
+choice for later, after the quality-of-life phases. The launch post and the demo videos use 1.0.5, the first
+version with the new name, the in-app changelog and no known visible bug (#59, #60). The Tauri decision moved up from
 "after 1.7" so that the migration, if it happens, comes before the feature phases add more Electron code to port.
 Personal use of Antigravity accounts does not wait for any of this: Step 0 of `docs/ideas/antigravity.md` runs
 with shortcuts.
