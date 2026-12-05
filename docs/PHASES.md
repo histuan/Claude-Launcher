@@ -71,8 +71,8 @@ Read: `docs/ideas/resilience.md`, the Phase 7 summary.
 
 Phases 8 to 15 follow, each one or two minor versions later than written below. The migration is not a MAJOR bump:
 nothing changes for the person using the app except a smaller, faster launcher. 2.0.0 stays a deliberate
-choice for later, after the quality-of-life phases. The launch post and the demo videos use 1.0.5, the first
-version with the new name, the in-app changelog and no known visible bug (#59, #60). The Tauri decision moved up from
+choice for later, after the quality-of-life phases. The launch post and the demo videos use 1.0.3, the first
+version with the new name and the in-app changelog; #59 and #60 are narrow cases and follow in 1.0.5. The Tauri decision moved up from
 "after 1.7" so that the migration, if it happens, comes before the feature phases add more Electron code to port.
 Personal use of Antigravity accounts does not wait for any of this: Step 0 of `docs/ideas/antigravity.md` runs
 with shortcuts.
