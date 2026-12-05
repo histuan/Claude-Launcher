@@ -16,11 +16,17 @@ per profile, with no signing out and back in.
 ## Who does what
 
 - Claude (planning chat): plans, researches, writes the task files, checks diffs and reports, keeps docs and issues.
-- Gemini Neon (Antigravity / `agy`): implements most tasks, investigations and audits.
-- Claude Code: the high-risk core when the task says so, reviews, and backup when Neon's quota runs out.
+- Gemini Neon (Antigravity / `agy`): implements most non-visual work (logic, main process, IPC, tests, CI,
+  scripts, docs drift), investigations and audits.
+- Claude Code: everything visual (new screens, dialogs, layout, styles, motion; use the `impeccable` skill), the
+  high-risk core when the task says so, reviews, and backup when Neon's quota runs out. A task with both logic and
+  a new screen is split in two task files: Neon does the logic and IPC first, Claude Code builds the screen on top.
 - I decide, test on my PC, merge and publish.
-- Every task file starts with `ROUTE · model`: 1 = Neon directly; 2 = Claude Code; 3 = Claude Code hands the whole
-  task to Neon (`agy -p`). The route follows the quota of the day: any agent can continue another one's task.
+- Every task file starts with `ROUTE · model`: 1 = Neon (opened by me in the Antigravity app, or started by the
+  planning chat with `agy -p`); 2 = Claude Code; 3 = Claude Code hands the whole task to Neon (`agy -p`). The
+  route follows the quota of the day: any agent can continue another one's task.
+- Order of truth when sources disagree: code and git > the task's `estado.md` and the INDICE > `docs/` > handoffs
+  > any app's memory.
 - Neon effort: High by default (`gemini-4-neon-high`), for everything; Extra (`gemini-4-neon-xhigh`) for the sign-in
   core, the other high-risk areas, hard diagnosis and reviews. Low and Medium are not used here.
 

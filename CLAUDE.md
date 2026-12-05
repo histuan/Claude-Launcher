@@ -22,5 +22,14 @@ The rules for every agent are in `AGENTS.md` (imported above). These lines apply
 ## Claude chats
 
 - Writing a task: `ficha.md` with `ROUTE · model` at the top, in the task folder on my PC (through the PC bridge).
+- Starting Neon yourself (route 1 from the chat): only after I say yes, only a whole task with a complete ficha,
+  one run at a time. Start it in the background on my PC through Desktop Commander:
+  `cd C:\codiguinhos\Github\Claude-Launcher; $env:Path += ";$env:LOCALAPPDATA\agy\bin"; $null | agy -p "Follow the task in .agents/tarefas/<task>/ (AGENTS.md)" --model gemini-4-neon-high --print-timeout 30m`
+  then end the turn; read `relatorio.md`, `estado.md`, `git diff --stat` and CI when I say it is done. In `-p` mode
+  anything that needs approval is denied silently: a task that writes `.github`, AGENTS.md or CLAUDE.md, or runs
+  `npm ci`, goes through the app instead. Prefer a short, fresh chat for dispatching (each check costs one turn).
+- Broad research that does not need web judgment: hand it to Neon (`agy -p` writing
+  `_rascunhos/pesquisa_<topic>.md`, not in git). Broad web research: write a briefing I paste into Gemini Deep
+  Research, ending with "Resumo para o Claude" (up to ~40 lines, with links); read only that summary when enough.
 - The planning chat checks the diff and the report before I merge, and keeps `docs/`, the issues and the Project
   handoff up to date.
