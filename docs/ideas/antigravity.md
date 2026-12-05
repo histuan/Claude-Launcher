@@ -1,4 +1,4 @@
-# Antigravity tab (second provider) - idea, later (#61)
+# Google tab: Antigravity accounts and the Gemini app - idea, later (#61)
 
 Verdict (2026-12-01, revised the same night): test first on the PC, with no launcher code (see "Step 0"). The tab is
 worth building either way: several Antigravity windows at once is the ideal, one account at a time with the others
@@ -14,16 +14,47 @@ helps now is designing the Claude Desktop adapter (R1 in the F14 plan) so a seco
 - No spare test account: the tests run on the real accounts.
 
 ## Goal
-Two separate parts:
 
-**Part A (the feature).** A row of provider toggles at the top of the launcher (Claude, Antigravity). Each toggle
-shows that provider's cards. Switching the toggle also switches the look: background, colours and fonts follow the
-provider's own apps (Antigravity: darker tones, a Google-like typeface). Inside the Antigravity tab the launcher does
-the same job it does for Claude: one card per Google account, several Antigravity windows open at once, each signed
-in to its own account.
+### Provider switch (top right)
+A two-position switch: the Claude logo on one side, the Gemini spark on the other. The selected side is in full
+colour on a lit pill; the other side is greyscale. Clicking the other side slides the pill across (about 200 ms;
+no animation with reduced motion) and the whole window changes look: background, colours and typeface follow the
+selected provider. Claude keeps the current warm theme; Google gets darker tones and a Google-like typeface, with
+the Gemini spark in its own colours.
 
-**Part B (a bonus, optional).** Choose which Google account the Antigravity CLI (`agy`) uses, for example before
-Claude Code hands a task to `agy`. Part A ships without it.
+```
+ +----------------------------------+
+ | [ (C) Claude ]    * Gemini       |   Claude selected: lit pill, colour logo
+ +----------------------------------+   Gemini: greyscale
+ |   Claude    [ * Gemini (colour) ]|   after the click: the pill slides right,
+ +----------------------------------+   the window takes the Google look
+```
+
+- Built as one radio group: arrow keys move, Enter/Space select, visible focus ring, each side labelled for
+  screen readers.
+- Pill moved with a CSS transform; inactive logo with `filter: grayscale(1)` and lower opacity; the window look is a
+  Phase 9 theme preset per provider, so the contrast test covers it.
+- Logos only identify the provider inside the switch, following each company's brand guidelines (check both before
+  shipping); neither becomes the launcher's own icon.
+
+### Google side (part A)
+- **Gemini app** (the Windows chat app): a button that opens it. One card per account later, if Step 0 item 4 shows
+  it keeps each sign-in in its own data folder like Claude Desktop does.
+- **Antigravity**: one card per Google account. Several windows at once if Step 0 path 1 passes, one at a time
+  otherwise.
+
+### Part B (bonus)
+Choose which Google account the Antigravity CLI (`agy`) uses, one account at a time, for example before Claude Code
+hands a task to `agy`. Part A ships without it.
+
+### Later, low priority
+A third provider (ChatGPT / Codex desktop) for other people. antigravity-multi-launcher already handles Codex Desktop
+and is worth reading then.
+
+### Family accounts and quota
+Working assumption since 2026-12-02: all accounts in one Google family group share one Antigravity quota (forum
+reports below), while Gemini app chat limits are per account. Several Antigravity accounts still help when they come
+from different subscriptions outside the family group.
 
 ## Method: observe, do not decompile
 The same method used for Claude Desktop: run the official app and watch what it does (folders and files it creates,
@@ -45,8 +76,11 @@ and the Claude side already keeps the same rule for `app.asar`.
   `resources\bin\language_server.exe` beside it. Source: [favo-cli PR #32](https://github.com/irwinarruda/favo-cli/pull/32)
   (tested with app 2.29.0, 2026-11-05).
 
-### Several windows: yes. Several accounts: not by default
-- `--user-data-dir` works: each folder gets its own window, settings and history, the same as with Claude.
+- Gemini app for Windows (2026-12-02 on the PC): Electron, per-user install at `%LOCALAPPDATA%\Google\Gemini`
+  (`Gemini.exe` stub plus versioned `app-1.21.1`, `app-1.24.1` folders), data in `%APPDATA%\gemini`. Whether it
+  keeps the Google sign-in inside that data folder, like Claude Desktop, is not known yet (Step 0, item 4).
+
+### Several windows: yes. Several accounts: not by default- `--user-data-dir` works: each folder gets its own window, settings and history, the same as with Claude.
 - The Google sign-in does not follow that folder. `agy` keeps it in one Windows Credential Manager entry,
   `gemini:antigravity`, which ignores `--user-data-dir`, `HOME` and `USERPROFILE`, and the 2.x app's
   `language_server` reads the same entry. So every window signs in as the same account, and the app and the CLI share
@@ -112,6 +146,8 @@ it where to keep its own data, and the app signs in and talks to Google by itsel
 3. One at a time, others kept (path 2), only if step 2 fails. With Antigravity and `agy` fully closed, copy the
    `gemini:antigravity` entry to a per-card entry, sign in as B, then put A's copy back. Pass: A opens without a
    sign-in prompt and shows A; repeat A to B to A several times, then after a reboot and an update.
+4. Gemini app. A shortcut to `Gemini.exe` with `--user-data-dir="%APPDATA%\gemini-B"`: does it open signed out, accept
+   account B, and keep A in the normal window? If the stub drops the flag, try `app-<version>\Gemini.exe` directly.
 
 Write the results into this file. If both paths fail, the tab still ships with the official sign-out and sign-in.
 
@@ -148,6 +184,20 @@ an Antigravity update breaks path 1, so the tab keeps working.
 - No Google logo as the launcher's icon; the README keeps the "Unofficial" line and names Antigravity as a trademark
   of Google.
 
+## Name
+With a Google side the launcher is no longer Claude-only, and "for Claude" stops describing it. A new name must not
+contain either company's mark. The name is open; what a rename touches is not:
+
+| What | Today | Risk | Rule |
+|---|---|---|---|
+| `build.appId` | `com.histuan.claude-launcher` | A new appId is a different app for Windows: second install side by side, the old one never updates | Never change it |
+| package `name` | `claude-launcher` | `app.getPath('userData')` follows it: `config.json`, photos and logs live in `%APPDATA%\claude-launcher`; a new name looks like every card was lost | Keep it, or migrate the folder once, with a test |
+| `build.productName` | Multi-Account Launcher for Claude | Shown name, shortcuts, uninstall entry | Safe to change; check shortcuts after an update |
+| `publish.repo` | `histuan/Claude-Launcher` | Installed versions keep asking this repo for updates | GitHub redirects renamed repos; confirm the updater follows the redirect before renaming, and never create a new repo with the old name |
+| `artifactName`, README, badges, docs | Claude-Launcher | Text only | Change with the rest |
+| SignPath application (not sent), LinkedIn post (after 1.0.3) | Old name | Hard to change once out | Decide the name before either goes out |
+
+
 ## Problems to expect, and what prevents each
 | Problem | Seen where | Prevention |
 |---|---|---|
@@ -161,7 +211,6 @@ an Antigravity update breaks path 1, so the tab keeps working.
 | Two providers make the code harder for an agent to read (app.ts is 1080 lines, F16) | F16 report | R1 adapter first; provider code in its own folder; tests per adapter |
 | Theme per provider breaks contrast | Phase 9 contrast tests | Provider look = a theme preset from Phase 9; the same contrast test runs on it |
 | Google Sans licence | Not checked | Check before shipping; use an open typeface if it cannot be bundled |
-| The name "Multi-Account Launcher for Claude" no longer fits | Product scope | Decide the name and repo before the tab ships |
 
 ## When to do what
 | When | What | Cost |

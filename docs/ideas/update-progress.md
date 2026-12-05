@@ -21,6 +21,30 @@ the new version opens by itself. Show something during that time, so it never lo
 **Decided (2026-11-09): A.** It is tied to the install itself (cannot hang or close early) and shows real progress.
 Style the NSIS page as far as it allows (icon, colours, texts). B only if A turns out impossible; say why in the PR.
 
+## Target look (2026-12-02)
+Reference: the Gemini app's Windows installer while it installs. A dark rounded card in the middle of the screen, a
+short line of text ("Waiting for installation..."), one thin indeterminate bar (a short lit segment sliding along a
+dim track), and a soft multicolour glow along the card's bottom edge that drifts slowly. Nothing else: no buttons,
+no percentages.
+
+For the launcher: the launcher's own colours for the glow (Claude side) and the card, "Installing the update..." then
+"Opening the new version...", the bar indeterminate, the glow animation off with reduced motion.
+
+**Effect on the decision above:** option A cannot draw this. NSIS pages are standard Win32 dialogs: colours, a
+bitmap and text, but no rounded borderless card, no gradient glow, no smooth animation. The look needs option B, so
+B becomes the plan:
+- The splash is a WPF window run by Windows PowerShell 5.1 (WPF ships with Windows 10 and 11, nothing to install):
+  borderless, transparent corners, the glow as an animated gradient, the bar as an indeterminate `ProgressBar` or a
+  moving rectangle.
+- Its script is copied to `%LOCALAPPDATA%\ClaudeLauncher\update-splash.ps1` before the launcher quits, so the
+  installer never touches it.
+- It never blocks the install: it starts first, then the launcher runs the installer and quits. The splash closes
+  when the new version signals it (a marker file the new version writes on start), when the installer process exits
+  with an error, or after 120 s, whichever comes first.
+- A failed splash (PowerShell missing or blocked) changes nothing: the silent install runs as today.
+- Measure the splash start time on the PC (the launcher already sees 0.5 to 0.9 s per `powershell.exe` start, F7).
+
+
 ## "What's new" = the full version history
 Not just a note about the latest version: a scrollable **version history** of the whole project, so anyone can see
 everything that was added (the best list of features is the list of what each version added).

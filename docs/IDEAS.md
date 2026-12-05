@@ -121,8 +121,8 @@ Verdict: ✅ worth it · ⚠️ worth it with the change noted · 💤 fine but 
   exactly what is copied, since entries can hold API keys; never log them — later — #41
 - ⚠️ **Same cards on every PC** through a sync folder (OneDrive / Google Drive); sign-ins never travel — later — #42 —
   `ideas/sync.md`
-- ⚠️ **Antigravity tab**: provider toggles (Claude / Antigravity), the look follows the provider, one card per Google
-  account, and (bonus) a button that changes the account `agy` uses; first a test on the PC with shortcuts —
+- ⚠️ **Google tab**: a Claude / Gemini switch at the top changes the whole look; the Google side opens the Gemini app and
+  Antigravity, one card per Google account, and (bonus) picks the account `agy` uses; first a test on the PC —
   later — #61 — `ideas/antigravity.md`
 - 💤 Open several accounts at once / groups (heavy on memory, rarely needed), search box, compact list view
 - 💤 Automatic account photo (only if Claude desktop ever exposes one)
