@@ -56,6 +56,23 @@ Read: `docs/ideas/resilience.md`, the Phase 7 summary.
 - Fixtures under `test/fixtures/claude-<version>/` (names and shapes only) for the Claude version on the PC.
 - Test on the PC: with the cookie check forced to fail, every account still opens.
 
+## Before Phase 8: the 1.0.x patches, the rename and the Google tab (2026-12-05)
+
+| Step | What | Version |
+|---|---|---|
+| 1 | PR #58 tested on the PC and merged | 1.0.2 |
+| 2 | Repository rename check: installed 1.0.1 must still find 1.0.2 (#62) | none |
+| 3 | Rename to Multi-Account Launcher for AI Apps + "What's new" dialog (#62) | 1.0.3 |
+| 4 | Core bug-hunt findings 3 to 9 | 1.0.4 |
+| 5 | #59 (session ended inside Claude) and #60 (memories split) | 1.0.5 |
+| 6 | R1, the provider adapter (where a second provider plugs in), and the Tauri spike (F13 step 0: go or no-go) | none |
+| 7 | Google tab: provider switch, Gemini app, Antigravity accounts (#61, `docs/ideas/antigravity.md`) | Tauri go: 2.0.0 is the migration and 2.1.0 the Google tab. No-go: 1.1.0 in Electron |
+
+Phases 8 to 15 follow step 7, each one minor version later than written below. The Tauri decision moved up from
+"after 1.7" so that the migration, if it happens, comes before the feature phases add more Electron code to port.
+Personal use of Antigravity accounts does not wait for any of this: Step 0 of `docs/ideas/antigravity.md` runs
+with shortcuts.
+
 ## Phase 8 — Greetings and update progress (1.1.0)
 
 Read: `docs/ideas/greetings.md`, `docs/ideas/update-progress.md`, the Phase 7 summary.

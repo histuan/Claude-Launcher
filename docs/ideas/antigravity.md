@@ -235,14 +235,12 @@ What a rename touches:
 | Google Sans licence | Not checked | Check before shipping; use an open typeface if it cannot be bundled |
 
 ## When to do what
-| When | What | Cost |
-|---|---|---|
-| Now | Step 0 on the PC (quota first) | One evening |
-| R1 (Claude Desktop adapter, after 1.0.2) | Design the adapter interface so a second provider fits: launch, close, sign-in flow, version detection, profile location. No Antigravity code. | Part of R1 |
-| Phase 9 (1.2.0) | Theme presets become the base of the provider look | Part of Phase 9 |
-| Tauri step 0 (spike) | Go/no-go for Rust | Already planned |
-| After go/no-go, if Step 0 passed | Part A: an early 2.x feature in Rust, or a 1.x phase after Phase 15. Part B after it. | One phase |
+See `docs/PHASES.md`, "Before Phase 8" (2026-12-05):
 
-Why not before the Rust decision: the tab is new main-process code (process control, sign-in flow, versions), the part
-F13 says would be rewritten in Rust; building it in Electron first and porting it later pays for it twice.
-Why not wait for the migration itself: the migration may not happen, and Antigravity changes every few weeks.
+| When | What |
+|---|---|
+| Now | Step 0 on the PC; working shortcuts become the personal setup until the tab ships |
+| After 1.0.2 to 1.0.5 | R1 provider adapter, designed so this tab plugs in; Tauri spike (go or no-go) |
+| Tauri go | 2.0.0 migration, then this tab as 2.1.0 |
+| Tauri no-go | This tab as 1.1.0 in Electron, before Phase 8 |
+| Phase 9 | Theme presets; until then the Google look is one fixed theme |
