@@ -67,7 +67,24 @@ per profile, with no signing out and back in.
 The sign-in flow (`src/main/signInFlow.ts` and its callers), anything that moves or deletes profile folders, writes to
 the launcher config (`configStore`), and the update / installer path. Before touching them, read the reviewer
 checklist and invariants in `C:\codiguinhos\fable-reports\F15.md` (private notes on my PC). A change here needs a
-review in a fresh session by an agent that did not write it (Neon and Claude Code review each other).
+review in a fresh session by an agent that did not write it (Neon and Claude Code review each other), following the
+`revisao-cruzada` skill: findings with `file:line` and a class (important, nit, pre-existing), the author checks the
+reviewer's claims before acting, at most 3 rounds (5 for security or data loss), and the PR states the reviewer, the
+number of rounds and the verdict, also when it is negative.
+
+## Pitfalls
+
+Mistakes that already happened in this repo. An agent that hits a new one proposes the line in its report; I approve
+it before it goes here.
+
+- Two launcher instances used to run at once and each rewrote the whole `config.json` from its own copy. The
+  single-instance lock is taken before the update check and before the sign-in marker is read: keep that order.
+- A CSS rule that sets `display` beats the `hidden` attribute. The global `[hidden] { display: none !important; }`
+  rule exists for that reason; do not remove it, and check hidden elements in the harness.
+- Destructive dialogs (Remove, Close and remove) open with the focus on **Cancel**, never on the red button.
+- A test that hangs holds the CI job: `npm test` runs with `--test-timeout=30000`; keep it.
+- The window can shrink to 720 x 480 (`minWidth`/`minHeight` in `src/main/main.ts`): check interface changes at that
+  size, not only on a large monitor.
 
 ## GitHub process
 
@@ -128,8 +145,13 @@ review in a fresh session by an agent that did not write it (Neon and Claude Cod
 
 - Logic: `node:test` tests with mocks of `src/main/system/`. A bug gets a test that fails first; each new test must
   fail without its fix. Run `npm run typecheck` and `npm test` before calling it done.
-- Interface: harness screenshots of every screen the change touches.
-- The real test is on my PC: write a short "How to test" in `docs/STATUS.md` and in the PR.
+- Interface: harness screenshots of every screen the change touches, at 720 x 480 and at a large size. Before visual
+  work, read `docs/DESIGN.md`; if it does not exist yet, create it with the `impeccable` skill the first time
+  (colors, fonts, components to reuse, a "don't" list that grows with each round of my feedback, a polish checklist).
+- Performance: reproduce and measure first, then change; put before and after numbers in the report (earlier
+  measurements are in `docs/perf/`).
+- The real test is on my PC: write a short "How to test" in `docs/STATUS.md` and in the PR, plus the risk and how to
+  revert (the PR template has both).
 
 ## Public texts
 

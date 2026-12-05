@@ -33,3 +33,9 @@ The rules for every agent are in `AGENTS.md` (imported above). These lines apply
   Research, ending with "Resumo para o Claude" (up to ~40 lines, with links); read only that summary when enough.
 - The planning chat checks the diff and the report before I merge, and keeps `docs/`, the issues and the Project
   handoff up to date.
+
+## Compact instructions
+
+When the conversation is compacted, keep: the task and its issue, decisions made (also the ones I made in the
+conversation), files touched, the verification commands and their last result, and what is left. Drop file dumps
+and long command output.
