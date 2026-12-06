@@ -151,6 +151,37 @@ it where to keep its own data, and the app signs in and talks to Google by itsel
 
 Write the results into this file. If both paths fail, the tab still ships with the official sign-out and sign-in.
 
+## Step 0 results (2026-12-05, app 2.37.0, Windows 11)
+**Path 1 works.** Two Google accounts with separate subscriptions, two Antigravity windows open at the same time.
+
+Setup used (one `.cmd` per extra account; the default account keeps its normal shortcut):
+```
+set "P=%USERPROFILE%\AntigravityProfiles\conta-2"
+set "HOME=%P%\home"
+set "USERPROFILE=%P%\home"
+set "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 0"
+start "" "%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe" --user-data-dir="%P%\data"
+```
+`home\.gitconfig` is a hard link to the real one, so git works inside that account's agent.
+
+What was seen:
+- Sign-in in the second window: the normal sign-in screen, then the browser's Google account chooser; picking the
+  second account worked. No code to paste.
+- The second account's sign-in landed in a file inside its profile, `home\.gemini\jetski-standalone-oauth-token`
+  (643 B; name and size only). The shared `gemini:antigravity` Credential Manager entry stayed with the default
+  account, and the real `~\.gemini` has no token file.
+- The second profile got its own `.gemini\antigravity` data (conversations, state) and `config`.
+- Both windows closed, then reopened in the other order (second account first): each opened on its own account.
+- `WSL_INTEROP` was not needed; `SSH_CONNECTION` alone switched `agy` to file storage.
+- Plugin sign-ins (MCP OAuth, such as Notion) live in separate Credential Manager entries named
+  `antigravity.plugins:<user id>/...`, one set per user id.
+
+Still to check: both windows running an agent at the same moment (only one `language_server.exe` was listed with
+both windows open, so the second may start it on demand); `agy` in a terminal with the second account's variables
+(Part B); behaviour after the next Antigravity update; Gemini app with `--user-data-dir` (item 4).
+
+Rules this adds for the launcher: the profile folder holds a plain sign-in file, so it must stay out of OneDrive and
+other synced folders, out of exports and out of "Copy diagnostics"; the launcher lists names only.
 ## Path 2: one active account, the others kept signed in
 Plan B only. If path 1 passes Step 0, only path 1 is built. Path 2 is built if path 1 fails on this PC, or later if
 an Antigravity update breaks path 1, so the tab keeps working.
