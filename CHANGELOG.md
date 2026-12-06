@@ -17,7 +17,6 @@ A What's new window that opens once after an update, and the full version histor
 - After an update, the launcher opens once with **What's new**: the highlights of every version since the one you
   had, newest first.
 - Click the version number in the bottom-right corner to see the whole version history.
-- Test installers built for pull requests are kept for 7 days instead of 90.
 
 ### Added
 
@@ -25,7 +24,7 @@ A What's new window that opens once after an update, and the full version histor
   of each version between the previous one and the new one. **Show details** lists the rest of each section.
   **Release notes on GitHub** opens this version's release page and **GitHub page** opens the repository.
 - The version label opens the same dialog with every version, instead of the release page.
-- Every version in this changelog starts with a `### Highlights` section, so the release notes open with it too.
+- Every version in this changelog starts with a short list of highlights, so the release notes open with them too.
 
 ### Changed
 
