@@ -3,7 +3,13 @@ name: claude-launcher
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -47,10 +53,12 @@ jobs:
           ls -l dist/*.exe dist/*.exe.blockmap dist/latest.yml
           grep -q "Claude-Launcher-Setup-$(node -p "require('./package.json').version").exe" dist/latest.yml
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request'
         with:
           name: launcher-installer
           path: dist/*.exe
           if-no-files-found: error
+          retention-days: 7
 
       # On a push to main (a merged PR): release v<package.json version>, once per version.
       # Since 0.5.0 the tag and the title are "v<version>"; the old launcher-v* tags stay as they are.

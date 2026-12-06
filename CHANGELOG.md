@@ -8,6 +8,10 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+### Changed
+
+- CI workflow: PR installer artifacts expire after 7 days instead of 90, uploads run only on pull requests (releases on `main` attach the installer directly), and commits that change only Markdown files or `docs/` skip CI runs.
+
 ## [1.0.2] - 2026-12-05
 
 Five fixes, no new features, and one known issue.
