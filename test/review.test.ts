@@ -45,7 +45,7 @@ test('text colours reach 4.5:1 on every background they are used on', () => {
 
 test('every dialog is named by its title; the fields without a visible label too', () => {
   const dialogs = [...html.matchAll(/<dialog id="([^"]+)"([^>]*)>/g)];
-  assert.equal(dialogs.length, 5);
+  assert.equal(dialogs.length, 6);
   for (const [, id, attrs] of dialogs) {
     assert.match(attrs!, new RegExp(`aria-labelledby="${id}-title"`), id);
     assert.ok(html.includes(`<h2 id="${id}-title">`), `${id} title`);

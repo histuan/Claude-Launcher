@@ -266,3 +266,40 @@ dialog .text-link { color: var(--accent-text); }
 @media (prefers-reduced-motion: reduce) {
   .dialog-buttons button, .add, .menu button, .text-link, .card-open, .pencil { transition: none; }
 }
+
+/* What's new / Version history (1.0.3): the list scrolls inside, the title and the buttons stay visible */
+#whatsnew { width: min(520px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px)); }
+#whatsnew[open] { display: flex; flex-direction: column; }
+#whatsnew h2, #whatsnew .dialog-buttons { flex: none; }
+#whatsnew .releases {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 4px 0 16px; padding: 0 16px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+  scrollbar-color: var(--button-hover) transparent;
+}
+.releases .release { padding: 14px 0; }
+.releases .release + .release { border-top: 1px solid var(--border); }
+.releases h3 {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px;
+  font-family: var(--font-serif); font-weight: 500; font-size: 17px;
+}
+.releases .tag {
+  padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px;
+  font-family: var(--font-sans); font-size: 10px; font-weight: 400; letter-spacing: .02em; color: var(--text-email);
+}
+.releases .tag.current { border-color: var(--accent); color: var(--accent-text); }
+.releases .date {
+  margin-left: auto; font-family: var(--font-sans); font-size: 12px; font-weight: 400;
+  color: var(--text-real-name); font-variant-numeric: tabular-nums;
+}
+.releases ul { margin: 0; padding-left: 1.2em; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.releases li + li { margin-top: 4px; }
+.releases details { margin-top: 10px; }
+.releases summary {
+  width: fit-content; border-radius: 6px; cursor: pointer;
+  font-size: 12px; color: var(--accent-text); transition: color var(--transition);
+}
+.releases summary:hover { color: var(--accent-hover); text-decoration: underline; }
+.releases h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--text-email); }
+.releases details ul { color: var(--text-email); }
+#whatsnew p.empty { margin: 14px 0; }
+@media (prefers-reduced-motion: reduce) { .releases summary { transition: none; } }

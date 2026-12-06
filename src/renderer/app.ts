@@ -1,6 +1,6 @@
 import {
   START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type SignInStatus, type SignInTarget, type StartStep,
-  type UpdateStatus,
+  type UpdateStatus, type ChangelogEntry,
 } from '../core/api.js';
 import { cardBadge, cardStatus } from '../core/card.js';
 import type { Account } from '../core/config.js';
@@ -12,7 +12,9 @@ import {
 import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
 import { greetingFor } from '../core/greeting.js';
+import { h } from './dom.js';
 import { strings } from './strings.js';
+import { releaseList } from './whatsNew.js';
 
 declare global {
   interface Window { launcher: LauncherApi }
@@ -26,17 +28,6 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing element #${id}`);
   return el as T;
-}
-
-function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  attrs: Record<string, string> = {},
-  ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
-  el.append(...children);
-  return el;
 }
 
 const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
@@ -952,7 +943,7 @@ const updateNotes = byId<HTMLButtonElement>('update-notes');
 const updateLater = byId<HTMLButtonElement>('update-later');
 const updateInstall = byId<HTMLButtonElement>('update-install');
 const updateLink = byId<HTMLButtonElement>('update-link');
-updateNotes.textContent = strings.update.whatsNew;
+updateNotes.textContent = strings.update.releaseNotes;
 updateInstall.textContent = strings.update.install;
 updateReleases.textContent = strings.update.releases;
 
@@ -1045,6 +1036,40 @@ function renderUpdate(status: Exclude<UpdateStatus, { phase: 'none' }>): void {
 
 api.updates.onStatus(showUpdate);
 
+// ---------- What's new (1.0.3) ----------
+
+const whatsNewDialog = byId<HTMLDialogElement>('whatsnew');
+const whatsNewList = byId('whatsnew-list');
+const whatsNewClose = byId('whatsnew-close');
+byId('whatsnew-notes').textContent = strings.whatsNew.releaseNotes;
+byId('whatsnew-repo').textContent = strings.whatsNew.repo;
+whatsNewClose.textContent = strings.whatsNew.close;
+byId('whatsnew-notes').addEventListener('click', () => void api.openVersionNotes());
+byId('whatsnew-repo').addEventListener('click', () => void api.openRepo());
+whatsNewClose.addEventListener('click', () => whatsNewDialog.close());
+
+function openWhatsNew(title: string, entries: ChangelogEntry[]): void {
+  byId('whatsnew-title').textContent = title;
+  whatsNewList.replaceChildren(...releaseList(entries));
+  openModal(whatsNewDialog);
+  whatsNewList.scrollTop = 0;
+  whatsNewClose.focus();
+}
+
+/** Once after an update. Never on top of another dialog; the version counts as seen only when the dialog opens. */
+async function showWhatsNew(): Promise<void> {
+  const entries = await api.whatsNew().catch(() => []);
+  if (entries.length === 0) return;
+  while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 1_000));
+  openWhatsNew(strings.whatsNew.title(state.version), entries);
+  void api.whatsNewSeen();
+}
+
+/** The version label: the whole history (an empty list shows one line and the two links). */
+async function showHistory(): Promise<void> {
+  openWhatsNew(strings.whatsNew.historyTitle, await api.history().catch(() => []));
+}
+
 // ---------- Start ----------
 
 document.title = strings.appName;
@@ -1058,7 +1083,7 @@ state = await api.getState();
 const version = byId('version');
 version.textContent = strings.version(state.version);
 version.title = strings.logs(state.timingsLog);
-version.addEventListener('click', () => void api.openVersionNotes());
+version.addEventListener('click', () => void showHistory());
 // "Copy diagnostics" (0.7.0): the main process builds the report; the link says "Copied" for ~2 s.
 const diagnostics = byId<HTMLButtonElement>('diagnostics');
 diagnostics.textContent = strings.diagnostics.link;
@@ -1079,3 +1104,4 @@ setTimeout(() => void api.cardsShown(), 0);
 setInterval(renderGreetingText, 30_000); // follows the morning/afternoon/evening boundary
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
+void showWhatsNew();

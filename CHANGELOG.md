@@ -8,8 +8,29 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-06
+
+A What's new window that opens once after an update, and the full version history one click away.
+
+### Highlights
+
+- After an update, the launcher opens once with **What's new**: the highlights of every version since the one you
+  had, newest first.
+- Click the version number in the bottom-right corner to see the whole version history.
+- Test installers built for pull requests are kept for 7 days instead of 90.
+
+### Added
+
+- **What's new** dialog: opens by itself once after an update, never on top of another dialog, with the Highlights
+  of each version between the previous one and the new one. **Show details** lists the rest of each section.
+  **Release notes on GitHub** opens this version's release page and **GitHub page** opens the repository.
+- The version label opens the same dialog with every version, instead of the release page.
+- Every version in this changelog starts with a `### Highlights` section, so the release notes open with it too.
+
 ### Changed
 
+- The update dialog's **What's new** button is now **Release notes on GitHub**: it opens the newer version's release
+  page, which the dialog bundled with the old version cannot know.
 - CI workflow: PR installer artifacts expire after 7 days instead of 90, uploads run only on pull requests (releases on `main` attach the installer directly), and commits that change only Markdown files or `docs/` skip CI runs.
 
 ## [1.0.2] - 2026-12-05
@@ -656,7 +677,8 @@ First pre-release: the project skeleton (Phase 1) plus the GitHub process and En
 - CI: actions updated to v7 (Node 24); runs `typecheck` and tests before the build; runs on pull requests and on
   pushes to `main`.
 
-[Unreleased]: https://github.com/histuan/Claude-Launcher/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/histuan/Claude-Launcher/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/histuan/Claude-Launcher/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/histuan/Claude-Launcher/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/histuan/Claude-Launcher/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/histuan/Claude-Launcher/compare/v0.7.0...v1.0.0
