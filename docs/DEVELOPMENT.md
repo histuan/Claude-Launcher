@@ -41,6 +41,22 @@ It takes the newest open PR (or `-Pr <number>`), checks that its CI run passed, 
 installs silently and opens it again. With no open PR it installs the latest release. `-DownloadOnly` only saves
 the installer to `%USERPROFILE%\Downloads`.
 
+## One command to check everything
+
+Run [`tools/check.ps1`](../tools/check.ps1) from the repository root to check types and tests in one step:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/check.ps1
+```
+
+It runs `npm run typecheck` and `npm test`, prints only failures and the summary counts, and ends with `PASSED` or
+`FAILED: <reason>` (exit code 0 or 1).
+
+Pass `-Shots` to also run the Electron UI harness with its default scenario and write screenshots to `out/shots/`.
+The harness uses a fake preload and never opens Claude Desktop or touches real profiles. The script looks for the
+harness in `$env:LAUNCHER_HARNESS` or `C:\codiguinhos\launcher-harness`, and skips screenshots with a warning if
+neither exists.
+
 ## Tested on a real PC before the merge
 
 Mocks cannot sign in to Claude, so every PR ends with a "How to test" list in [`STATUS.md`](./STATUS.md). The PR's
