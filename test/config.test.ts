@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addAccount, CONFIG_VERSION, defaultConfig, isLauncherProfileDir, parseConfig, profileDirFor,
-  afterSignIn, removeAccount, renameAccount, setClaudeApp, setDetails, setGreetingName, setPhoto, setKnownUpdate, setSignedIn, setStartupCache, type Account,
+  afterSignIn, removeAccount, renameAccount, setClaudeApp, setDetails, setGreetingName, setPhoto, setKnownUpdate, setLastSeenVersion, setSignedIn, setStartupCache, type Account,
 } from '../src/core/config.js';
 
 const acc = (id: string, profileDir: string | null, label: string | null = id): Account =>
@@ -212,4 +212,16 @@ test('0.6.2: the known update version is kept, and cleared with null', () => {
   assert.equal(parseConfig(JSON.parse(JSON.stringify(cfg))).knownUpdate, '0.6.3');
   assert.equal(setKnownUpdate(cfg, null).knownUpdate, null);
   assert.equal(parseConfig({ accounts: [], knownUpdate: 42 }).knownUpdate, null);
+});
+
+test('1.0.3: lastSeenVersion defaults to null, is kept by parseConfig, and bad values become null', () => {
+  assert.equal(defaultConfig().lastSeenVersion, null);
+  const cfg = setLastSeenVersion(defaultConfig(), '1.0.3');
+  assert.equal(cfg.lastSeenVersion, '1.0.3');
+  assert.equal(setLastSeenVersion(cfg, '1.0.3'), cfg, 'same value: same config (no write)');
+  assert.equal(parseConfig(JSON.parse(JSON.stringify(cfg))).lastSeenVersion, '1.0.3');
+  assert.equal(setLastSeenVersion(cfg, null).lastSeenVersion, null);
+  for (const bad of [42, '', '   ', null, undefined, {}]) {
+    assert.equal(parseConfig({ accounts: [], lastSeenVersion: bad }).lastSeenVersion, null);
+  }
 });

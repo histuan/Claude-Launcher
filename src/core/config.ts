@@ -42,6 +42,8 @@ export interface LauncherConfig {
   knownUpdate: string | null;
   /** 1.0.1: the last self-check after a Claude update (src/core/selfCheck.ts). null = never run. */
   claudeCheck: ClaudeCheck | null;
+  /** 1.0.3: last launcher version seen by the person (drives the one-time "What's new" dialog). null = older config / first run. */
+  lastSeenVersion: string | null;
 }
 
 /** Claude's version when the self-check ran and the names of the checks that failed ([] = all passed). */
@@ -59,7 +61,7 @@ export function profileDirFor(userProfile: string, id: string): string {
 }
 
 export function defaultConfig(): LauncherConfig {
-  return { version: CONFIG_VERSION, greetingName: null, accounts: [{ ...MAIN }], claudeApp: null, windowsName: null, defaultProfile: null, knownUpdate: null, claudeCheck: null };
+  return { version: CONFIG_VERSION, greetingName: null, accounts: [{ ...MAIN }], claudeApp: null, windowsName: null, defaultProfile: null, knownUpdate: null, claudeCheck: null, lastSeenVersion: null };
 }
 
 /** Only direct children of %USERPROFILE%\ClaudeProfiles may be created or deleted by the launcher. */
@@ -149,11 +151,17 @@ export function parseConfig(raw: unknown): LauncherConfig {
     defaultProfile: text(data.defaultProfile) || null,
     knownUpdate: text(data.knownUpdate) || null,
     claudeCheck: parseClaudeCheck(data.claudeCheck),
+    lastSeenVersion: text(data.lastSeenVersion)?.trim() || null,
   };
 }
 
 export function setKnownUpdate(cfg: LauncherConfig, version: string | null): LauncherConfig {
   return { ...cfg, knownUpdate: version };
+}
+
+export function setLastSeenVersion(cfg: LauncherConfig, version: string | null): LauncherConfig {
+  const clean = version?.trim() || null;
+  return cfg.lastSeenVersion === clean ? cfg : { ...cfg, lastSeenVersion: clean };
 }
 
 export function setClaudeCheck(cfg: LauncherConfig, check: ClaudeCheck): LauncherConfig {

@@ -6,6 +6,7 @@ cpSync('src/renderer', 'out/src/renderer', {
   recursive: true,
   filter: (file) => !file.endsWith('.ts'),
 });
+cpSync('CHANGELOG.md', 'out/src/CHANGELOG.md');
 
 for (const font of ['inter', 'source-serif-4']) {
   const from = `node_modules/@fontsource-variable/${font}`;

@@ -1,6 +1,9 @@
 // Shape of the API the preload exposes as window.launcher (types, plus the list of start steps).
+import type { ChangelogEntry, ChangelogGroup } from './changelog.js';
 import type { Account } from './config.js';
 import type { MarkerAccount } from './signIn.js';
+
+export type { ChangelogEntry, ChangelogGroup };
 
 /** Steps of Add account / Sign in before the sign-in window is up, in order. */
 export const START_STEPS = ['closing', 'preparing', 'opening'] as const;
@@ -125,6 +128,14 @@ export interface LauncherApi {
   cardsShown(): Promise<void>;
   /** 0.6.2: the version label opens the installed version's release page (URL built in the main process). */
   openVersionNotes(): Promise<void>;
+  /** 1.0.3: full parsed CHANGELOG.md, newest first (for the version label). */
+  history(): Promise<ChangelogEntry[]>;
+  /** 1.0.3: versions to show once after an update (newest first), or [] when nothing should open. */
+  whatsNew(): Promise<ChangelogEntry[]>;
+  /** 1.0.3: records the current version as seen (called by the renderer once the What's new dialog opens). */
+  whatsNewSeen(): Promise<void>;
+  /** 1.0.3: opens the repository's GitHub page in the browser (fixed URL built in the main process). */
+  openRepo(): Promise<void>;
   /** 0.7.0: "Copy diagnostics": a plain-text report on the clipboard, nothing personal. false = could not copy. */
   copyDiagnostics(): Promise<boolean>;
   /** Self-update (Phase 5.2, 0.6.2): checked once per start, never blocking the cards; nothing is ever forced. */

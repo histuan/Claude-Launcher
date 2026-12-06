@@ -89,7 +89,7 @@ test('the window never navigates away and never opens another window', () => {
   assert.match(main, /webContents\.on\('will-navigate', \(e\) => e\.preventDefault\(\)\)/);
   assert.match(main, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
   // shell.openExternal only with URLs built in the main process.
-  for (const m of main.matchAll(/shell\.openExternal\(([^;]*)\)/g)) assert.match(m[1]!, /RELEASES_URL/);
+  for (const m of main.matchAll(/shell\.openExternal\(([^;]*)\)/g)) assert.match(m[1]!, /\b(?:REPO_URL|RELEASES_URL)\b/);
 });
 
 test('"Copy diagnostics" sits next to the version label, in the same style', () => {
