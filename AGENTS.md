@@ -143,6 +143,8 @@ it before it goes here.
 
 ## Verification
 
+- Every task ends with `powershell -ExecutionPolicy Bypass -File tools/check.ps1` (add `-Shots` when the interface
+  changes). It is done only when the last line is `PASSED`; put that line in the report.
 - Logic: `node:test` tests with mocks of `src/main/system/`. A bug gets a test that fails first; each new test must
   fail without its fix. Run `npm run typecheck` and `npm test` before calling it done.
 - Interface: harness screenshots of every screen the change touches, at 720 x 480 and at a large size. Before visual
