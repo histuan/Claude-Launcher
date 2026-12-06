@@ -22,12 +22,18 @@ The rules for every agent are in `AGENTS.md` (imported above). These lines apply
 ## Claude chats
 
 - Writing a task: `ficha.md` with `ROUTE · model` at the top, in the task folder on my PC (through the PC bridge).
-- Starting Neon yourself (route 1 from the chat): only after I say yes, only a whole task with a complete ficha,
+- By default I start Neon myself in the Antigravity app (I watch it and approve), then tell the chat it is done.
+  The chat is never notified when a run ends; it reads `estado.md` and `relatorio.md` when I say so.- Starting Neon yourself (route 1 from the chat): only after I say yes, only a whole task with a complete ficha,
   one run at a time. Start it in the background on my PC through Desktop Commander:
   `cd C:\codiguinhos\Github\Claude-Launcher; $env:Path += ";$env:LOCALAPPDATA\agy\bin"; $null | agy -p "Follow the task in .agents/tarefas/<task>/ (AGENTS.md)" --model gemini-4-neon-high --print-timeout 30m`
   then end the turn; read `relatorio.md`, `estado.md`, `git diff --stat` and CI when I say it is done. In `-p` mode
   anything that needs approval is denied silently: a task that writes `.github`, AGENTS.md or CLAUDE.md, or runs
   `npm ci`, goes through the app instead. Prefer a short, fresh chat for dispatching (each check costs one turn).
+  In `-p` only these run: read-only git, `npm test`, `npm run typecheck|build`,
+  `powershell -ExecutionPolicy Bypass -File tools/check.ps1 [-Shots]` and
+  `powershell -ExecutionPolicy Bypass -File .agents/bin/launcher-publish.ps1 ...` (a local tool on my PC, not in git:
+  branch from main, commit of the listed files, push, PR; this repo only, never merges). A ficha for `-p` says this in
+  a "Modo agy -p" section, with the commit message and PR body as files in the task folder.
 - Broad research that does not need web judgment: hand it to Neon (`agy -p` writing
   `_rascunhos/pesquisa_<topic>.md`, not in git). Broad web research: write a briefing I paste into Gemini Deep
   Research, ending with "Resumo para o Claude" (up to ~40 lines, with links); read only that summary when enough.

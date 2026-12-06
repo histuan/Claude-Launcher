@@ -176,8 +176,7 @@ What was seen:
 - Plugin sign-ins (MCP OAuth, such as Notion) live in separate Credential Manager entries named
   `antigravity.plugins:<user id>/...`, one set per user id.
 
-Still to check: both windows running an agent at the same moment (only one `language_server.exe` was listed with
-both windows open, so the second may start it on demand); `agy` in a terminal with the second account's variables
+Agents in both windows run at the same time (2026-12-06: two tasks in parallel, one per account). Still to check: `agy` in a terminal with the second account's variables
 (Part B); behaviour after the next Antigravity update; Gemini app with `--user-data-dir` (item 4).
 
 Rules this adds for the launcher: the profile folder holds a plain sign-in file, so it must stay out of OneDrive and
