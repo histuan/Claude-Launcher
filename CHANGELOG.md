@@ -55,6 +55,15 @@ Five fixes, no new features, and one known issue.
 Resilience against Claude updates: anything the launcher reads from Claude can change in an update; when it does, the
 launcher degrades instead of breaking (`docs/ideas/resilience.md`).
 
+### Highlights
+
+- A click on a card always opens that account, also one marked **Not signed in**. Claude then shows its own sign-in.
+- **Sign in again** is in the ⋯ menu of every extra account. It replaces the account's folder only when the new
+  sign-in worked; otherwise the old folder stays as it was.
+- After a Claude update the launcher checks that it can still read what it needs from Claude. When it cannot tell
+  whether an account is signed in, the card shows no state instead of **Not signed in**.
+- **I'm signed in** in the sign-in dialog finishes a sign-in that the launcher did not detect by itself.
+
 ### Changed
 
 - A click on a card always opens that account, also one marked **Not signed in** (Claude shows its own sign-in).
@@ -89,6 +98,11 @@ launcher degrades instead of breaking (`docs/ideas/resilience.md`).
 
 First stable release. The code is the same as 0.7.0; this release changes only the documentation and the CI.
 
+### Highlights
+
+- First stable release. The app is the same as 0.7.0.
+- The README was rewritten: download, first install, updates, adding an account and limitations.
+
 ### Summary of v1
 
 - One card per Claude account; a click opens that account in its own isolated Claude window
@@ -116,6 +130,13 @@ First stable release. The code is the same as 0.7.0; this release changes only t
 ## [0.7.0] - 2026-11-05
 
 Review round and diagnostics: the last code changes before 1.0.
+
+### Highlights
+
+- **Copy diagnostics**, next to the version label, copies a report for bug reports: the versions, the accounts by card
+  name and the last 50 lines of the log. E-mails, real names and the user folder are removed from it.
+- Muted text, red error text and links in dialogs have more contrast.
+- When a dialog closes, the keyboard focus goes back to the button that opened it.
 
 ### Added
 
@@ -146,6 +167,15 @@ Review round and diagnostics: the last code changes before 1.0.
 
 Update polish.
 
+### Highlights
+
+- After **Later**, an **Update to X** link stays next to the version label and reopens the update dialog.
+- The update notice shows sooner: the check starts with the app, and a newer version found on an earlier start is
+  shown at once.
+- A click on the version label opens the release page of the installed version.
+- A launcher opened while an update is still installing shows "Finishing the update…" and quits instead of opening the
+  old version.
+
 ### Added
 
 - **"Update to X"** link next to the version label (bottom-right) after **Later**: it reopens the same dialog
@@ -170,6 +200,11 @@ Update polish.
 
 Self-update test release: update download log; no functional changes.
 
+### Highlights
+
+- Nothing changes in how the launcher works. This release tests the self-update from 0.6.0.
+- Each update download adds one line to the log: version, size and time. No URLs or tokens are logged.
+
 ### Added
 
 - `sign-in-timings.log` gets one line per update download: version, size in bytes, time in ms and whether it was a
@@ -179,6 +214,15 @@ Self-update test release: update download log; no functional changes.
 ## [0.6.0] - 2026-11-04
 
 Phase 5.2: the launcher updates itself.
+
+### Highlights
+
+- The launcher updates itself. Once per start it checks for a newer version and asks first: **What's new**, **Later**
+  or **Install**.
+- **Install** downloads the update with a progress bar, installs it and opens the launcher again. **Later** asks again
+  on the next start.
+- It never checks or installs during a sign-in or a memory import. A failed download shows a message with a link to
+  the Releases page.
 
 ### Added
 
@@ -197,6 +241,16 @@ Phase 5.2: the launcher updates itself.
 ## [0.5.1] - 2026-11-04
 
 Phase 5.1: receive memories from another account, plus a faster first screen.
+
+### Highlights
+
+- **Receive memories from…** in the card ⋯ menu copies Claude's memories from another signed-in account into this one.
+  The launcher opens each account and shows the steps: export in the first, paste in the second.
+- After the exported `.zip` is read, you choose which files go. Project memories start unchecked. Text over 100,000
+  characters is imported in parts.
+- The memory text is never written to disk or to a log, and it is cleared on Done, on Cancel or when the window
+  closes.
+- The first screen no longer waits about 0.5 s for two Windows lookups.
 
 ### Added
 
@@ -228,6 +282,15 @@ Phase 5.1: receive memories from another account, plus a faster first screen.
 
 Phase 5: account details and photo, plus housekeeping.
 
+### Highlights
+
+- **Add account** asks for the account's e-mail and, optionally, the real name, and shows them on the card. **Edit
+  details** in the ⋯ menu changes them on any card.
+- **Change photo** in the ⋯ menu: pick a PNG, JPG or WebP image and it shows as a circle on the card. **Back to the
+  initial** removes it.
+- The cards appear at once with the last known signed-in state; the check runs in the background and updates them.
+- After a sign-in, the main Claude is reopened only if its window was visible before.
+
 ### Added
 
 - **Add account** asks for the account's e-mail (required) and real name (optional) besides the card name; they
@@ -253,6 +316,15 @@ Phase 5: account details and photo, plus housekeeping.
 ## [0.4.5] - 2026-10-28
 
 Phase 4.4: the card check after a sign-out inside Claude (0.4.4 showed the card as signed in).
+
+### Highlights
+
+- A card no longer shows as signed in after a sign-out inside Claude. The sign-out is detected once that account is
+  closed.
+- Sign-in is detected again on Claude 4.4212 and later.
+- **Sign in** no longer says "Claude is not installed" on a busy PC when Claude is installed.
+- Cards update when an account starts or stops running. Before, "Not signed in" only changed when the launcher was
+  reopened.
 
 ### Fixed
 
@@ -303,6 +375,14 @@ Phase 4.4: the card check after a sign-out inside Claude (0.4.4 showed the card 
 
 Phase 4.3: speed fixes after testing 0.4.3 on a real PC (0.4.3 was not released on its own: its changes ship here).
 
+### Highlights
+
+- **Add account** and **Sign in** close the main Claude in about 1 s instead of about 5 s.
+- A sign-in finishes only after Claude has saved the session. If that takes more than about 45 s, the dialog offers
+  **Wait longer** or **Cancel**, and nothing is moved.
+- Claude's window comes to the front when the launcher opens an account or the sign-in window.
+- The version label moved to the bottom-right corner. Hovering it shows where the log is.
+
 ### Changed
 
 - **Add account** / **Sign in** close the main Claude in ~1 s instead of ~5 s: a close request never works (Claude
@@ -334,6 +414,13 @@ Phase 4.3: speed fixes after testing 0.4.3 on a real PC (0.4.3 was not released 
 
 Phase 4.2: sign-in speed and small UI follow-ups after testing 0.4.2 on a real PC.
 
+### Highlights
+
+- This version was not released on its own. Its changes shipped in 0.4.4.
+- **Add account** and **Sign in** open the dialog at once and show each step: "Closing Claude…", "Preparing a clean
+  profile…", "Opening sign-in window…".
+- A **Main** badge on the Main card, and the launcher's version in a corner of the window.
+
 ### Changed
 
 - **Add account** / **Sign in** no longer look frozen: the dialog opens at once with live steps ("Closing Claude…",
@@ -361,6 +448,13 @@ Phase 4.2: sign-in speed and small UI follow-ups after testing 0.4.2 on a real P
 ## [0.4.2] - 2026-10-27
 
 Phase 4.1: fixes and account controls after testing 0.4.1 on a real PC.
+
+### Highlights
+
+- After a sign-in the new account opens too, so you land in it. Before, only the main Claude reopened.
+- **Close this account** in the card ⋯ menu ends only that account's Claude.
+- **Remove** on a running account asks first: **Cancel** or **Close and remove**.
+- **Add account** closes only the main Claude. The other accounts stay open.
 
 ### Fixed
 
@@ -396,6 +490,15 @@ Phase 4.1: fixes and account controls after testing 0.4.1 on a real PC.
 
 Fix of the Phase 4 sign-in after the first test on a real PC (Claude 3.6556.2.0).
 
+### Highlights
+
+- The sign-in of 0.4.0 looked for the main Claude profile in a folder that is empty on Claude 3.6556.2.0. The launcher
+  now finds the real folder on every sign-in.
+- The sign-in stops before touching anything if a program runs from inside that folder, for example the Claude Code
+  CLI: "Your Claude folder is in use".
+- When no profile folder can be trusted, **Add account** and **Sign in** are turned off with a message. Opening
+  accounts keeps working.
+
 ### Fixed
 
 - The default Claude profile is `%LOCALAPPDATA%\Claude-Data\claude_<id>`, not the MSIX
@@ -416,6 +519,15 @@ Fix of the Phase 4 sign-in after the first test on a real PC (Claude 3.6556.2.0)
 ## [0.4.0] - 2026-10-26
 
 Phase 4: signing in extra accounts from the launcher (snapshot flow, `docs/WINDOWS.md` §4).
+
+### Highlights
+
+- **Add account** signs in the new account: the launcher closes the main Claude, opens a blank Claude for the sign-in
+  and puts the main profile back afterwards.
+- Cards created in 0.3.0 show "Not signed in" and get **Sign in**.
+- The sign-in is detected automatically. **I've signed in** is the fallback, and **Cancel** works at any point.
+- If a sign-in is interrupted, the next start offers **Restore main profile** or **Continue sign-in** before anything
+  else.
 
 ### Added
 
@@ -445,6 +557,14 @@ Phase 4: signing in extra accounts from the launcher (snapshot flow, `docs/WINDO
 
 Phase 3: the first usable version. Cards open Claude; signing in extra accounts from the launcher arrives in 0.4.0.
 
+### Highlights
+
+- A click on a card opens Claude for that account, each extra account in its own profile folder. The launcher closes
+  by itself afterwards.
+- Cards show "Running" while that account's Claude is open.
+- **Add account** creates a card and its profile folder. It does not sign in yet.
+- **Remove** also deletes the account's profile folder. It is refused while that account's Claude is open.
+
 ### Added
 
 - Clicking a card opens Claude for that account: Main without flag, other accounts with
@@ -470,6 +590,13 @@ Phase 3: the first usable version. Cards open Claude; signing in extra accounts 
 ## [0.2.0] - 2026-10-26
 
 Phase 2: the real screen, with sample accounts. Opening accounts arrives in 0.3.0.
+
+### Highlights
+
+- The launcher screen: a greeting by time of day with your Windows name, which you can edit, and one card per account
+  in a single row.
+- Card ⋯ menu with **Rename** and **Remove**.
+- The accounts are samples. This version does not open Claude yet.
 
 ### Added
 
@@ -507,6 +634,11 @@ Phase 2: the real screen, with sample accounts. Opening accounts arrives in 0.3.
 ## [0.1.0] - 2026-10-26
 
 First pre-release: the project skeleton (Phase 1) plus the GitHub process and English rename (Phase 1.5).
+
+### Highlights
+
+- First pre-release: a Windows installer and an app with a placeholder window. It does not handle accounts yet.
+- The project is named **Multi-Account Launcher for Claude**, and its interface is in English.
 
 ### Added
 

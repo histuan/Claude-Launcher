@@ -26,6 +26,10 @@ contextBridge.exposeInMainWorld('launcher', {
   runningAccounts: () => ipcRenderer.invoke('launcher:runningAccounts'),
   cardsShown: () => ipcRenderer.invoke('launcher:cardsShown'),
   openVersionNotes: () => ipcRenderer.invoke('launcher:openVersionNotes'),
+  history: () => ipcRenderer.invoke('launcher:history'),
+  whatsNew: () => ipcRenderer.invoke('launcher:whatsNew'),
+  whatsNewSeen: () => ipcRenderer.invoke('launcher:whatsNewSeen'),
+  openRepo: () => ipcRenderer.invoke('launcher:openRepo'),
   copyDiagnostics: () => ipcRenderer.invoke('launcher:copyDiagnostics'),
   updates: {
     onStatus: (listener: (status: unknown) => void) => {

@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url';
 import type { ActionError, ActionResult, LauncherState, SignInStatus, SignInTarget, UpdateStatus } from '../core/api.js';
 import {
   addAccount, afterSignIn, defaultConfig, isMain, removeAccount, renameAccount, setClaudeApp, setDetails, setGreetingName, setPhoto, setSignedIn,
-  profileDirFor, setClaudeCheck, setKnownUpdate, setStartupCache,
+  profileDirFor, setClaudeCheck, setKnownUpdate, setLastSeenVersion, setStartupCache,
   type ClaudeCheck, type LauncherConfig,
 } from '../core/config.js';
 import { CachedLookup } from '../core/cachedLookup.js';
+import { createChangelogReader, whatsNewToShow, type ChangelogEntry } from '../core/changelog.js';
 import { findClaudeApp, lookupError, type ClaudeLookup } from '../core/claudeApp.js';
 import { checkDetails } from '../core/details.js';
 import { buildDiagnostics, type DiagnosticsAccount } from '../core/diagnostics.js';
@@ -57,6 +58,7 @@ const onWindows = process.platform === 'win32';
  * account keys. The self-check runs, and nothing at all is written to the launcher config.
  */
 const simulate = process.argv.includes('--simulate-claude-change');
+const updated = process.argv.includes('--updated');
 const store = new ConfigStore(path.join(app.getPath('userData'), 'config.json'), simulate);
 /** The Claude.exe found last (config cache): process queries match it first (guard 6). */
 const knownExe = (): string | null => store.current.claudeApp?.exe ?? null;
@@ -541,7 +543,22 @@ async function beginMemories(sourceId: string, targetId: string): Promise<Action
 
 // ---------- Self-update (Phase 5.2) ----------
 
-const RELEASES_URL = 'https://github.com/histuan/Claude-Launcher/releases';
+const REPO_URL = 'https://github.com/histuan/Claude-Launcher';
+const RELEASES_URL = `${REPO_URL}/releases`;
+const changelogFile = path.join(here, '..', 'CHANGELOG.md');
+const loadHistory = createChangelogReader(
+  () => readFile(changelogFile, 'utf8'),
+  app.getVersion(),
+  (err) => console.warn(`Could not read ${changelogFile}: ${(err as Error).message}`),
+);
+
+async function whatsNew(): Promise<ChangelogEntry[]> {
+  if (simulate) return [];
+  const lastSeen = store.current.lastSeenVersion;
+  const current = app.getVersion();
+  if (lastSeen === current || (lastSeen === null && !updated)) return [];
+  return whatsNewToShow(lastSeen, current, updated, await loadHistory());
+}
 let offeredVersion: string | null = null;
 /** The last update status: sent to the window once the cards are shown, then as it changes. */
 let updateStatus: UpdateStatus | null = null;
@@ -693,7 +710,15 @@ function registerIpc(): void {
   ipcMain.handle('launcher:update:openNotes', () => shell.openExternal(
     offeredVersion ? releasePageUrl(RELEASES_URL, offeredVersion) : RELEASES_URL));
   ipcMain.handle('launcher:openVersionNotes', () => shell.openExternal(releasePageUrl(RELEASES_URL, app.getVersion())));
+  ipcMain.handle('launcher:openRepo', () => shell.openExternal(REPO_URL));
   ipcMain.handle('launcher:update:openReleases', () => shell.openExternal(RELEASES_URL));
+  ipcMain.handle('launcher:history', () => loadHistory());
+  ipcMain.handle('launcher:whatsNew', () => whatsNew());
+  ipcMain.handle('launcher:whatsNewSeen', async () => {
+    if (simulate) return;
+    await store.update((c) => setLastSeenVersion(c, app.getVersion())).catch((err: unknown) =>
+      console.warn(`Could not save the last seen version: ${(err as Error).message}`));
+  });
   ipcMain.handle('launcher:copyDiagnostics', () => copyDiagnostics().catch((err: unknown) => {
     console.warn(`Could not copy the diagnostics: ${(err as Error).message}`);
     return false;
@@ -779,6 +804,11 @@ async function start(): Promise<void> {
   const marker = flow ? await flow.pending() : null;
   // First run: only Main. Phase 2 sample accounts (demo-*) are dropped by parseConfig.
   await store.load(defaultConfig);
+  // Fresh install (no lastSeenVersion, not started by the updater): record the installed version without showing What's new.
+  if (!simulate && store.current.lastSeenVersion === null && !updated) {
+    await store.update((c) => setLastSeenVersion(c, app.getVersion())).catch((err: unknown) =>
+      console.warn(`Could not save the last seen version: ${(err as Error).message}`));
+  }
   const cachedClaude = store.current.claudeApp;
   claudeChanged = simulate || claudeChangedSince(cachedClaude, store.current.claudeCheck, existsSync);
   lastCheck = store.current.claudeCheck;
