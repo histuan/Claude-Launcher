@@ -24,7 +24,7 @@ export const strings = {
   badges: {
     main: 'Main',
   } satisfies Record<CardBadge, string>,
-  /** Bottom-right corner, e.g. "v0.6.2": opens the version history (1.0.3). */
+  /** Bottom-right corner, e.g. "v0.6.2": opens its release page on GitHub. */
   version: (version: string) => `v${version}`,
   /** Tooltip of the version label. */
   logs: (file: string) => `Logs: ${file}`,
@@ -309,11 +309,14 @@ export const strings = {
     finishingDetail: 'The launcher opens again by itself in a few seconds.',
     ok: 'OK',
   },
-  /** 1.0.3: shown once after an update, and from the version label with the whole history. */
+  /** 1.0.3: shown once after an update; 1.0.4: also from the "What's new" corner link. Both show the whole history. */
   whatsNew: {
+    link: "What's new",
     title: (version: string) => `What's new in ${version}`,
     historyTitle: 'Version history',
     current: 'Current',
+    /** 1.0.4: versions that arrived with this update. */
+    new: 'New',
     beta: 'Beta',
     showDetails: 'Show details',
     hideDetails: 'Hide details',

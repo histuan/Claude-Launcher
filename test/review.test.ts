@@ -92,6 +92,6 @@ test('the window never navigates away and never opens another window', () => {
   for (const m of main.matchAll(/shell\.openExternal\(([^;]*)\)/g)) assert.match(m[1]!, /\b(?:REPO_URL|RELEASES_URL)\b/);
 });
 
-test('"Copy diagnostics" sits next to the version label, in the same style', () => {
-  assert.match(html, /<button id="diagnostics" class="text-link version" type="button" aria-live="polite"><\/button>\s*<button id="version"/);
+test('"What\'s new" and "Copy diagnostics" sit next to the version label, in the same style', () => {
+  assert.match(html, /<button id="whatsnew-link" class="text-link version" type="button"><\/button>\s*<button id="diagnostics" class="text-link version" type="button" aria-live="polite"><\/button>\s*<button id="version"/);
 });

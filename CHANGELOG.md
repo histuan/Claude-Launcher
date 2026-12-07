@@ -8,6 +8,23 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-06
+
+What's new gets its own link in the corner, and the window after an update shows every version.
+
+### Highlights
+
+- **What's new** in the bottom-right corner opens the version history.
+- After an update, What's new marks the versions you just got as **New** and lists the older ones below them.
+- The version number opens its release page on GitHub again.
+
+### Changed
+
+- A **What's new** link sits in the corner next to **Copy diagnostics** and opens the version history dialog.
+- The dialog that opens once after an update lists the whole history, newest first, starting at the top. The
+  versions released since the one you had carry a **New** tag next to **Current**.
+- The version label opens this version's release notes on GitHub, as it did before 1.0.3.
+
 ## [1.0.3] - 2026-12-06
 
 A What's new window that opens once after an update, and the full version history one click away.
@@ -677,6 +694,7 @@ First pre-release: the project skeleton (Phase 1) plus the GitHub process and En
   pushes to `main`.
 
 [Unreleased]: https://github.com/histuan/Claude-Launcher/compare/v1.0.3...HEAD
+[1.0.4]: https://github.com/histuan/Claude-Launcher/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/histuan/Claude-Launcher/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/histuan/Claude-Launcher/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/histuan/Claude-Launcher/compare/v1.0.0...v1.0.1

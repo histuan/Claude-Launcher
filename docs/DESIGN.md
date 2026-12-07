@@ -154,7 +154,7 @@ are OFL and bundled with `@fontsource`; no CDN.
 - **Release title** (serif 500, 17px): a version number in What's new.
 - **Body** (sans, 14px): dialog text, menu items, buttons.
 - **Small** (sans, 12-13px): e-mail, hints, lists inside dialogs.
-- **Corner** (sans, 11px): version label, Copy diagnostics, Update to X.
+- **Corner** (sans, 11px): Update to X, What's new, Copy diagnostics, version label (in that order).
 
 **The Serif Is For Names Rule.** Serif only for the greeting, dialog titles, account names and avatar initials.
 Never for buttons, lists or body text.

@@ -1048,24 +1048,26 @@ byId('whatsnew-notes').addEventListener('click', () => void api.openVersionNotes
 byId('whatsnew-repo').addEventListener('click', () => void api.openRepo());
 whatsNewClose.addEventListener('click', () => whatsNewDialog.close());
 
-function openWhatsNew(title: string, entries: ChangelogEntry[]): void {
+function openWhatsNew(title: string, entries: ChangelogEntry[], newVersions: string[] = []): void {
   byId('whatsnew-title').textContent = title;
-  whatsNewList.replaceChildren(...releaseList(entries));
+  whatsNewList.replaceChildren(...releaseList(entries, newVersions));
   openModal(whatsNewDialog);
   whatsNewList.scrollTop = 0;
   whatsNewClose.focus();
 }
 
-/** Once after an update. Never on top of another dialog; the version counts as seen only when the dialog opens. */
+/** Once after an update: the whole history, the versions new since the last one seen tagged "New" (1.0.4).
+ *  Never on top of another dialog; the version counts as seen only when the dialog opens. */
 async function showWhatsNew(): Promise<void> {
-  const entries = await api.whatsNew().catch(() => []);
-  if (entries.length === 0) return;
+  const fresh = await api.whatsNew().catch(() => []);
+  if (fresh.length === 0) return;
+  const history = await api.history().catch(() => []);
   while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 1_000));
-  openWhatsNew(strings.whatsNew.title(state.version), entries);
+  openWhatsNew(strings.whatsNew.title(state.version), history.length > 0 ? history : fresh, fresh.map((e) => e.version));
   void api.whatsNewSeen();
 }
 
-/** The version label: the whole history (an empty list shows one line and the two links). */
+/** The "What's new" corner link (1.0.4): the whole history (an empty list shows one line and the two links). */
 async function showHistory(): Promise<void> {
   openWhatsNew(strings.whatsNew.historyTitle, await api.history().catch(() => []));
 }
@@ -1083,7 +1085,10 @@ state = await api.getState();
 const version = byId('version');
 version.textContent = strings.version(state.version);
 version.title = strings.logs(state.timingsLog);
-version.addEventListener('click', () => void showHistory());
+version.addEventListener('click', () => void api.openVersionNotes());
+const whatsNewLink = byId('whatsnew-link');
+whatsNewLink.textContent = strings.whatsNew.link;
+whatsNewLink.addEventListener('click', () => void showHistory());
 // "Copy diagnostics" (0.7.0): the main process builds the report; the link says "Copied" for ~2 s.
 const diagnostics = byId<HTMLButtonElement>('diagnostics');
 diagnostics.textContent = strings.diagnostics.link;
