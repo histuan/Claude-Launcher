@@ -24,7 +24,7 @@ export const strings = {
   badges: {
     main: 'Main',
   } satisfies Record<CardBadge, string>,
-  /** Bottom-right corner, e.g. "v0.6.2": a link to that version's release page (0.6.2). */
+  /** Bottom-right corner, e.g. "v0.6.2": opens the version history (1.0.3). */
   version: (version: string) => `v${version}`,
   /** Tooltip of the version label. */
   logs: (file: string) => `Logs: ${file}`,
@@ -290,7 +290,8 @@ export const strings = {
   update: {
     title: (version: string) => `Version ${version} is available. Install now?`,
     body: 'The launcher closes, installs it and opens again by itself.',
-    whatsNew: 'What\'s new',
+    /** Opens the newer version's release page: the bundled changelog cannot know it yet (1.0.3). */
+    releaseNotes: 'Release notes on GitHub',
     later: 'Later',
     install: 'Install',
     downloading: (percent: number) => `Downloading… ${percent}%`,
@@ -307,6 +308,19 @@ export const strings = {
     finishing: 'Finishing the update…',
     finishingDetail: 'The launcher opens again by itself in a few seconds.',
     ok: 'OK',
+  },
+  /** 1.0.3: shown once after an update, and from the version label with the whole history. */
+  whatsNew: {
+    title: (version: string) => `What's new in ${version}`,
+    historyTitle: 'Version history',
+    current: 'Current',
+    beta: 'Beta',
+    showDetails: 'Show details',
+    hideDetails: 'Hide details',
+    empty: 'The version history is not available in this build.',
+    releaseNotes: 'Release notes on GitHub',
+    repo: 'GitHub page',
+    close: 'Close',
   },
   /** 1.0.1: self-check after a Claude update; shown only for a new failure. */
   selfCheck: {

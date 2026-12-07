@@ -1,7 +1,7 @@
 # Status
 
-**Current state:** **v1.0.2 in review** (patch on top of 1.0.1, released 2026-11-10 in PR #57): single-instance lock,
-two sign-in safety fixes, Cancel focused in Remove, `hidden` always hides. Works on Windows 10
+**Current state:** **v1.0.3 in review**: a What's new dialog after an update and the version history from the
+version label (#67). 1.0.2 (single-instance lock, two sign-in safety fixes) is released. Works on Windows 10
 and 11 (Windows 10 confirmed by users); e-mail and Google sign-in both tested. Next: Phase 8 in
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against: [`IDEAS.md`](./IDEAS.md).
 
@@ -81,6 +81,22 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### 1.0.3 (What's new)
+
+Before the merge, check only the harness screenshots (`tools/check.ps1 -Shots`, files `29-*`, `30-*`, `31-*` in
+`out/shots/`). Do not install the PR build or run `npm start` on the real PC: both save `lastSeenVersion = 1.0.3` in
+the real config, and step 1 below would then show nothing.
+
+After the merge, with 1.0.2 installed:
+
+1. Update from the launcher: it opens again with **What's new in 1.0.3**, once. Close it and open the launcher again:
+   it does not come back.
+2. Open the launcher while the installer is still running: after the update the launcher opens.
+3. Click the version number (bottom-right): **Version history** lists every version. **Release notes on GitHub** and
+   **GitHub page** open the browser.
+4. Shrink the window to 720 x 480: the list scrolls and the buttons stay visible.
+5. The Start menu entry, the pinned taskbar icon and the install folder are unchanged.
 
 ### 1.0.2 (patch)
 
