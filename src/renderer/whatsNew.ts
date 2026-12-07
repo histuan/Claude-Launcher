@@ -4,9 +4,10 @@ import type { ChangelogEntry } from '../core/api.js';
 import { h } from './dom.js';
 import { strings } from './strings.js';
 
-function release(entry: ChangelogEntry): HTMLElement {
+function release(entry: ChangelogEntry, isNew: boolean): HTMLElement {
   const heading = h('h3', {}, entry.version);
   if (entry.current) heading.append(h('span', { class: 'tag current' }, strings.whatsNew.current));
+  if (isNew) heading.append(h('span', { class: 'tag current' }, strings.whatsNew.new));
   if (entry.beta) heading.append(h('span', { class: 'tag' }, strings.whatsNew.beta));
   if (entry.date) heading.append(h('span', { class: 'date' }, entry.date));
 
@@ -26,7 +27,9 @@ function release(entry: ChangelogEntry): HTMLElement {
   return block;
 }
 
-/** The versions as DOM nodes, or one line of text when there is nothing to show (file missing). */
-export function releaseList(entries: ChangelogEntry[]): HTMLElement[] {
-  return entries.length > 0 ? entries.map(release) : [h('p', { class: 'empty' }, strings.whatsNew.empty)];
+/** The versions as DOM nodes (those in newVersions tagged "New"), or one line of text when there is nothing to show. */
+export function releaseList(entries: ChangelogEntry[], newVersions: string[] = []): HTMLElement[] {
+  return entries.length > 0
+    ? entries.map((entry) => release(entry, newVersions.includes(entry.version)))
+    : [h('p', { class: 'empty' }, strings.whatsNew.empty)];
 }

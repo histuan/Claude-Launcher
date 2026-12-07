@@ -1,7 +1,8 @@
 # Status
 
-**Current state:** **v1.0.3 in review**: a What's new dialog after an update and the version history from the
-version label (#67). 1.0.2 (single-instance lock, two sign-in safety fixes) is released. Works on Windows 10
+**Current state:** **v1.0.4 in review**: a What's new link in the corner, the whole history after an update with
+the new versions tagged, and the version label back to the release page (#70). 1.0.3 (What's new dialog) is
+released. Works on Windows 10
 and 11 (Windows 10 confirmed by users); e-mail and Google sign-in both tested. Next: Phase 8 in
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against: [`IDEAS.md`](./IDEAS.md).
 
@@ -81,6 +82,20 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### 1.0.4 (What's new link)
+
+Before the merge, check only the harness screenshots (`tools/check.ps1 -Shots`, files `25-*`, `28-*`, `29-*`,
+`30-*`, `31-*` in `out/shots/`). Do not install the PR build or run `npm start` on the real PC: both save
+`lastSeenVersion = 1.0.4` in the real config, and step 1 below would then show nothing.
+
+After the merge, with 1.0.3 installed:
+
+1. Update from the launcher: it opens again with **What's new in 1.0.4**, once, scrolled to the top. 1.0.4 shows
+   **Current** and **New**; scroll down to 0.1.0.
+2. Click **What's new** in the bottom-right corner: **Version history** opens, no **New** tags.
+3. Click the version number: the 1.0.4 release page opens in the browser.
+4. At 720 x 480, with an **Update to X** link showing, the corner fits on one line.
 
 ### 1.0.3 (What's new)
 
