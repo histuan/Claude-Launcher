@@ -5,15 +5,54 @@ import type { DetailsError } from '../core/details.js';
 import type { MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
 import type { DiagnosticsText } from '../core/diagnostics.js';
-import type { GreetingPeriod } from '../core/greeting.js';
+import type { GreetingSlot } from '../core/greeting.js';
 
 export const strings = {
   appName: 'Multi-Account Launcher for Claude',
-  greeting: {
-    morning: 'Good morning',
-    afternoon: 'Good afternoon',
-    evening: 'Good evening',
-  } satisfies Record<GreetingPeriod, string>,
+  /** First template in each slot is the classic line (weighted higher and used when varied greetings are off). */
+  greetings: {
+    lateNight: [
+      'Good evening, {name}',
+      'Still up, {name}?',
+      'Night owl mode, {name}',
+      'Burning the midnight oil, {name}',
+      'Quiet hours, {name}',
+    ],
+    earlyMorning: [
+      'Good morning, {name}',
+      'Early start, {name}',
+      'Up with the sun, {name}',
+    ],
+    morning: [
+      'Good morning, {name}',
+      'Morning, {name}',
+      'Ready when you are, {name}',
+    ],
+    midday: [
+      'Good afternoon, {name}',
+      'Lunch break, {name}?',
+    ],
+    afternoon: [
+      'Good afternoon, {name}',
+      'Afternoon, {name}',
+      'Back at it, {name}',
+    ],
+    evening: [
+      'Good evening, {name}',
+      'Evening, {name}',
+    ],
+    night: [
+      'Good evening, {name}',
+      'Winding down, {name}?',
+      'One more thing, {name}?',
+    ],
+  } satisfies Record<GreetingSlot, readonly string[]>,
+  rareGreetings: [
+    'Hello again, {name}',
+    'Fancy seeing you here, {name}',
+    "Plot twist: it's {name}",
+    'The cards missed you, {name}',
+  ] as readonly string[],
   /** Used only if Windows gives no name at all. */
   greetingNoName: 'there',
   editName: 'Edit name',
@@ -289,11 +328,13 @@ export const strings = {
   /** Self-update (Phase 5.2, 0.6.2): asked once per start; nothing is ever forced. */
   update: {
     title: (version: string) => `Version ${version} is available. Install now?`,
+    updatingTitle: (version: string) => `Updating to ${version}`,
     body: 'The launcher closes, installs it and opens again by itself.',
     /** Opens the newer version's release page: the bundled changelog cannot know it yet (1.0.3). */
     releaseNotes: 'Release notes on GitHub',
     later: 'Later',
     install: 'Install',
+    tryAgain: 'Try again',
     downloading: (percent: number) => `Downloading… ${percent}%`,
     // The install is silent (no installer window): say how long the gap is.
     installing: 'Installing… the launcher opens again in about 20 seconds.',

@@ -47,7 +47,7 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
 - Original icon and free serif font (no logo and no official Claude font).
 - Dark theme only in v1; the launcher closes by itself after opening an account.
 - TypeScript with plain `tsc` (no bundler); a small `scripts/copy-assets.ts` copies the renderer's HTML/CSS into `out/`.
-- `src/core` returns language-neutral keys (e.g. `greetingFor()` → `'morning'`); texts come from `strings.ts`.
+- `src/core` returns language-neutral keys (e.g. `slotFor()` → `'morning'`); texts come from `strings.ts`.
 - Config: Main is the account with `profileDir: null`, always first, never removed; its `label` is `null` until renamed
   (shows `strings.mainAccount`). Other accounts: `profileDir` = `%USERPROFILE%\ClaudeProfiles\<id>` (from the env var).
   Names are trimmed and capped at 40 characters. An unreadable config is renamed to `config.json.corrupt-<time>`.
@@ -82,6 +82,20 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Phase 8A (varied greetings, update dialog and card badge)
+
+1. **Greetings.** Close and reopen the launcher a few times: the greeting varies within the current time-of-day slot
+   and does not repeat the previous line immediately. Leave the window open for a minute: the line stays steady until
+   a time-slot boundary passes.
+2. **Edit name.** Hover the greeting name (not the prefix or any trailing `?`): the pencil appears on the name only.
+   Click the name: the text field matches the name width instead of jumping sideways. Try a 40-character name at
+   720 x 480: it truncates with an ellipsis and keeps any trailing `?` on the same line.
+3. **Update dialog.** Verified in the harness (`22-update-available`, `23-update-downloading`, `23-update-installing`,
+   `24-update-failed`): downloading and installing show **Updating to X**, and a failed update shows the message in
+   body colour with the Releases link, **Close** and **Try again**.
+4. **Card badge.** With a signed-out extra account running (`27-statuses`, `28-min-window`), **Running · Not signed
+   in** wraps before the `⋯` button without overlapping it.
 
 ### 1.0.4 (What's new link)
 
