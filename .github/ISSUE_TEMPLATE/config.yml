@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/histuan/Claude-Launcher/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.
+  - name: Documentation and FAQ
+    url: https://github.com/histuan/Claude-Launcher#readme
+    about: Read installation steps, privacy details, and troubleshooting in the README.
+  - name: Releases and changelog
+    url: https://github.com/histuan/Claude-Launcher/releases
+    about: Download the latest Windows installer and read release notes.

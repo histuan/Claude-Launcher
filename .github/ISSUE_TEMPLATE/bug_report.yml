@@ -1,0 +1,73 @@
+name: Bug report
+description: Report a bug or unexpected behavior in Multi-Account Launcher for Claude
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not use this form for security vulnerabilities. Report them privately via [GitHub Private Vulnerability Reporting](https://github.com/histuan/Claude-Launcher/security/advisories/new).
+        Before submitting, make sure your report does not contain personal e-mails, tokens, cookies, or private file paths.
+
+  - type: input
+    id: launcher_version
+    attributes:
+      label: Launcher version
+      description: Shown in the bottom-right corner of the launcher window.
+      placeholder: "1.0.4"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows version
+      description: Run `winver` to check your Windows edition and version.
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: input
+    id: claude_version
+    attributes:
+      label: Claude Desktop version
+      description: Optional. Include if known or shown in Copy diagnostics.
+      placeholder: "5.1231.0.0"
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: Describe what went wrong and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps to trigger the problem.
+      placeholder: |
+        1. Open the launcher
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Copy diagnostics output
+      description: Click "Copy diagnostics" in the bottom-right corner of the launcher and paste the text here. Review it before posting so no personal e-mail or secret is included.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Privacy check
+      options:
+        - label: I checked that this report does not include personal e-mails, session cookies, tokens, or secrets.
+          required: true
