@@ -90,6 +90,26 @@ export function splitMemoryParts(files: MemoryFile[], max = MAX_MEMORY_CHARS): M
 }
 
 /**
+ * The files from part `part` (0-based) onward, grouped exactly as splitMemoryParts groups them at `max`. Step 2 uses it
+ * to split only what is left, so parts already imported are not offered again (#60).
+ */
+export function filesFromPart(files: MemoryFile[], max: number, part: number): MemoryFile[] {
+  let index = 0;
+  let length = 0;
+  for (let i = 0; i < files.length; i++) {
+    const size = memorySection(files[i]!).length;
+    if (length && length + SEPARATOR.length + size > max) {
+      index++;
+      length = size;
+    } else {
+      length = length ? length + SEPARATOR.length + size : size;
+    }
+    if (index === part) return files.slice(i);
+  }
+  return [];
+}
+
+/**
  * Re-splits whole files at half the current limit (repeating if a single halving would still produce the same part
  * count), never cutting a file. A single file over the new limit is reported as `fileTooLong`.
  */

@@ -7,7 +7,7 @@ import type { Account } from '../core/config.js';
 import { checkDetails, type Details } from '../core/details.js';
 import {
   checkedByDefault, checkMemoryText, joinMemoryFiles, MAX_MEMORY_CHARS, MAX_MEMORY_PARTS, memoryFolders, memorySection,
-  memorySources, splitMemoryParts, splitMemorySmaller, type MemoryFile,
+  filesFromPart, memorySources, splitMemoryParts, splitMemorySmaller, type MemoryFile,
 } from '../core/memories.js';
 import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
@@ -603,10 +603,13 @@ async function openMemoriesClaude(): Promise<void> {
 
 async function splitMemoriesSmaller(): Promise<void> {
   if (memoriesStep !== 'import' || !importFiles || !importTarget) return;
-  const split = splitMemorySmaller(importFiles, importLimit);
+  // Only the part on the clipboard and the ones after it: earlier parts may already be imported.
+  const skipped = partIndex;
+  const remaining = filesFromPart(importFiles, importLimit, skipped);
+  const split = splitMemorySmaller(remaining, importLimit);
   if ('error' in split) {
     if (split.error === 'fileTooLong') {
-      const file = importFiles.find((f) => f.path === split.path);
+      const file = remaining.find((f) => f.path === split.path);
       memoriesError.textContent = strings.memories.splitFileTooLong(
         split.path, characters(file ? memorySection(file).length : 0), characters(split.max),
       );
@@ -623,13 +626,14 @@ async function splitMemoriesSmaller(): Promise<void> {
   try {
     await api.memories.replaceParts(split.parts);
     if (memoriesStep !== 'import' || !importTarget) return;
+    importFiles = remaining;
     importLimit = split.max;
     partCount = split.parts.length;
     partIndex = 0;
     const text = strings.memories.import;
     byId('memories-body').textContent = text.partsBody(cardName(importTarget), partCount, characters(importLimit));
     memoriesCopy.textContent = text.copyPart;
-    memoriesTip.textContent = text.splitUpdated(partCount, characters(importLimit));
+    memoriesTip.textContent = text.splitUpdated(partCount, characters(importLimit), skipped);
     renderPart();
   } finally {
     memoriesSplit.disabled = false;

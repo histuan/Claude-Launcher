@@ -269,8 +269,10 @@ export const strings = {
       copied: 'The memories are on the clipboard again.',
       partCopied: (part: number, parts: number) => `Part ${part} of ${parts} is on the clipboard again.`,
       splitSmaller: 'Claude said it\'s too long? Split into smaller parts',
-      splitUpdated: (parts: number, limit: string) => `Split into ${parts} smaller parts (under ${limit} characters each). `
-        + 'Part 1 is on the clipboard.',
+      /** `skipped` = parts before the refused one, left out because they may already be imported. */
+      splitUpdated: (parts: number, limit: string, skipped: number) => (skipped > 0
+        ? `The rest (from the part Claude refused) is now in ${parts} smaller parts`
+        : `Split into ${parts} smaller parts`) + ` (under ${limit} characters each). Part 1 is on the clipboard.`,
       tooManyParts: (max: number) => `Splitting further would need more than ${max} parts. `
         + 'Cancel and uncheck some files in step 1.',
       done: 'Done',

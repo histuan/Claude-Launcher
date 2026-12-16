@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import type { Account } from '../src/core/config.js';
 import {
   checkedByDefault, checkMemoryText, joinMemoryFiles, MAX_MEMORY_CHARS, memoryFolders, memorySection, memorySources,
-  splitMemoryParts, splitMemorySmaller, type MemoryFile,
+  filesFromPart, splitMemoryParts, splitMemorySmaller, type MemoryFile,
 } from '../src/core/memories.js';
 
 const acc = (id: string, profileDir: string | null): Account =>
@@ -148,4 +148,26 @@ test('a single file over the limit is reported, never cut', () => {
 
 test('no file checked = nothing to import', () => {
   assert.deepEqual(splitMemoryParts([]), { error: 'empty' });
+});
+
+test('filesFromPart starts at the first file of a part, grouped like splitMemoryParts (#60)', () => {
+  const files = Array.from({ length: 6 }, (_, i) => file(`f${i}.md`, 12_000));
+  const split = splitMemoryParts(files, 40_000);
+  assert.ok('parts' in split);
+  assert.equal(split.parts.length, 2);
+  assert.deepEqual(filesFromPart(files, 40_000, 0).map((f) => f.path), files.map((f) => f.path));
+  assert.deepEqual(filesFromPart(files, 40_000, 1).map((f) => f.path), ['f3.md', 'f4.md', 'f5.md']);
+  assert.deepEqual(filesFromPart(files, 40_000, 2), []);
+  assert.equal(joinMemoryFiles(filesFromPart(files, 40_000, 1)), split.parts[1]);
+});
+
+test('splitting smaller after part 1 was imported does not offer part 1 again (#60)', () => {
+  const files = Array.from({ length: 6 }, (_, i) => file(`f${i}.md`, 12_000));
+  // Part 1 (f0-f2) was imported; Claude refused part 2, so only f3-f5 are split again.
+  const smaller = splitMemorySmaller(filesFromPart(files, 40_000, 1), 40_000);
+  assert.ok('parts' in smaller);
+  assert.equal(smaller.max, 20_000);
+  assert.equal(smaller.parts.length, 3);
+  assert.ok(smaller.parts.every((part) => !/f[0-2]\.md/.test(part)));
+  assert.ok(smaller.parts[0]!.includes('f3.md'));
 });
