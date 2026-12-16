@@ -87,11 +87,19 @@ jobs:
           # A fixed-name copy of the installer, so releases/latest/download/Claude-Launcher-Setup.exe (the README
           # button) always downloads the latest one. The self-update keeps using the versioned file in latest.yml.
           cp "dist/Claude-Launcher-Setup-$version.exe" dist/Claude-Launcher-Setup.exe
+          sha256=$(sha256sum "dist/Claude-Launcher-Setup-$version.exe" | awk '{print $1}')
+          if [ -z "$sha256" ]; then
+            echo "::error::failed to compute SHA-256 for dist/Claude-Launcher-Setup-$version.exe"
+            exit 1
+          fi
           # The download link goes first in the notes, so nobody has to pick among the files at the bottom.
           url="https://github.com/histuan/Claude-Launcher/releases/download/$tag/Claude-Launcher-Setup-$version.exe"
           { printf '## Download\n\n**[⬇ Download Claude-Launcher-Setup-%s.exe](%s)** (Windows 10 / 11)\n\n' "$version" "$url"
+            printf 'SHA-256: `%s`\n\n' "$sha256"
             printf 'Already installed? The launcher updates itself and asks you first. The other files below are used\n'
-            printf 'by that automatic update; you do not need them.\n\n## What changed\n'
+            printf 'by that automatic update; you do not need them.\n\n'
+            printf 'Multi-Account Launcher for Claude is an unofficial Windows launcher that opens the official Claude desktop app in separate profiles, one account per profile.\n\n'
+            printf 'This installer is not code-signed yet, so Edge and Windows SmartScreen show a warning; see [First install](https://github.com/histuan/Claude-Launcher/blob/main/README.md#first-install).\n\n## What changed\n'
             cat release-notes.md; } > release-notes-full.md
           mv release-notes-full.md release-notes.md
           # Since 0.6.0 the self-update (electron-updater, GitHub provider) reads latest.yml from the latest release
