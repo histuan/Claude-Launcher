@@ -2,8 +2,14 @@
 // servers and there is no official API, so the person copies them in one account and imports them in another.
 import type { Account } from './config.js';
 
-/** Far more than a memory list; a bigger paste is almost certainly the wrong text. */
-export const MAX_MEMORY_CHARS = 100_000;
+/**
+ * Estimate of what Claude's memory import accepts in one paste (~40,000 characters). Claude does not document its
+ * real limit (and may count tokens rather than characters), so step 2 lets the person split smaller if refused.
+ */
+export const MAX_MEMORY_CHARS = 40_000;
+
+/** A 2 MB export split at 40,000 characters needs ~52 parts, and smaller re-splits can multiply that; capped at 200. */
+export const MAX_MEMORY_PARTS = 200;
 
 export type MemoryTextError = 'empty' | 'tooLong';
 
@@ -56,6 +62,11 @@ export const joinMemoryFiles = (files: MemoryFile[]): string => files.map(memory
 
 export type MemorySplit = { parts: string[] } | { error: 'empty' } | { error: 'fileTooLong'; path: string };
 
+export type MemorySmallerSplit =
+  | { max: number; parts: string[] }
+  | { max: number; error: 'empty' }
+  | { max: number; error: 'fileTooLong'; path: string };
+
 /**
  * Parts of whole files (in the given order), each at most `max` characters, for one Start import each. A file is
  * never cut: one that alone is over the limit is reported instead.
@@ -76,6 +87,25 @@ export function splitMemoryParts(files: MemoryFile[], max = MAX_MEMORY_CHARS): M
   }
   parts.push(current);
   return { parts };
+}
+
+/**
+ * Re-splits whole files at half the current limit (repeating if a single halving would still produce the same part
+ * count), never cutting a file. A single file over the new limit is reported as `fileTooLong`.
+ */
+export function splitMemorySmaller(files: MemoryFile[], currentMax: number): MemorySmallerSplit {
+  if (files.length === 0) return { max: Math.max(1, Math.floor(currentMax / 2)), error: 'empty' };
+  const current = splitMemoryParts(files, currentMax);
+  const minParts = 'parts' in current ? current.parts.length : 0;
+  let max = currentMax;
+  while (max > 1) {
+    max = Math.max(1, Math.floor(max / 2));
+    const next = splitMemoryParts(files, max);
+    if ('error' in next) return { max, ...next };
+    if (next.parts.length > minParts) return { max, parts: next.parts };
+  }
+  const last = splitMemoryParts(files, 1);
+  return 'error' in last ? { max: 1, ...last } : { max: 1, parts: last.parts };
 }
 
 export function checkMemoryText(text: string): { text: string } | { error: MemoryTextError } {

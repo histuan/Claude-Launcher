@@ -2,12 +2,11 @@
 // limit, imported one Start import at a time) kept ONLY in this object's memory.
 // It is never written to disk or to a log, and it is cleared on Done and on Cancel. Windows calls are injected.
 import type { ActionError } from '../core/api.js';
-import { checkMemoryText } from '../core/memories.js';
+import { checkMemoryText, MAX_MEMORY_PARTS } from '../core/memories.js';
 
-/** A 2 MB export split at 100,000 characters needs about 21 parts; more is not a memory export. */
-export const MAX_MEMORY_PARTS = 25;
+export { MAX_MEMORY_PARTS };
 
-/** warning → (Proceed) copy: source open, waiting for the text → import: target open, a part on the clipboard. */
+/** warning → (Proceed) copy: waiting for the text → import: a part on the clipboard. Claude opens only on demand. */
 export type MemoryStep = 'warning' | 'copy' | 'import';
 
 export interface MemoryTransferDeps {
@@ -37,36 +36,44 @@ export class MemoryTransfer {
     this.deps.log(`memories: ${sourceId} → ${targetId}: warning`);
   }
 
-  /** Proceed: opens the source account. A failed open stays on the warning. */
-  async proceed(): Promise<ActionError | null> {
+  /** Proceed: accepts the warning and moves to step 1 without opening Claude yet (#64). */
+  async proceed(): Promise<void> {
     const session = this.at('warning');
-    const error = await this.deps.open(session.sourceId);
-    if (error) {
-      this.deps.log(`memories: open ${session.sourceId} failed (${error})`);
-      return error;
-    }
-    if (this.session === session) session.step = 'copy';
+    session.step = 'copy';
     this.deps.log('memories: step copy');
-    return null;
+  }
+
+  /** Opens the Claude account for the current step (source in step 1, target in step 2) when the person is ready. */
+  async openClaude(): Promise<ActionError | null> {
+    if (!this.session || this.session.step === 'warning') {
+      throw new Error('Memories: cannot open Claude at this step');
+    }
+    const accountId = this.session.step === 'copy' ? this.session.sourceId : this.session.targetId;
+    const error = await this.deps.open(accountId);
+    if (error) this.deps.log(`memories: open ${accountId} failed (${error})`);
+    return error;
   }
 
   /**
-   * The text in parts (the window splits it by whole files): part 1 goes on the clipboard, then the target account
-   * opens. No part, an empty part or a part over the limit throws (nothing is taken).
+   * The text in parts (the window splits it by whole files): part 1 goes on the clipboard and the flow moves to step 2
+   * without opening Claude yet. No part, an empty part or a part over the limit throws (nothing is taken).
    */
-  async useParts(parts: string[]): Promise<ActionError | null> {
+  async useParts(parts: string[]): Promise<void> {
     const session = this.at('copy');
-    if (parts.length === 0 || parts.length > MAX_MEMORY_PARTS) throw new Error(`Memory parts refused: ${parts.length}`);
-    const checked = parts.map(checkMemoryText);
-    const bad = checked.findIndex((c) => 'error' in c);
-    if (bad >= 0) throw new Error(`Memory part ${bad + 1} refused: ${(checked[bad] as { error: string }).error}`);
-    this.parts = checked.map((c) => (c as { text: string }).text);
-    await this.deps.writeClipboard(this.parts[0]!);
+    const validated = this.validateParts(parts);
+    await this.deps.writeClipboard(validated[0]!);
+    this.parts = validated;
     session.step = 'import';
     this.deps.log(`memories: step import (part 1 of ${this.parts.length} on the clipboard)`);
-    const error = await this.deps.open(session.targetId);
-    if (error) this.deps.log(`memories: open ${session.targetId} failed (${error})`);
-    return error;
+  }
+
+  /** Replaces the parts during step 2 (e.g. after splitting smaller), putting the new part 1 on the clipboard (#60). */
+  async replaceParts(parts: string[]): Promise<void> {
+    this.at('import');
+    const validated = this.validateParts(parts);
+    await this.deps.writeClipboard(validated[0]!);
+    this.parts = validated;
+    this.deps.log(`memories: split smaller (part 1 of ${this.parts.length} on the clipboard)`);
   }
 
   /** Copy part / Next part: puts that part (0-based) on the clipboard. */
@@ -96,6 +103,14 @@ export class MemoryTransfer {
     this.parts = [];
     this.session = null;
     if (parts.length > 0 && parts.includes(await this.deps.readClipboard())) await this.deps.writeClipboard('');
+  }
+
+  private validateParts(parts: string[]): string[] {
+    if (parts.length === 0 || parts.length > MAX_MEMORY_PARTS) throw new Error(`Memory parts refused: ${parts.length}`);
+    const checked = parts.map(checkMemoryText);
+    const bad = checked.findIndex((c) => 'error' in c);
+    if (bad >= 0) throw new Error(`Memory part ${bad + 1} refused: ${(checked[bad] as { error: string }).error}`);
+    return checked.map((c) => (c as { text: string }).text);
   }
 
   private at(step: MemoryStep): { sourceId: string; targetId: string; step: MemoryStep } {

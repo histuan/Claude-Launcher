@@ -6,8 +6,8 @@ import { cardBadge, cardStatus } from '../core/card.js';
 import type { Account } from '../core/config.js';
 import { checkDetails, type Details } from '../core/details.js';
 import {
-  checkedByDefault, checkMemoryText, joinMemoryFiles, MAX_MEMORY_CHARS, memoryFolders, memorySection, memorySources,
-  splitMemoryParts, type MemoryFile,
+  checkedByDefault, checkMemoryText, joinMemoryFiles, MAX_MEMORY_CHARS, MAX_MEMORY_PARTS, memoryFolders, memorySection,
+  memorySources, splitMemoryParts, splitMemorySmaller, type MemoryFile,
 } from '../core/memories.js';
 import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
@@ -493,13 +493,17 @@ const memoriesDialog = byId<HTMLDialogElement>('memories');
 const memoriesText = byId<HTMLTextAreaElement>('memories-text');
 const memoriesError = byId('memories-error');
 const memoriesNext = byId<HTMLButtonElement>('memories-next');
+const memoriesOpen = byId<HTMLButtonElement>('memories-open');
 const memoriesCopy = byId<HTMLButtonElement>('memories-copy');
+const memoriesSplit = byId<HTMLButtonElement>('memories-split');
 const memoriesFiles = byId('memories-files');
 const memoriesTotal = byId('memories-total');
 const memoriesPart = byId('memories-part');
 const memoriesTip = byId('memories-tip');
 memoriesText.placeholder = strings.memories.copy.placeholder;
 byId('memories-cancel').textContent = strings.cancel;
+memoriesOpen.textContent = strings.memories.openClaude;
+memoriesSplit.textContent = strings.memories.import.splitSmaller;
 const memoriesFile = byId<HTMLButtonElement>('memories-file');
 const memoriesFileInput = byId<HTMLInputElement>('memories-file-input');
 memoriesFile.textContent = strings.memories.copy.chooseFile;
@@ -508,11 +512,20 @@ let memoriesStep: 'copy' | 'import' | null = null;
 /** The files of the exported .zip while step 1 shows their checklist (null = pasted text or a .txt / .md file). */
 let zipFiles: MemoryFile[] | null = null;
 const checkedPaths = new Set<string>();
-/** Step 2: how many parts the main process holds, and which one is on the clipboard (0-based). */
+/** Step 2: how many parts the main process holds, which one is on the clipboard (0-based), and files for re-splitting. */
 let partCount = 0;
 let partIndex = 0;
+let importFiles: MemoryFile[] | null = null;
+let importLimit = MAX_MEMORY_CHARS;
+let importTarget: Account | null = null;
 
 const characters = (n: number): string => n.toLocaleString('en');
+
+function copyTip(): string {
+  return zipFiles
+    ? strings.memories.copy.fromZip(zipFiles.length, zipFiles.some((f) => !checkedByDefault(f.path)))
+    : strings.memories.copy.tip;
+}
 
 async function receiveMemories(source: Account, target: Account): Promise<void> {
   const refused = await api.memories.begin(source.id, target.id);
@@ -524,17 +537,8 @@ async function receiveMemories(source: Account, target: Account): Promise<void> 
     cancelDanger: true,
   });
   if (ok === null) return api.memories.cancel();
+  await api.memories.proceed();
   showCopyStep(source, target);
-  memoriesNext.disabled = true;
-  memoriesTip.textContent = strings.memories.copy.opening;
-  const error = await api.memories.proceed().catch(() => 'launchFailed' as const);
-  if (memoriesStep !== 'copy') return; // cancelled meanwhile
-  if (error) {
-    await closeMemories();
-    return showResult({ state, error });
-  }
-  memoriesNext.disabled = false;
-  if (!zipFiles) memoriesTip.textContent = strings.memories.copy.tip;
 }
 
 function showSteps(title: string, body: string, steps: readonly string[]): void {
@@ -550,13 +554,15 @@ function showCopyStep(source: Account, target: Account): void {
   showSteps(text.title(cardName(source)), text.body(cardName(source)), text.steps);
   memoriesText.hidden = false;
   memoriesFile.hidden = false;
+  memoriesOpen.hidden = false;
   memoriesCopy.hidden = true;
+  memoriesSplit.hidden = true;
   memoriesPart.textContent = '';
   memoriesTip.textContent = text.tip;
   memoriesNext.textContent = text.next;
   memoriesNext.onclick = () => void useMemories(target);
   if (!memoriesDialog.open) openModal(memoriesDialog);
-  memoriesText.focus();
+  memoriesOpen.focus();
 }
 
 function showImportStep(target: Account): void {
@@ -564,18 +570,75 @@ function showImportStep(target: Account): void {
   const text = strings.memories.import;
   const name = cardName(target);
   const many = partCount > 1;
-  showSteps(text.title(name), many ? text.partsBody(name, partCount) : text.body(name), text.steps);
+  showSteps(text.title(name), many ? text.partsBody(name, partCount, characters(importLimit)) : text.body(name), text.steps);
   memoriesText.hidden = true;
   memoriesFile.hidden = true;
   memoriesFiles.hidden = true;
   memoriesTotal.textContent = '';
+  memoriesOpen.hidden = false;
   memoriesCopy.hidden = false;
   memoriesCopy.textContent = many ? text.copyPart : text.copyAgain;
+  memoriesSplit.hidden = !importFiles || importFiles.length === 0;
   memoriesTip.textContent = '';
   renderPart();
   memoriesNext.onclick = () => void nextPart();
-  memoriesNext.focus();
+  memoriesOpen.focus();
 }
+
+async function openMemoriesClaude(): Promise<void> {
+  const step = memoriesStep;
+  if (step === null) return;
+  memoriesOpen.disabled = true;
+  memoriesError.textContent = '';
+  memoriesTip.textContent = strings.memories.copy.opening;
+  try {
+    const error = await api.memories.openClaude().catch(() => 'launchFailed' as const);
+    if (memoriesStep !== step) return;
+    memoriesTip.textContent = step === 'copy' ? copyTip() : '';
+    if (error) memoriesError.textContent = strings.errors[error].title;
+  } finally {
+    memoriesOpen.disabled = false;
+  }
+}
+
+async function splitMemoriesSmaller(): Promise<void> {
+  if (memoriesStep !== 'import' || !importFiles || !importTarget) return;
+  const split = splitMemorySmaller(importFiles, importLimit);
+  if ('error' in split) {
+    if (split.error === 'fileTooLong') {
+      const file = importFiles.find((f) => f.path === split.path);
+      memoriesError.textContent = strings.memories.splitFileTooLong(
+        split.path, characters(file ? memorySection(file).length : 0), characters(split.max),
+      );
+    }
+    return;
+  }
+  if (split.parts.length > MAX_MEMORY_PARTS) {
+    memoriesError.textContent = strings.memories.import.tooManyParts(MAX_MEMORY_PARTS);
+    return;
+  }
+  memoriesSplit.disabled = true;
+  memoriesNext.disabled = true;
+  memoriesError.textContent = '';
+  try {
+    await api.memories.replaceParts(split.parts);
+    if (memoriesStep !== 'import' || !importTarget) return;
+    importLimit = split.max;
+    partCount = split.parts.length;
+    partIndex = 0;
+    const text = strings.memories.import;
+    byId('memories-body').textContent = text.partsBody(cardName(importTarget), partCount, characters(importLimit));
+    memoriesCopy.textContent = text.copyPart;
+    memoriesTip.textContent = text.splitUpdated(partCount, characters(importLimit));
+    renderPart();
+  } finally {
+    memoriesSplit.disabled = false;
+    memoriesNext.disabled = false;
+  }
+}
+
+memoriesOpen.addEventListener('click', () => void openMemoriesClaude());
+memoriesSplit.addEventListener('click', () => void splitMemoriesSmaller());
 
 /** "Part 2 of 3 is on the clipboard"; the last part (or the only one) gets Done. */
 function renderPart(): void {
@@ -676,10 +739,16 @@ function tooLongFile(path: string): string {
 /** Next: the checked files in parts (or the pasted text as one part) go to the main process. */
 async function useMemories(target: Account): Promise<void> {
   let parts: string[];
+  let chosen: MemoryFile[] | null = null;
   if (zipFiles) {
-    const split = splitMemoryParts(checkedFiles());
+    chosen = checkedFiles();
+    const split = splitMemoryParts(chosen);
     if ('error' in split) {
       memoriesError.textContent = split.error === 'empty' ? strings.memories.noneChecked : tooLongFile(split.path);
+      return;
+    }
+    if (split.parts.length > MAX_MEMORY_PARTS) {
+      memoriesError.textContent = strings.memories.import.tooManyParts(MAX_MEMORY_PARTS);
       return;
     }
     parts = split.parts;
@@ -696,15 +765,16 @@ async function useMemories(target: Account): Promise<void> {
   }
   memoriesNext.disabled = true;
   try {
-    const error = await api.memories.useParts(parts);
-    // The main process holds the text now (and the clipboard): nothing stays in the window.
+    await api.memories.useParts(parts);
+    // Keep only the selected files in memory when coming from a .zip so step 2 can split smaller if Claude refuses.
     memoriesText.value = '';
     leaveZip();
+    importFiles = chosen;
+    importLimit = MAX_MEMORY_CHARS;
+    importTarget = target;
     partCount = parts.length;
     partIndex = 0;
     showImportStep(target);
-    // Part 1 is on the clipboard: the person can still open the account and paste.
-    if (error) memoriesError.textContent = strings.errors[error].title;
   } finally {
     memoriesNext.disabled = false;
   }
@@ -716,8 +786,12 @@ async function closeMemories(done = false): Promise<void> {
   memoriesStep = null;
   memoriesText.value = '';
   leaveZip();
+  importFiles = null;
+  importLimit = MAX_MEMORY_CHARS;
+  importTarget = null;
   partCount = 0;
   partIndex = 0;
+  memoriesSplit.hidden = true;
   if (memoriesDialog.open) memoriesDialog.close();
   await (done ? api.memories.finish() : api.memories.cancel());
 }
