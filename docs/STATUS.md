@@ -1,10 +1,10 @@
 # Status
 
-**Current state:** **v1.0.5 in review**: Receive memories splits at ~40,000 characters with a step-2 button
-to split smaller (#60) and opens Claude only on **Open Claude** (#64); varied greetings, an update dialog with
-per-phase titles and **Try again**, and the card badge wrapping before `⋯` (#32); community files, Dependabot,
-CodeQL and the installer SHA-256 in the release notes (#34). 1.0.4 (What's new link) is released. Works on Windows 10
-and 11 (Windows 10 confirmed by users); e-mail and Google sign-in both tested. Next: Phase 8 in
+**Current state:** **v1.0.5 released** (Electron remains the only shipped app). The Tauri 2 migration for **1.1.0**
+(#83, 10 steps) is in progress: Step 1 adds the `src-tauri/` scaffold with placeholder sample data only, the typed
+`window.launcher` bridge (`src/renderer/tauriBridge.ts`), `npm run build:web`, a separate CI workflow
+(`.github/workflows/tauri.yml`), and the `== rust` step in `tools/check.ps1`. Works on Windows 10 and 11 (Windows 10
+confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
 
@@ -85,6 +85,22 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Tauri scaffold (step 1 of #83)
+
+This build uses sample accounts only (`John Doe`, `johndoe@email.com`) and does not read or write
+`%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\Claude-Data`, `%LOCALAPPDATA%\ClaudeLauncher` or
+`%USERPROFILE%\ClaudeProfiles`. Do not install the generated NSIS setup over 1.0.5.
+
+1. Run `powershell -ExecutionPolicy Bypass -File tools/check.ps1 -Shots` and confirm `== typecheck`, `== test`,
+   `== rust` and `== shots` all finish with `PASSED`.
+2. Build and run the compiled binary directly (`npx tauri build`, then launch
+   `src-tauri\target\release\multi-account-launcher.exe`):
+   - The window opens with the dark native title bar (`#262624`), greeting, 2 sample cards (`Main` and `Work`),
+     `+ Add account`, and the footer with `v1.0.5`.
+   - Click **What's new**: the Version history dialog lists the entries from `CHANGELOG.md` with `1.0.5` tagged
+     **Current**.
+   - Resize down to 720 x 480: the layout fits without overlapping footer controls.
 
 ### 1.0.5 (release)
 
