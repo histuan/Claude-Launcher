@@ -1,10 +1,12 @@
 # Status
 
-**Current state:** **v1.0.4 in review**: a What's new link in the corner, the whole history after an update with
-the new versions tagged, and the version label back to the release page (#70). 1.0.3 (What's new dialog) is
-released. Works on Windows 10
-and 11 (Windows 10 confirmed by users); e-mail and Google sign-in both tested. Next: Phase 8 in
-[`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against: [`IDEAS.md`](./IDEAS.md).
+**Current state:** **v1.0.4** is released (What's new link in the corner, full history with New tags after an update,
+version label back to the release page; #70). In review (next release, no version bump yet): Receive memories splits
+at ~40,000 characters by default with a step-2 button to split smaller (#60), waits for an explicit **Open Claude**
+click before opening Claude in steps 1 and 2 (#64), and adds a test guard keeping Node built-ins out of the renderer
+module graph. Works on Windows 10 and 11 (Windows 10 confirmed by users); e-mail and Google sign-in both tested. Next:
+Phase 8 in [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
+[`IDEAS.md`](./IDEAS.md).
 
 What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is done and reviewed:
 [`DEVELOPMENT.md`](./DEVELOPMENT.md).
@@ -31,7 +33,8 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Iniciar importação). If the English UI words them differently, only `strings.memories` changes. Export layout
   (PC test): `claude-memory-<date>/<memory path>.md`, 41 files and 131,248 characters on a real account.
 - Not verified: whether Claude's Start import accepts a second import right after the first (the parts flow assumes
-  it does), and whether a paste near 100,000 characters goes through in one go.
+  it does), and Claude's exact import size limit (72,711 characters in one part was refused; default is now an
+  estimated 40,000 with a step-2 re-split button).
 - Not verified on the PC yet: the window query (`Get-Process` `MainWindowHandle` joined to `Win32_Process` by id),
   now also used to decide whether the main Claude is reopened after a sign-in.
 - `launchClaude` uses `windowsHide: true` (CLAUDE.md rule 7). libuv also applies it to GUI windows (`SW_HIDE` in
@@ -82,6 +85,22 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Unreleased (Receive memories #60, #64)
+
+1. Open **Receive memories from…** on a signed-in account, pick another signed-in account, and click **Proceed** on the
+   warning dialog.
+2. Confirm Step 1 (*Copy*) stays visible and Claude does **not** open yet. Click **Open Claude** to open the source
+   account when ready.
+3. Drop an exported memory `.zip` larger than 40,000 characters (for example ~72,000 characters). Confirm the total
+   shows multiple parts under 40,000 characters each and click **Next**.
+4. Confirm Step 2 (*Import*) stays visible, Part 1 is on the clipboard, and the target Claude does **not** open until
+   you click **Open Claude**.
+5. Click **Claude said it's too long? Split into smaller parts** in Step 2. Confirm the part count increases, the
+   per-part limit halves, and the new Part 1 goes on the clipboard (clicking again halves further, or shows the
+   `fileTooLong` error without cutting a file when a single file exceeds the halved limit).
+6. Repeat with pasted plain text in Step 1 (no `.zip`): confirm the split-smaller link does not appear in Step 2.
+7. Click **Cancel** or **Done** and confirm the clipboard is cleared if it still holds a memory part.
 
 ### 1.0.4 (What's new link)
 

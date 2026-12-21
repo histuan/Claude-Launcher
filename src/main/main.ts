@@ -728,9 +728,14 @@ function registerIpc(): void {
     return beginMemories(sourceId, targetId);
   });
   ipcMain.handle('launcher:memories:proceed', () => memories.proceed());
+  ipcMain.handle('launcher:memories:openClaude', () => memories.openClaude());
   ipcMain.handle('launcher:memories:useParts', (_e, parts: unknown) => {
     if (!Array.isArray(parts) || !parts.every(isText)) throw new Error('Invalid arguments');
     return memories.useParts(parts);
+  });
+  ipcMain.handle('launcher:memories:replaceParts', (_e, parts: unknown) => {
+    if (!Array.isArray(parts) || !parts.every(isText)) throw new Error('Invalid arguments');
+    return memories.replaceParts(parts);
   });
   ipcMain.handle('launcher:memories:copyPart', (_e, index: unknown) => {
     if (typeof index !== 'number') throw new Error('Invalid arguments');

@@ -44,7 +44,9 @@ contextBridge.exposeInMainWorld('launcher', {
   memories: {
     begin: (sourceId: string, targetId: string) => ipcRenderer.invoke('launcher:memories:begin', sourceId, targetId),
     proceed: () => ipcRenderer.invoke('launcher:memories:proceed'),
+    openClaude: () => ipcRenderer.invoke('launcher:memories:openClaude'),
     useParts: (parts: string[]) => ipcRenderer.invoke('launcher:memories:useParts', parts),
+    replaceParts: (parts: string[]) => ipcRenderer.invoke('launcher:memories:replaceParts', parts),
     copyPart: (index: number) => ipcRenderer.invoke('launcher:memories:copyPart', index),
     finish: () => ipcRenderer.invoke('launcher:memories:finish'),
     cancel: () => ipcRenderer.invoke('launcher:memories:cancel'),
