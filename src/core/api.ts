@@ -114,10 +114,14 @@ export interface LauncherApi {
   memories: {
     /** The warning is shown: nothing opens yet. Error notSignedIn if the source is not offered any more. */
     begin(sourceId: string, targetId: string): Promise<ActionError | null>;
-    /** Proceed: opens the source account (the launcher stays open). */
-    proceed(): Promise<ActionError | null>;
-    /** The text in parts of whole files, each under the limit: part 1 goes on the clipboard, the target opens. */
-    useParts(parts: string[]): Promise<ActionError | null>;
+    /** Proceed: accepts the warning and moves to step 1 (nothing opens until openClaude). */
+    proceed(): Promise<void>;
+    /** Opens the Claude account for the current step (source in step 1, target in step 2). */
+    openClaude(): Promise<ActionError | null>;
+    /** The text in parts of whole files, each under the limit: part 1 goes on the clipboard, enters step 2. */
+    useParts(parts: string[]): Promise<void>;
+    /** Replaces the parts during step 2 (e.g. split smaller) and puts the new part 1 on the clipboard. */
+    replaceParts(parts: string[]): Promise<void>;
     /** Copy part / Next part (0-based). */
     copyPart(index: number): Promise<void>;
     /** Done or Cancel: the text is forgotten (and taken off the clipboard if it is still there). */

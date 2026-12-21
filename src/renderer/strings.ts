@@ -2,10 +2,12 @@
 import type { ActionError, StartStep } from '../core/api.js';
 import type { CardBadge, CardStatus } from '../core/card.js';
 import type { DetailsError } from '../core/details.js';
-import type { MemoryTextError } from '../core/memories.js';
+import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
 import type { DiagnosticsText } from '../core/diagnostics.js';
 import type { GreetingSlot } from '../core/greeting.js';
+
+const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
 
 export const strings = {
   appName: 'Multi-Account Launcher for Claude',
@@ -263,9 +265,10 @@ export const strings = {
         + '• For work accounts, check your organization\'s rules before moving memories between accounts.',
       proceed: 'Proceed',
     },
+    openClaude: 'Open Claude',
     copy: {
       title: (source: string) => `Step 1 of 2 · Copy from “${source}”`,
-      body: (source: string) => `Claude opens with “${source}”. In it:`,
+      body: (source: string) => `Open “${source}” in Claude when you're ready, then:`,
       steps: [
         'Settings → Memory',
         'Export memory → Export (a .zip of your memory files downloads)',
@@ -283,39 +286,50 @@ export const strings = {
       topLevel: 'Top level',
       /** Running total under the checklist; parts > 1 = over the limit, imported in parts in step 2. */
       total: (checked: number, files: number, chars: string, parts: number) => `${checked} of ${files} files · `
-        + `${chars} characters` + (parts > 1 ? ` · over 100,000: imported in ${parts} parts` : ''),
+        + `${chars} characters` + (parts > 1 ? ` · over ${MEMORY_LIMIT}: imported in ${parts} parts` : ''),
       tip: 'Tip: if Export is not there, ask Claude “Write out all my memories verbatim.” and paste the answer.',
       next: 'Next',
     },
     import: {
       title: (target: string) => `Step 2 of 2 · Import into “${target}”`,
-      body: (target: string) => `Claude opens with “${target}”, and the memories are on the clipboard. In it:`,
+      body: (target: string) => `The memories are on the clipboard. Open “${target}” in Claude when you're ready, then:`,
       steps: [
         'Settings → Memory → Import memory from other AI providers → Start import',
         'Claude shows a prompt for the other provider: you already have the memories, so paste them (Ctrl+V)',
         'Confirm',
       ],
       /** Over the limit: whole files in parts, one Start import each. */
-      partsBody: (target: string, parts: number) => `Claude opens with “${target}”. The memories are in ${parts} parts `
-        + '(whole files, each under the limit): import them one at a time. For each part, in Claude:',
+      partsBody: (target: string, parts: number, limit: string) => `The memories are in ${parts} parts `
+        + `(whole files, each under ${limit} characters). Open “${target}” in Claude and import them one at a time:`,
       partOnClipboard: (part: number, parts: number) => `Part ${part} of ${parts} is on the clipboard.`,
       copyAgain: 'Copy again',
       copyPart: 'Copy part',
       nextPart: 'Next part',
       copied: 'The memories are on the clipboard again.',
       partCopied: (part: number, parts: number) => `Part ${part} of ${parts} is on the clipboard again.`,
+      splitSmaller: 'Claude said it\'s too long? Split into smaller parts',
+      /** `skipped` = parts before the refused one, left out because they may already be imported. */
+      splitUpdated: (parts: number, limit: string, skipped: number) => (skipped > 0
+        ? `The rest (from the part Claude refused) is now in ${parts} smaller parts`
+        : `Split into ${parts} smaller parts`) + ` (under ${limit} characters each). Part 1 is on the clipboard.`,
+      tooManyParts: (max: number) => `Splitting further would need more than ${max} parts. `
+        + 'Cancel and uncheck some files in step 1.',
       done: 'Done',
     },
     errors: {
       empty: 'Paste the memories first, or drop the exported .zip.',
     } satisfies Record<Exclude<MemoryTextError, 'tooLong'>, string>, // tooLong: pastedTooLong below
     /** Pasted text (or a .txt / .md file) cannot be split by file: nothing is cut. */
-    pastedTooLong: (chars: string) => `This text has ${chars} characters, over the limit of 100,000. Nothing was cut: `
-      + 'drop the exported .zip instead (it is imported in parts, by whole files), or shorten the text.',
+    pastedTooLong: (chars: string) => `This text has ${chars} characters, over the limit of ${MEMORY_LIMIT}. `
+      + 'Nothing was cut: drop the exported .zip instead (it is imported in parts, by whole files), or shorten the text.',
     noneChecked: 'Check at least one file.',
     /** One file alone does not fit in a part; files are never cut. */
-    fileTooLong: (path: string, chars: string) => `“${path}” alone has ${chars} characters, over the limit of `
-      + '100,000, and a file is never cut. Uncheck it, or ask Claude to shorten that memory first.',
+    fileTooLong: (path: string, chars: string, limit = MEMORY_LIMIT) => `“${path}” alone has ${chars} characters, `
+      + `over the limit of ${limit}, and a file is never cut. Uncheck it, or ask Claude to shorten that memory first.`,
+    /** Step 2 split-smaller hit a single file larger than the halved limit. */
+    splitFileTooLong: (path: string, chars: string, limit: string) => `“${path}” alone has ${chars} characters, `
+      + `over the ${limit}-character limit, and a file is never cut. Shorten that memory in Claude, or cancel and `
+      + 'uncheck it in step 1.',
     zipErrors: {
       broken: 'This .zip could not be read. Export it again from Claude, or paste the memories.',
       tooBig: 'This .zip has more than 2 MB of memory text (or is over 20 MB): it does not look like a memory export.',
