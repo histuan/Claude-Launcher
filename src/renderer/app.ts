@@ -11,7 +11,8 @@ import {
 } from '../core/memories.js';
 import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
-import { greetingFor } from '../core/greeting.js';
+import { pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
+import { updateView } from '../core/updateView.js';
 import { h } from './dom.js';
 import { strings } from './strings.js';
 import { releaseList } from './whatsNew.js';
@@ -44,15 +45,51 @@ const simulatedItem = (text: string, extra: Record<string, string> = {}): HTMLBu
   menuItem(text, null, { ...extra, title: strings.simulatedOff });
 const initial = (name: string): string => (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase();
 
-// ---------- Greeting (SCOPE §2.1) ----------
+// ---------- Greeting (SCOPE §2.1, Phase 8A) ----------
+
+const LAST_GREETING_KEY = 'launcher:lastGreeting';
+let greetingSlot: GreetingSlot | null = null;
+let greetingTemplate: string | null = null;
+
+function readLastGreeting(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_GREETING_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveLastGreeting(template: string): void {
+  try {
+    window.localStorage.setItem(LAST_GREETING_KEY, template);
+  } catch {
+    // localStorage may be unavailable; in-session state still avoids repeats across slot changes.
+  }
+}
 
 function renderGreetingText(): void {
-  byId('greeting-text').textContent = `${strings.greeting[greetingFor()]},`;
+  if (!greetingTemplate) return;
+  const { prefix, suffix } = splitGreeting(greetingTemplate);
+  byId('greeting-text').textContent = prefix;
+  byId('greeting-suffix').textContent = suffix;
+}
+
+/** Picks once at start and re-picks only when the time-of-day slot changes. */
+function updateGreetingForTime(now: Date = new Date()): void {
+  const nextSlot = slotFor(now);
+  if (nextSlot === greetingSlot && greetingTemplate !== null) return;
+  const last = greetingTemplate ?? readLastGreeting();
+  greetingSlot = nextSlot;
+  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, { last });
+  saveLastGreeting(greetingTemplate);
+  renderGreetingText();
 }
 
 function renderName(): void {
   const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
-  const label = h('span', { class: 'name', role: 'button', tabindex: '0', title: strings.editName }, name);
+  const label = h('span', {
+    class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
+  }, name);
   const pencil = h('button', { class: 'pencil', type: 'button', title: strings.editName, 'aria-label': strings.editName });
   pencil.innerHTML = PENCIL_SVG;
   label.addEventListener('click', editName);
@@ -186,7 +223,7 @@ api.onCardsChanged(() => void refreshCards(running).catch(() => undefined));
 // Full text in a tooltip only when it is cut with an ellipsis.
 document.addEventListener('mouseover', (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>('.clip');
-  if (el) el.title = el.scrollWidth > el.clientWidth ? (el.textContent ?? '') : '';
+  if (el) el.title = el.scrollWidth > el.clientWidth ? (el.textContent ?? '') : (el.dataset.defaultTitle ?? '');
 });
 
 // ---------- Card ⋯ menu (SCOPE §2.3) ----------
@@ -1091,22 +1128,34 @@ function showUpdate(status: UpdateStatus): void {
 }
 
 function renderUpdate(status: Exclude<UpdateStatus, { phase: 'none' }>): void {
-  updateRunning = status.phase === 'downloading' || status.phase === 'installing';
-  byId('update-title').textContent = status.phase === 'failed'
-    ? strings.update.failedTitle(status.version) : strings.update.title(status.version);
-  byId('update-body').textContent = status.phase === 'available' ? strings.update.body
-    : status.phase === 'downloading' ? strings.update.downloading(status.percent)
-      : status.phase === 'installing' ? strings.update.installing : '';
-  updateProgress.hidden = !updateRunning;
-  updateProgress.value = status.phase === 'downloading' ? status.percent : 100;
-  updateError.textContent = status.phase === 'failed' ? strings.update.failed : '';
-  updateReleases.hidden = status.phase !== 'failed';
-  updateNotes.hidden = status.phase !== 'available';
-  updateInstall.hidden = status.phase !== 'available';
-  updateLater.hidden = updateRunning;
-  updateLater.textContent = status.phase === 'failed' ? strings.update.close : strings.update.later;
+  const view = updateView(status);
+  if (!view) return;
+  const wasRunning = updateRunning;
+  updateRunning = view.running;
+  byId('update-title').textContent = view.title === 'available' ? strings.update.title(view.version)
+    : view.title === 'updating' ? strings.update.updatingTitle(view.version)
+      : strings.update.failedTitle(view.version);
+  byId('update-body').textContent = view.body === 'available' ? strings.update.body
+    : view.body === 'downloading' && status.phase === 'downloading' ? strings.update.downloading(status.percent)
+      : view.body === 'installing' ? strings.update.installing
+        : strings.update.failed;
+  updateProgress.hidden = view.progress === null;
+  updateProgress.value = view.progress ?? 0;
+  updateError.textContent = '';
+  updateReleases.hidden = !view.showReleases;
+  updateNotes.hidden = !view.showNotes;
+  updateInstall.hidden = view.primary === null;
+  if (view.primary) {
+    updateInstall.textContent = view.primary === 'tryAgain' ? strings.update.tryAgain : strings.update.install;
+  }
+  updateLater.hidden = view.dismiss === null;
+  if (view.dismiss) {
+    updateLater.textContent = view.dismiss === 'close' ? strings.update.close : strings.update.later;
+  }
   if (!updateDialog.open) {
     openModal(updateDialog);
+    if (view.primary) updateInstall.focus();
+  } else if (wasRunning && view.primary) {
     updateInstall.focus();
   }
   renderUpdateLink();
@@ -1177,14 +1226,14 @@ diagnostics.addEventListener('click', async () => {
   clearTimeout(diagnosticsTimer);
   diagnosticsTimer = setTimeout(() => { diagnostics.textContent = strings.diagnostics.link; }, 2_000);
 });
-renderGreetingText();
+updateGreetingForTime();
 renderName();
 renderCards();
 renderSignInAvailability();
 // Right after the cards are in the page: the startup time is logged and the cookie checks start (background).
 // Not requestAnimationFrame: the window is still hidden until ready-to-show, where frames may not run.
 setTimeout(() => void api.cardsShown(), 0);
-setInterval(renderGreetingText, 30_000); // follows the morning/afternoon/evening boundary
+setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot boundaries
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
 void showWhatsNew();

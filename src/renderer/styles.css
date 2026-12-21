@@ -62,22 +62,28 @@ main {
 
 /* Greeting */
 .greeting {
-  margin: 0; display: flex; align-items: center; gap: .3em;
+  margin: 0; max-width: 100%; padding: 0 36px; display: flex; align-items: center;
   font-family: var(--font-serif); font-weight: 400; font-size: 34px; letter-spacing: -.01em;
 }
-.logo { width: 36px; height: 36px; margin-right: .3em; }
-.name-wrap { display: inline-flex; align-items: center; gap: 4px; }
-.name { cursor: text; border-radius: 6px; }
+.logo { flex: none; width: 36px; height: 36px; margin-right: .45em; }
+#greeting-text, #greeting-suffix { flex: none; white-space: pre; }
+#greeting-suffix:empty { display: none; }
+.name-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.name { cursor: text; border-radius: 6px; min-width: 0; }
 .pencil {
+  position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%);
   display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--text-email); cursor: pointer;
-  opacity: 0; transition: opacity .12s;
+  opacity: 0; pointer-events: none; transition: opacity .12s;
 }
+.name-wrap:has(+ #greeting-suffix:not(:empty)) .pencil { left: calc(100% + .65em); }
+.pencil::before { content: ''; position: absolute; right: 100%; top: 0; bottom: 0; width: .75em; }
 .pencil svg { width: 16px; height: 16px; }
-.name-wrap:hover .pencil, .pencil:focus-visible { opacity: 1; }
+.name-wrap:hover .pencil, .pencil:focus-visible { opacity: 1; pointer-events: auto; }
 .pencil:hover { color: var(--accent); }
 .name-input {
-  width: 9em; padding: 0 6px; border: 1px solid var(--accent); border-radius: 6px;
+  field-sizing: content; min-width: 3ch; max-width: 100%; margin: -1px 0; padding: 0 6px;
+  border: 1px solid var(--accent); border-radius: 6px;
   background: var(--surface); color: var(--text);
   font: inherit; letter-spacing: inherit; outline: none;
 }
@@ -116,10 +122,14 @@ main {
 .card-menu:hover, .card-menu[aria-expanded="true"] { background: var(--border); color: var(--text); }
 .card-open:disabled { cursor: progress; }
 .running {
-  position: absolute; top: 14px; left: 12px; display: flex; align-items: center; gap: 5px;
-  font-size: 11px; color: var(--text-email); pointer-events: none;
+  position: absolute; top: 13px; left: 12px; right: 42px;
+  display: flex; align-items: flex-start; gap: 5px;
+  font-size: 11px; line-height: 1.25; color: var(--text-email); pointer-events: none;
 }
-.running::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--running); }
+.running::before {
+  content: ''; flex: none; width: 7px; height: 7px; margin-top: 3px;
+  border-radius: 50%; background: var(--running);
+}
 .running[hidden] { display: none; }
 .running.checking::before, .running.signed-out::before { background: var(--text-real-name); }
 /* Fixed badge (Main), at the bottom of the card so it never meets "Running" or the ⋯ button. */
@@ -208,7 +218,7 @@ dialog p.tip { font-size: 12px; color: var(--text-real-name); }
 #update { width: min(440px, calc(100vw - 32px)); }
 #update progress { display: block; width: 100%; height: 8px; margin: 0 0 12px; accent-color: var(--accent); }
 #update progress[hidden] { display: none; }
-#update .text-link { margin: 0 0 12px; }
+#update .text-link { display: block; margin: 0 0 12px; }
 #memories .text-link { display: block; margin: 0 0 10px; font-size: 13px; }
 
 /* Receive memories: checklist of the exported .zip, parts in step 2 */

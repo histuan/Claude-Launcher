@@ -6,11 +6,12 @@ import type { UpdateStatus } from '../src/core/api.js';
 import { SelfUpdate } from '../src/main/selfUpdate.js';
 
 function setup(opts: {
-  found?: string | null; checkFails?: boolean | boolean[]; downloadFails?: boolean; busy?: boolean[]; known?: string | null;
+  found?: string | null; checkFails?: boolean | boolean[]; downloadFails?: boolean | boolean[]; busy?: boolean[]; known?: string | null;
 } = {}) {
   const s = {
     sent: [] as UpdateStatus[], logs: [] as string[], checks: 0, downloads: 0, installs: 0, waits: 0, pauses: 0,
     saved: [] as (string | null)[], checkFails: Array.isArray(opts.checkFails) ? [...opts.checkFails] : null,
+    downloadFails: Array.isArray(opts.downloadFails) ? [...opts.downloadFails] : null,
     busy: [...(opts.busy ?? [])],
   };
   const updates = new SelfUpdate({
@@ -25,7 +26,8 @@ function setup(opts: {
       onProgress(10.4);
       onProgress(10.6); // same whole percent: not sent again
       onProgress(55);
-      if (opts.downloadFails) throw new Error('sha512 checksum mismatch');
+      const fails = s.downloadFails ? s.downloadFails.shift() ?? false : opts.downloadFails === true;
+      if (fails) throw new Error('sha512 checksum mismatch');
       onProgress(100);
       return { bytes: 92_345_678, mode: 'full' as const };
     },
@@ -188,4 +190,18 @@ test('corner link while a sign-in or the memory assistant runs: busy, nothing ha
   updates.later();
   assert.equal(updates.reopen(), 'pending');
   assert.equal(s.downloads, 0);
+});
+
+test('after a failed download, install can be called again and reaches installing', async () => {
+  const { s, updates } = setup({ found: '0.6.1', downloadFails: [true, false] });
+  await updates.start();
+  assert.equal(await updates.install(), null);
+  assert.deepEqual(s.sent.at(-1), { phase: 'failed', version: '0.6.1' });
+  assert.equal(s.downloads, 1);
+  assert.equal(s.installs, 0);
+
+  assert.equal(await updates.install(), null);
+  assert.equal(s.downloads, 2);
+  assert.deepEqual(s.sent.at(-1), { phase: 'installing', version: '0.6.1' });
+  assert.equal(s.installs, 1);
 });
