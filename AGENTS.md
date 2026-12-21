@@ -3,171 +3,146 @@
 Applies to Claude Code, Claude chats, Gemini Neon (Antigravity app and `agy`) and any other agent. Read it whole at
 the start of every session. Lines that apply only to Claude are in `CLAUDE.md`.
 
-Windows launcher (Electron) that opens the Claude desktop app in isolated profiles (`--user-data-dir`), one account
-per profile, with no signing out and back in.
+Windows launcher (Electron, porting to Tauri 2 for 1.1.0) that opens the Claude desktop app in isolated profiles
+(`--user-data-dir`), one account per profile, with no signing out and back in.
 
-- Product scope: `docs/SCOPE.md`
-- Verified Windows facts and sign-in design: `docs/WINDOWS.md`
-- Phase plan and version of each release: `docs/PHASES.md`
-- Where we stopped: `docs/STATUS.md`. History of changes: `CHANGELOG.md`. Ideas: `docs/IDEAS.md`, `docs/ideas/`
-- The repository is `histuan/Claude-Launcher`; the project lives at its root. Do not read `node_modules/`, `out/` or
-  `dist/`.
+- Docs: `docs/SCOPE.md`, `docs/WINDOWS.md`, `docs/PHASES.md`, `docs/STATUS.md`, `CHANGELOG.md`, `docs/IDEAS.md`.
+- Repository: `histuan/Claude-Launcher` at root. Do not read `node_modules/`, `out/`, `dist/` or `src-tauri/target/`.
 
 ## Who does what
 
-- Claude (planning chat): plans, researches, writes the task files, checks diffs and reports, keeps docs and issues.
-- Gemini Neon (Antigravity / `agy`): implements most non-visual work (logic, main process, IPC, tests, CI,
-  scripts, docs drift), investigations and audits.
-- Claude Code: everything visual (new screens, dialogs, layout, styles, motion; use the `impeccable` skill), the
-  high-risk core when the task says so, reviews, and backup when Neon's quota runs out. A task with both logic and
-  a new screen is split in two task files: Neon does the logic and IPC first, Claude Code builds the screen on top.
+- Claude (planning chat): plans, researches, writes task files, checks diffs and reports, keeps docs and issues.
+- Gemini Neon (Antigravity / `agy`): most non-visual work (logic, main process, IPC, tests, CI, scripts, docs drift),
+  investigations and audits.
+- Claude Code: visual work (new screens, dialogs, layout, styles, motion; use the `impeccable` skill), high-risk core
+  when the task says so, reviews, and backup when Neon's quota runs out. Tasks with logic + new screen split in two:
+  Neon does logic and IPC first, Claude Code builds the screen on top.
 - I decide, test on my PC, merge and publish.
-- Every task file starts with `ROUTE · model`: 1 = Neon (opened by me in the Antigravity app, or started by the
-  planning chat with `agy -p`); 2 = Claude Code; 3 = Claude Code hands the whole task to Neon (`agy -p`). The
-  route follows the quota of the day: any agent can continue another one's task.
-- Order of truth when sources disagree: code and git > the task's `estado.md` and the INDICE > `docs/` > handoffs
-  > any app's memory.
-- Neon effort: High by default (`gemini-4-neon-high`), for everything; Extra (`gemini-4-neon-xhigh`) for the sign-in
-  core, the other high-risk areas, hard diagnosis and reviews. Low and Medium are not used here.
+- Task header `ROUTE · model`: 1 = Neon (Antigravity app or `agy -p`), 2 = Claude Code, 3 = Claude Code hands the whole
+  task to Neon. Any agent can continue another one's task.
+- Order of truth: code and git > task `estado.md` and INDICE > `docs/` > handoffs > any app's memory.
+- Neon effort: High by default (`gemini-4-neon-high`); Extra (`gemini-4-neon-xhigh`) for sign-in core, high-risk areas,
+  hard diagnosis and reviews. Low and Medium are not used here.
 
 ## Tasks: issue + task folder
 
-- The GitHub issue says what and why (public). The work notes live in `.agents/tarefas/<issue>-<subject>/`, which is
-  not in git (`.git/info/exclude`). Task files are written in Brazilian Portuguese; everything committed is English.
-  - `ficha.md` (whoever plans): goal; may touch; must NOT touch; files to read; what to investigate first; acceptance
-    criteria with the command and the expected result; route and model.
-  - `estado.md` (whoever executes): done, left, files touched, decisions (also the ones I made in the conversation),
-    next step, how to check. Update it after each step, before any long command and before stopping.
-  - `relatorio.md` at the end (up to ~30 lines): PASSED/FAILED, real output in short, what did not run, risks.
-- `.agents/tarefas/INDICE.md`: one line per open task (issue, subject, route, who, state). Done tasks move to
-  `INDICE_feitas.md`. Re-read the INDICE right before writing it and change only your own line.
-- Start of every session: `git status -sb`; a change that is not yours and not explained in the INDICE = stop and ask.
-  Then read the INDICE and follow the task folder (`ficha.md`, `estado.md`, `git diff`).
-- One agent writing at a time. Before handing work to another agent, commit what is ready or bring `estado.md` up to date.
+- Public what/why lives in GitHub Issues. Private work notes live in `.agents/tarefas/<issue>-<subject>/` (excluded via
+  `.git/info/exclude`), in Brazilian Portuguese; everything committed is English.
+  - `ficha.md` (planner): goal, may touch, must NOT touch, files to read, checks, acceptance criteria, route/model.
+  - `estado.md` (executor): done, left, files touched, decisions, next step, how to check. Update after each step,
+    before long commands and before stopping.
+  - `relatorio.md` (end, ~30-40 lines): PASSED/FAILED, short real output, what did not run, risks.
+- `.agents/tarefas/INDICE.md`: one line per open task (done tasks move to `INDICE_feitas.md`). Re-read right before
+  writing and edit only your own line.
+- Session start: `git status -sb` (unexplained change = stop and ask), read INDICE, follow the task folder.
+- One agent writing at a time. Commit ready work or update `estado.md` before handing off.
 
 ## Environment and safety
 
-- Windows 11, Node 24, `gh` CLI. The repo is at `C:\codiguinhos\Github\Claude-Launcher`. The installer is built only by
-  GitHub Actions (`windows-latest`), never in a session.
-- **Never** start Claude Desktop, run the sign-in flow (Add account, Sign in again), "Close this account", Remove or
-  Receive memories against real data, or touch `%LOCALAPPDATA%\Claude-Data`, `%USERPROFILE%\ClaudeProfiles`,
+- Windows 11, Node 24, `gh` CLI. Repo: `C:\codiguinhos\Github\Claude-Launcher`. Installers are built only by GitHub
+  Actions (`windows-latest`), never in a session.
+- **Never** start Claude Desktop, run sign-in (Add account, Sign in again), "Close this account", Remove or Receive
+  memories against real data, or touch `%LOCALAPPDATA%\Claude-Data`, `%USERPROFILE%\ClaudeProfiles`,
   `%APPDATA%\claude-launcher` or `%LOCALAPPDATA%\ClaudeLauncher`. `npm start` only with my OK. Tests use mocks.
-- **Never** read, open, unpack or decompile Claude Desktop's program files (`WindowsApps`, `app.asar`) or the files of
-  Google's apps: their terms forbid reverse engineering, and the README promises the launcher does not do it.
-  Learn how an app behaves from what it writes in its profile (names, sizes, types, lengths, never values).
-- Interface checks: the harness in `C:\codiguinhos\launcher-harness` (fake preload, example data, screenshots; its
-  README says how to run it). The real test is always on my PC.
-- Neon: if a command fails only because of the `agy` sandbox, write it in `estado.md` and ask; never use
-  `--dangerously-skip-permissions`.
-- Check Actions with `gh run list` / `gh run view`. If that does not work, say so in the report and I check the
-  Actions tab.
+- **Never** read, open, unpack or decompile Claude Desktop (`WindowsApps`, `app.asar`) or Google apps' program files.
+  Learn app behaviour only from what it writes in its profile (names, sizes, types, lengths, never values).
+- Interface checks run in Edge via `ui-tests/` (`tools/check.ps1 -Shots`, typed fake `window.launcher`, isolated
+  profile); never use the real Edge profile. Real-machine checks stay on my PC.
+- Neon: if a command fails only because of the `agy` sandbox, record it in `estado.md` and ask; never use
+  `--dangerously-skip-permissions`. Check Actions with `gh run list` / `gh run view` (or note in the report if blocked).
 
 ## High-risk areas
 
-The sign-in flow (`src/main/signInFlow.ts` and its callers), anything that moves or deletes profile folders, writes to
-the launcher config (`configStore`), and the update / installer path. Before touching them, read the reviewer
-checklist and invariants in `C:\codiguinhos\fable-reports\F15.md` (private notes on my PC). A change here needs a
-review in a fresh session by an agent that did not write it (Neon and Claude Code review each other), following the
-`revisao-cruzada` skill: findings with `file:line` and a class (important, nit, pre-existing), the author checks the
-reviewer's claims before acting, at most 3 rounds (5 for security or data loss), and the PR states the reviewer, the
-number of rounds and the verdict, also when it is negative.
+The sign-in flow (`src/main/signInFlow.ts` and callers), moving/deleting profile folders, writing launcher config
+(`configStore`), and the update/installer path. Before touching them, read `C:\codiguinhos\fable-reports\F15.md`
+(private notes on my PC). Changes here require a fresh-session review by a different agent (Neon and Claude Code review
+each other) following `revisao-cruzada`: findings with `file:line` and class (important, nit, pre-existing), author
+verifies claims before acting, max 3 rounds (5 for security/data loss), and the PR states reviewer, rounds and verdict.
 
 ## Pitfalls
 
-Mistakes that already happened in this repo. An agent that hits a new one proposes the line in its report; I approve
-it before it goes here.
+Mistakes that already happened here. Propose new lines in the report; I approve before they land here.
 
-- Two launcher instances used to run at once and each rewrote the whole `config.json` from its own copy. The
-  single-instance lock is taken before the update check and before the sign-in marker is read: keep that order.
-- A CSS rule that sets `display` beats the `hidden` attribute. The global `[hidden] { display: none !important; }`
-  rule exists for that reason; do not remove it, and check hidden elements in the harness.
-- Destructive dialogs (Remove, Close and remove) open with the focus on **Cancel**, never on the red button.
-- A test that hangs holds the CI job: `npm test` runs with `--test-timeout=30000`; keep it.
-- The window can shrink to 720 x 480 (`minWidth`/`minHeight` in `src/main/main.ts`): check interface changes at that
-  size, not only on a large monitor.
+- Single-instance lock must be taken before the update check and before reading the sign-in marker (two instances used
+  to overwrite `config.json`).
+- Keep global `[hidden] { display: none !important; }` (a CSS `display` rule beats `[hidden]`); verify hidden elements.
+- Destructive dialogs (Remove, Close and remove) open with focus on **Cancel**, never on the red button.
+- Keep `--test-timeout=30000` in `npm test` so a hanging test does not stall CI.
+- Minimum window size is 720 x 480 (`minWidth`/`minHeight` in `src/main/main.ts`): verify UI changes at that size too.
+- In `#[tauri::command]`, parameter names map `snake_case` to JS `camelCase` keys; never prefix unused stub parameters
+  with `_` (use `let _ = param;` inside the body).
 
 ## GitHub process
 
-- Code, CI and version changes work on a branch and end with a **Pull Request to `main`**. Small docs-only changes
-  (README, docs, typos, AGENTS.md, CLAUDE.md) go straight to `main`, without a PR. Group small things in one PR.
-- Commits follow *Conventional Commits* with the `launcher` scope: `feat(launcher): ...`, `fix(launcher): ...`,
-  `docs(launcher): ...`, `ci(launcher): ...`. Commit messages in English, no AI trailers.
-- The PR description follows `.github/pull_request_template.md` and includes `Closes #<issue>`.
-- Agents may commit, push their branch and open the PR. Never merge, never force-push, never push code to `main`.
-- Versions after 1.0: fixes bump PATCH, features and phases bump MINOR; `docs/PHASES.md` names the version of each
-  release. `CHANGELOG.md` follows *Keep a Changelog* with plain-language Highlights; the release notes are the
-  `## [version]` section of the CHANGELOG.
-- On merge to `main`, the workflow creates the tag `v<version>` and a GitHub Release with the installer and the notes.
-  The PR run uploads the installer as an artifact (`scripts\install-latest.ps1 -Pr <n>` installs it).
-- I test and merge. The next phase starts only after the merge.
+- Every change (including docs-only changes, decided 16/12) works on a branch and ends with a **Pull Request to `main`**.
+  Group small things in one PR.
+- Commits: *Conventional Commits* with `launcher` scope (`feat(launcher): ...`, `fix(launcher): ...`,
+  `docs(launcher): ...`, `ci(launcher): ...`), English, no AI trailers.
+- PRs follow `.github/pull_request_template.md` and include `Closes #<issue>` (or `Part of #<issue>` for multi-PR work).
+- Agents may commit, push their branch and open the PR. Never merge, force-push, or push directly to `main`.
+- Versions after 1.0: fixes bump PATCH, features/phases bump MINOR (`docs/PHASES.md`). `CHANGELOG.md` uses *Keep a
+  Changelog* with plain-language Highlights; release notes come from `## [version]`.
+- Merging to `main` tags `v<version>` and publishes the GitHub Release; PR builds upload the installer artifact
+  (`scripts\install-latest.ps1 -Pr <n>`). I test and merge; the next phase starts only after merge.
 
-## Stack
+## Stack, commands and architecture
 
-- Electron + **TypeScript** (`strict`), compiled with `tsc`. Interface in HTML/CSS + TS, no framework.
-- Tests: `node:test` on the compiled output. Build: `electron-builder` (NSIS installer) packages `out/`.
-- Free fonts (OFL) bundled via `@fontsource`. No CDN: the app works offline.
-- New dependency: justify it in one line in the report.
+- **Stack:** Electron + TypeScript (`strict`, `tsc`, no framework), `node:test`, `electron-builder` (NSIS), bundled OFL
+  fonts (`@fontsource`, no CDN). Tauri 2 + Rust (`src-tauri/`, in progress for 1.1.0 alongside Electron;
+  `@tauri-apps/cli` devDependency). UI/a11y tests: `@playwright/test` (installed Edge) + `@axe-core/playwright`.
+  Justify any new dependency in one line in the report.
+- **Commands:** `npm ci`; `npm run build` (`src/` + `test/` into `out/`); `npm run build:web` (assemble `out/web/` for
+  Tauri: renderer, reachable `core/` modules, fonts, `tauri.css`, bridge); `npm run typecheck`; `npm test`;
+  `npm run test:ui` (Edge screenshots + axe-core); `npm run test:ui:update` (update reference PNGs intentionally);
+  `npm start` (only with my OK).
+- **Architecture:** `src/core/` (pure logic); `src/main/` (Electron main + `preload.cts` CJS); `src/main/system/` (only
+  place touching Windows, injectable for mocks); `src/renderer/` (`contextIsolation`, `tauriBridge.ts` typed
+  `window.launcher` loaded before `app.js` in `out/web/`; **all user-facing texts** in `src/renderer/strings.ts`,
+  English); `src-tauri/` (Tauri 2 Rust shell, IPC commands and temporary `stubs.rs`). Config JSON in `userData`.
 
-## Commands (at the repo root)
+## Where things live
 
-- `npm ci` - install
-- `npm run build` - compile `src/` and `test/` into `out/` (ignored by git) and copy the renderer's HTML/CSS
-- `npm run typecheck` - type check only
-- `npm test` - build, then run `out/test/**/*.test.js` with `node --test`
-- `npm start` - build and open the app (only with my OK)
-
-## Architecture
-
-- `src/core/` - pure, testable logic (greeting, name, profile rules, sign-in state).
-- `src/main/` - Electron main process. The preload is `preload.cts` (compiles to CommonJS, required by the sandbox).
-- `src/main/system/` - the **only** place that touches Windows (PowerShell, processes, Claude folders). Everything
-  injectable, so tests can use mocks.
-- `src/renderer/` - interface. `preload` with `contextBridge`, `contextIsolation: true`, `nodeIntegration: false`.
-- **All user-facing texts** live in `src/renderer/strings.ts` (English). Never hard-code interface text elsewhere.
-- Launcher configuration: JSON in `app.getPath('userData')`.
+- Accounts & config: `src/core/config.ts`, `src/main/configStore.ts`, `src/main/accountActions.ts`
+- Greeting, card badges & details: `src/core/greeting.ts`, `src/core/card.ts`, `src/core/details.ts`, `src/core/name.ts`
+- Card photos: `src/core/photo.ts`, `src/main/photos.ts`
+- Claude lookup & processes: `src/core/claudeApp.ts`, `src/core/processes.ts`, `src/core/launch.ts`, `src/main/system/claudeApp.ts`
+- Signed-in & self-check: `src/main/signedIn.ts`, `src/main/system/cookies.ts`, `src/core/selfCheck.ts`
+- Sign-in flow (high-risk): `src/core/signIn.ts`, `src/main/signInFlow.ts`, `src/main/system/claudeProfile.ts`, `src/main/system/profileFolders.ts`
+- Receive memories: `src/core/memories.ts`, `src/core/memoryZip.ts`, `src/main/memoryTransfer.ts`
+- Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
+- Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
+- Electron shell: `src/main/main.ts`, `src/main/preload.cts`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `commands.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `ui-tests/*.spec.ts`, `tools/check.ps1`
 
 ## Rules that must never be broken
 
-1. Never copy, modify or move the Claude app (`WindowsApps`). The resolved `Claude.exe` path is cached in the launcher
-   config and used only while the file exists; when it is missing or not cached, resolve it again via
-   `Get-AppxPackage`.
-2. The default Claude profile is touched only by the sign-in flow (`docs/WINDOWS.md`, section 4), with stash, marker
-   and restore. No other code writes there.
-3. Session cookies and tokens: never log them, never store them in plain text, never send them to any host other
-   than `claude.ai`.
-4. Detect Claude processes by the exe **path** (`\WindowsApps\Claude_*\app\Claude.exe`), never by name alone: the
-   Claude Code CLI is also called `claude.exe`. Ignore processes with `--type=` (Chromium children).
-5. Paths always through environment variables (`USERPROFILE`, `LOCALAPPDATA`), never a real user folder.
+1. Never copy, modify or move the Claude app (`WindowsApps`). Cache the resolved `Claude.exe` path while the file
+   exists; otherwise resolve again via `Get-AppxPackage`.
+2. Only the sign-in flow (`docs/WINDOWS.md` §4) touches the default Claude profile, with stash, marker and restore.
+3. Session cookies and tokens: never log them, never store them in plain text, never send them anywhere except `claude.ai`.
+4. Detect Claude processes by exe **path** (`\WindowsApps\Claude_*\app\Claude.exe`), never by name alone (Claude Code
+   CLI is also `claude.exe`). Ignore `--type=` Chromium children.
+5. Build paths from environment variables (`USERPROFILE`, `LOCALAPPDATA`), never a real user folder.
 6. Do not use Claude's official logo or font. Original icon; free serif font.
 7. Open Claude with `spawn` detached, `stdio: 'ignore'`, `windowsHide: true`, and `unref()`.
 
 ## Verification
 
-- Every task ends with `powershell -ExecutionPolicy Bypass -File tools/check.ps1` (add `-Shots` when the interface
-  changes). It is done only when the last line is `PASSED`; put that line in the report.
-- Logic: `node:test` tests with mocks of `src/main/system/`. A bug gets a test that fails first; each new test must
-  fail without its fix. Run `npm run typecheck` and `npm test` before calling it done.
-- Interface: harness screenshots of every screen the change touches, at 720 x 480 and at a large size. Before visual
-  work, read `docs/DESIGN.md`; if it does not exist yet, create it with the `impeccable` skill the first time
-  (colors, fonts, components to reuse, a "don't" list that grows with each round of my feedback, a polish checklist).
-- Performance: reproduce and measure first, then change; put before and after numbers in the report (earlier
-  measurements are in `docs/perf/`).
-- The real test is on my PC: write a short "How to test" in `docs/STATUS.md` and in the PR, plus the risk and how to
-  revert (the PR template has both).
+- End every task with `powershell -ExecutionPolicy Bypass -File tools/check.ps1` (add `-Shots` when the interface
+  changes). It runs `== typecheck`, `== test`, `== rust` (fmt, clippy, cargo test) and optional `== shots` (Edge UI
+  screenshot comparison + axe-core on `out/web/`). Done only when the last line is `PASSED`; quote it in the report.
+- Logic: `node:test` with mocks of `src/main/system/`. Bugs get a failing test first.
+- Interface: before visual work, read `docs/DESIGN.md` (create via `impeccable` if absent). Verify at 720 x 480 and
+  large sizes via `tools/check.ps1 -Shots`. Reference PNGs live in `ui-tests/snapshots/` and never update automatically;
+  run `npm run test:ui:update` only for intentional visual changes and explain why in the report.
+- Performance: reproduce and measure before changing; include before/after numbers (earlier runs in `docs/perf/`).
+- Write a short "How to test" in `docs/STATUS.md` and in the PR, plus risk and how to revert.
 
-## Public texts
+## Public texts and agent skills
 
-- PR titles and descriptions, commit messages, issues, release notes, CHANGELOG, README and docs are written in
-  direct voice: the change, the reason and the result. Never narrate who asked for, decided or tested something.
-  Naming the maintainer or the handle histuan as a plain fact where a role is needed (license, code signing roles)
-  is fine.
-- Use the `no-ai-slop` skill for every public text. Examples always use generic names (John Doe,
-  johndoe@email.com).
-
-## Agent skills
-
-- Issue tracker: GitHub Issues of `histuan/Claude-Launcher`. See `docs/agents/issue-tracker.md`.
-- Triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See
-  `docs/agents/triage-labels.md`.
-- Domain docs: single-context, `CONTEXT.md` + `docs/adr/` at the root (created when needed). See
+- PRs, commits, issues, release notes, CHANGELOG, README and docs use direct voice (change, reason, result), never
+  narrating who asked, decided or tested something. Plain role facts (maintainer, `histuan`) are fine. Apply the
+  `no-ai-slop` skill and use generic examples (`John Doe`, `johndoe@email.com`).
+- Issue tracker: `docs/agents/issue-tracker.md`. Triage labels: `docs/agents/triage-labels.md`. Domain docs:
   `docs/agents/domain.md`.

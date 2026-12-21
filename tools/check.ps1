@@ -2,8 +2,8 @@
 #   1. npm run typecheck
 #   2. npm test (prints only failures and the summary)
 #   3. rust: cargo fmt --check, cargo clippy and cargo test when src-tauri/ exists
-#   4. Optional -Shots: runs the UI harness with its default scenario and writes PNGs to out/shots/
-#      (uses a fake preload; never opens Claude Desktop or touches real profiles).
+#   4. Optional -Shots: builds out/web/ and runs Playwright UI & accessibility tests in Edge
+#      (typed fake window.launcher; never opens Claude Desktop or touches real profiles; never updates snapshots).
 # Ends with "PASSED" or "FAILED: <reasons>" and exits 0 or 1.
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File tools/check.ps1 [-Shots]
@@ -262,68 +262,144 @@ if (Test-Path -LiteralPath $tauriManifest) {
   }
 }
 
-# 4. Optional UI harness screenshots
+# 4. Optional UI screen comparison and accessibility tests (Edge + Playwright on out/web/)
 if ($Shots) {
   Write-Output '== shots'
-  $harnessDir = if ($env:LAUNCHER_HARNESS -and $env:LAUNCHER_HARNESS.Trim() -ne '') {
-    $env:LAUNCHER_HARNESS.Trim()
-  } else {
-    'C:\codiguinhos\launcher-harness'
+  $edgeCandidates = @()
+  if (${env:ProgramFiles(x86)}) { $edgeCandidates += (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe') }
+  if ($env:ProgramFiles) { $edgeCandidates += (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe') }
+  if ($env:LOCALAPPDATA) { $edgeCandidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\Application\msedge.exe') }
+  $edgeExe = $edgeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $edgeExe) {
+    $edgeCmd = Get-Command msedge -ErrorAction SilentlyContinue
+    if ($edgeCmd) { $edgeExe = $edgeCmd.Source }
   }
-  $harnessMain = Join-Path $harnessDir 'harness\main.cjs'
-  $scenarioFile = Join-Path $harnessDir 'harness\scenario.cjs'
-  $electronCandidates = @(
-    (Join-Path $root 'node_modules\electron\dist\electron.exe'),
-    (Join-Path $harnessDir 'el\node_modules\electron\dist\electron.exe'),
-    (Join-Path $harnessDir 'node_modules\electron\dist\electron.exe')
-  )
-  $electronExe = $electronCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-  $rendererDir = Join-Path $root 'out\src\renderer'
-  $shotsDir = Join-Path $root 'out\shots'
 
-  if (-not (Test-Path -LiteralPath $harnessMain) -or -not (Test-Path -LiteralPath $scenarioFile)) {
-    Write-Output "   warning: harness not found at $harnessDir (skipped)"
-  } elseif (-not (Test-Path -LiteralPath (Join-Path $rendererDir 'index.html'))) {
-    Write-Output '   skipped (out/src/renderer/index.html missing)'
-  } elseif (-not $electronExe) {
-    Write-Output '   FAILED (electron.exe not found in node_modules\electron\dist; run npm ci)'
-    $failures.Add('shots (electron not installed)')
+  $srcRendererHtml = Join-Path $root 'out\src\renderer\index.html'
+  $resultsDir = Join-Path $root 'out\ui-test-results'
+  $reportPath = Join-Path $resultsDir 'report.json'
+
+  if (-not $edgeExe) {
+    Write-Output '   FAILED (Microsoft Edge not found; install Edge to run UI tests)'
+    $failures.Add('shots (Microsoft Edge not found)')
+  } elseif (-not (Test-Path -LiteralPath $srcRendererHtml)) {
+    Write-Output '   FAILED (out/src/renderer/index.html missing)'
+    $failures.Add('shots (build output missing)')
   } else {
-    if (Test-Path -LiteralPath $shotsDir) {
-      Remove-Item -LiteralPath $shotsDir -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $shotsDir -Force | Out-Null
-
-    $sh = Invoke-Step -FilePath $electronExe `
-      -Arguments @($harnessMain, $rendererDir, $shotsDir, $scenarioFile) `
-      -WorkingDirectory $root -TimeoutSeconds 300
-    $shotCombined = Strip-Ansi ($sh.Stdout + "`n" + $sh.Stderr)
-    $scenarioErr = @($shotCombined -split "`r?`n" | Where-Object { $_ -match 'SCENARIO ERROR' })
-    $pngs = @(Get-ChildItem -LiteralPath $shotsDir -Filter '*.png' -File -ErrorAction SilentlyContinue)
-
-    if ($sh.TimedOut) {
-      Write-Output '   FAILED (harness timed out)'
-      $failures.Add('shots (timed out)')
-    } elseif ($sh.ExitCode -ne 0) {
-      Write-Output "   FAILED (harness exit $($sh.ExitCode))"
-      foreach ($line in (Get-MeaningfulLines ($sh.Stderr + "`n" + $sh.Stdout) | Select-Object -Last 20)) {
+    $shotsSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $bw = Invoke-Step -FilePath 'node' -Arguments @('scripts/build-web.ts') -WorkingDirectory $root -TimeoutSeconds 120
+    if ($bw.TimedOut -or $bw.ExitCode -ne 0) {
+      Write-Output "   FAILED (build-web exit $($bw.ExitCode))"
+      foreach ($line in (Get-MeaningfulLines ($bw.Stdout + "`n" + $bw.Stderr) | Select-Object -Last 20)) {
         Write-Output "   $line"
       }
-      $failures.Add("shots (exit $($sh.ExitCode))")
-    } elseif ($scenarioErr.Count -gt 0) {
-      Write-Output '   FAILED (scenario error)'
-      $mScErr = [regex]::Match($shotCombined, '(?ms)(SCENARIO ERROR.*)$')
-      if ($mScErr.Success) {
-        foreach ($line in ($mScErr.Groups[1].Value -split "`r?`n" | Select-Object -First 20)) {
-          if ($line.Trim() -ne '') { Write-Output "   $line" }
-        }
-      }
-      $failures.Add('shots (scenario error)')
-    } elseif ($pngs.Count -eq 0) {
-      Write-Output '   FAILED (no screenshots written to out/shots)'
-      $failures.Add('shots (no screenshots)')
+      $failures.Add("shots (build-web exit $($bw.ExitCode))")
     } else {
-      Write-Output "   $($pngs.Count) screenshots in out/shots"
+      if (Test-Path -LiteralPath $resultsDir) {
+        Remove-Item -LiteralPath $resultsDir -Recurse -Force
+      }
+      New-Item -ItemType Directory -Path $resultsDir -Force | Out-Null
+
+      # Never pass --update-snapshots here; updating reference PNGs is an explicit separate command (npm run test:ui:update).
+      $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test') -WorkingDirectory $root -TimeoutSeconds 300
+      $shotsSw.Stop()
+      $shotsSec = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $shotsSw.Elapsed.TotalSeconds)
+
+      if ($pw.TimedOut) {
+        Write-Output '   FAILED (playwright timed out)'
+        $failures.Add('shots (timed out)')
+      } elseif ($pw.ExitCode -ne 0) {
+        Write-Output "   FAILED (playwright exit $($pw.ExitCode), $shotsSec s)"
+        $failReasons = New-Object System.Collections.Generic.List[string]
+
+        if (Test-Path -LiteralPath $reportPath) {
+          try {
+            $report = Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $stack = New-Object System.Collections.Generic.List[object]
+            if ($report.suites) {
+              foreach ($s in $report.suites) { if ($null -ne $s) { $stack.Add($s) } }
+            }
+            while ($stack.Count -gt 0) {
+              $suite = $stack[0]
+              $stack.RemoveAt(0)
+              if ($suite.suites) {
+                foreach ($child in $suite.suites) { if ($null -ne $child) { $stack.Add($child) } }
+              }
+              if (-not $suite.specs) { continue }
+              foreach ($spec in $suite.specs) {
+                if ($null -eq $spec -or -not $spec.tests) { continue }
+                foreach ($t in $spec.tests) {
+                  if ($null -eq $t -or $t.status -eq 'expected' -or $t.status -eq 'skipped') { continue }
+                  $lastResult = if ($t.results) { @($t.results) | Select-Object -Last 1 } else { $null }
+                  $attachments = if ($lastResult -and $lastResult.attachments) { @($lastResult.attachments) } else { @() }
+                  $diffAtts = @($attachments | Where-Object { $_.name -like '*-diff*' -and $_.path })
+                  $actualAtts = @($attachments | Where-Object { $_.name -like '*-actual*' -and $_.path })
+                  $errMsg = if ($lastResult -and $lastResult.error -and $lastResult.error.message) { Strip-Ansi $lastResult.error.message } else { '' }
+                  $errLines = @($errMsg -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+                  $detailLine = ($errLines | Where-Object { $_ -match 'pixels|Expected an image|Snapshot:|Unexpected axe-core' } | Select-Object -First 1)
+                  if (-not $detailLine -and $errLines.Count -gt 0) { $detailLine = $errLines[0] }
+
+                  if ($diffAtts.Count -gt 0) {
+                    foreach ($att in $diffAtts) {
+                      $screen = ($att.name -replace '-diff(\.png)?$', '')
+                      $relDiff = $att.path
+                      if ($relDiff.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $relDiff = $relDiff.Substring($root.Length).TrimStart('\', '/')
+                      }
+                      Write-Output "   screen changed: $screen -> $relDiff"
+                      if ($detailLine) { Write-Output "     $($detailLine.Trim())" }
+                      $failReasons.Add("$screen ($relDiff)")
+                    }
+                  } elseif ($actualAtts.Count -gt 0) {
+                    foreach ($att in $actualAtts) {
+                      $screen = ($att.name -replace '-actual(\.png)?$', '')
+                      $relActual = $att.path
+                      if ($relActual.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $relActual = $relActual.Substring($root.Length).TrimStart('\', '/')
+                      }
+                      Write-Output "   screen mismatch: $screen -> $relActual"
+                      if ($detailLine) { Write-Output "     $($detailLine.Trim())" }
+                      $failReasons.Add("$screen ($relActual)")
+                    }
+                  } else {
+                    Write-Output "   test failed: $($spec.title)"
+                    foreach ($line in ($errLines | Select-Object -First 8)) {
+                      Write-Output "     $($line.Trim())"
+                    }
+                    $failReasons.Add($spec.title)
+                  }
+                }
+              }
+            }
+          } catch {
+            foreach ($line in (Get-MeaningfulLines ($pw.Stdout + "`n" + $pw.Stderr) | Select-Object -Last 25)) {
+              Write-Output "   $line"
+            }
+          }
+        } else {
+          foreach ($line in (Get-MeaningfulLines ($pw.Stdout + "`n" + $pw.Stderr) | Select-Object -Last 25)) {
+            Write-Output "   $line"
+          }
+        }
+
+        if ($failReasons.Count -gt 0) {
+          $summaryList = ($failReasons | Select-Object -First 3) -join ', '
+          if ($failReasons.Count -gt 3) { $summaryList += " (+$($failReasons.Count - 3) more)" }
+          $failures.Add("shots ($summaryList)")
+        } else {
+          $failures.Add("shots (exit $($pw.ExitCode))")
+        }
+      } else {
+        $passedCount = 0
+        if (Test-Path -LiteralPath $reportPath) {
+          try {
+            $report = Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $passedCount = [int]$report.stats.expected
+          } catch {}
+        }
+        $snapCount = @(Get-ChildItem -LiteralPath (Join-Path $root 'ui-tests\snapshots') -Filter '*.png' -File -ErrorAction SilentlyContinue).Count
+        Write-Output "   $passedCount tests passed, $snapCount reference screens matched ($shotsSec s)"
+      }
     }
   }
 }

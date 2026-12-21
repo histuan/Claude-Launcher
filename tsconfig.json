@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "src/**/*.cts", "test/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.cts", "test/**/*.ts", "scripts/moduleGraph.ts"]
 }

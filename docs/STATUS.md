@@ -1,9 +1,11 @@
 # Status
 
 **Current state:** **v1.0.5 released** (Electron remains the only shipped app). The Tauri 2 migration for **1.1.0**
-(#83, 10 steps) is in progress: Step 1 adds the `src-tauri/` scaffold with placeholder sample data only, the typed
+(#83, 10 steps) is in progress: Step 1 added the `src-tauri/` scaffold with placeholder sample data only, the typed
 `window.launcher` bridge (`src/renderer/tauriBridge.ts`), `npm run build:web`, a separate CI workflow
-(`.github/workflows/tauri.yml`), and the `== rust` step in `tools/check.ps1`. Works on Windows 10 and 11 (Windows 10
+(`.github/workflows/tauri.yml`), and the `== rust` step in `tools/check.ps1`. Step 2 replaced the Electron screenshot
+harness with automated Playwright + `axe-core` UI tests in installed Microsoft Edge (`ui-tests/`, reference PNGs in
+`ui-tests/snapshots/`), wired into `tools/check.ps1 -Shots` and `tauri.yml`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
@@ -85,6 +87,18 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Automated UI screens and accessibility (step 2 of #83)
+
+These tests open `out/web/` in headless Microsoft Edge with a typed fake `window.launcher`, fixed clock, fixed greeting
+seed, and synthetic `John Doe` fixtures. They never open Claude Desktop, touch real launcher folders, or use the real
+Edge profile.
+
+1. Run `powershell -ExecutionPolicy Bypass -File tools/check.ps1 -Shots` and confirm `== typecheck`, `== test`,
+   `== rust`, and `== shots` all finish with `PASSED`.
+2. Confirm `ui-tests/snapshots/` stays unchanged after the run (`git status -sb` shows no modified PNGs).
+3. When an intentional visual change updates a screen, regenerate reference PNGs with `npm run test:ui:update`, inspect
+   the git diff of the changed PNGs, and document the reason in the task report.
 
 ### Tauri scaffold (step 1 of #83)
 

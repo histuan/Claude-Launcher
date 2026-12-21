@@ -1,8 +1,8 @@
 // Assembles out/web/ for Tauri: renderer assets, bundled fonts, only the core/ modules reachable from app.js
 // and tauriBridge.js, tauri.css, and a transformed index.html (strict replacements: never fails silently).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { isBuiltin } from 'node:module';
 import path from 'node:path';
+import { walkModuleGraph } from './moduleGraph.ts';
 
 function parseArgs(argv: string[]): { srcDir: string; outDir: string; tauriCss: string } {
   let srcDir = 'out/src';
@@ -18,75 +18,13 @@ function parseArgs(argv: string[]): { srcDir: string; outDir: string; tauriCss: 
   return { srcDir: path.resolve(srcDir), outDir: path.resolve(outDir), tauriCss: path.resolve(tauriCss) };
 }
 
-function stripComments(source: string): string {
-  let out = '';
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i]!;
-    const next = source[i + 1];
-    if (ch === '\'' || ch === '"' || ch === '`') {
-      const quote = ch;
-      out += ch;
-      i++;
-      while (i < source.length) {
-        const c = source[i]!;
-        out += c;
-        i++;
-        if (c === '\\' && i < source.length) {
-          out += source[i]!;
-          i++;
-        } else if (c === quote) {
-          break;
-        }
-      }
-    } else if (ch === '/' && next === '/') {
-      i += 2;
-      while (i < source.length && source[i] !== '\n') i++;
-    } else if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i++;
-      i += 2;
-    } else {
-      out += ch;
-      i++;
-    }
-  }
-  return out;
-}
-
-function extractSpecifiers(source: string): string[] {
-  const clean = stripComments(source);
-  const specifiers: string[] = [];
-  const patterns = [
-    /(?:^|[;\n])\s*import\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g,
-    /(?:^|[;\n])\s*export\s+(?:\*|\{[\s\S]*?\})\s+from\s+['"]([^'"]+)['"]/g,
-    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-  ];
-  for (const re of patterns) {
-    for (const match of clean.matchAll(re)) specifiers.push(match[1]!);
-  }
-  return specifiers;
-}
-
 function collectReachableModules(entries: string[]): Set<string> {
-  const queue = entries.map((e) => path.resolve(e));
-  const visited = new Set<string>();
-  while (queue.length > 0) {
-    const file = queue.shift()!;
-    if (visited.has(file)) continue;
-    if (!existsSync(file)) throw new Error(`Missing compiled module: ${file} (run npm run build first)`);
-    visited.add(file);
-    const source = readFileSync(file, 'utf8');
-    for (const specifier of extractSpecifiers(source)) {
-      if (specifier.startsWith('node:') || isBuiltin(specifier)) {
-        throw new Error(`Node built-in import "${specifier}" is not allowed in web bundle (${file})`);
-      }
-      if (specifier.startsWith('./') || specifier.startsWith('../')) {
-        queue.push(path.resolve(path.dirname(file), specifier));
-      }
-    }
+  const { visited, violations } = walkModuleGraph(entries);
+  if (violations.length > 0) {
+    const first = violations[0]!;
+    throw new Error(`Node built-in import "${first.specifier}" is not allowed in web bundle (${first.file})`);
   }
-  return visited;
+  return new Set(visited);
 }
 
 function replaceOnce(html: string, pattern: RegExp, replacement: string, label: string): string {
