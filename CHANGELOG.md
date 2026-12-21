@@ -8,6 +8,42 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-21
+
+Receive memories works with large exports, the greeting changes through the day, and the update window says what it
+is doing.
+
+### Highlights
+
+- **Receive memories** splits the memories into parts of up to 40,000 characters. If Claude says a part is too long,
+  **Split into smaller parts** cuts them again.
+- Claude opens only when you click **Open Claude**, so its window no longer covers the steps.
+- The greeting has several lines for each part of the day, late night included.
+- The update window shows **Downloading** and **Installing**, and offers **Try again** when a download fails.
+
+### Fixed
+
+- A memory export of about 72,000 characters went as one part under the old 100,000-character limit, and Claude's
+  import refused it (#60).
+- **Proceed** and **Next** in Receive memories opened Claude right away, and its window covered the launcher (#64).
+- **Running · Not signed in** on a card ran under the ⋯ button. It now wraps before it.
+- Clicking the name in the greeting moved it sideways. The text field now takes the width of the name.
+
+### Changed
+
+- The greeting picks a line for the time of day, does not repeat the previous one, and now and then shows a rare
+  one.
+- While it downloads and installs, the update window says **Updating to** the new version instead of asking
+  "Install now?". After a failed download it shows **Close**, **Try again** and the link to the Releases page.
+- Release notes on GitHub show the installer's SHA-256 under the download link, and say that the installer is not
+  code-signed yet, so Windows SmartScreen warns about it.
+
+### Added
+
+- SECURITY.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md and issue forms for bugs and ideas.
+- Dependabot for npm and GitHub Actions updates, and CodeQL code scanning on pull requests and on `main`.
+- A test that fails if the interface code imports a Node.js module.
+
 ## [1.0.4] - 2026-12-06
 
 What's new gets its own link in the corner, and the window after an update shows every version.
