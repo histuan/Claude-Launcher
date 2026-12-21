@@ -66,10 +66,11 @@ Read: `docs/ideas/resilience.md`, the Phase 7 summary.
 | 4 | Core bug-hunt findings 3 to 9 | 1.0.4 |
 | 5 | #59 (session ended inside Claude) and #60 (memories split) | 1.0.5 |
 | 6 | R1, the provider adapter (where a second provider plugs in), and the Tauri spike (F13 step 0: go or no-go) | none |
-| 7 | Tauri go only: the migration, same features on the new engine, nothing else in that release | 1.1.0 |
-| 8 | Google tab: provider switch, Gemini app, Antigravity accounts (#61, `docs/ideas/antigravity.md`) | 1.2.0 (1.1.0 if Tauri is no-go) |
+| 7 | Tauri migration (#83, 10 steps; spike #79 approved): same features on Tauri 2, nothing else in that release | 1.1.0 |
+| 8 | Google tab: provider switch, Gemini app, Antigravity accounts (#61, `docs/ideas/antigravity.md`) | 1.2.0 |
 
-Phases 8 to 15 follow, each one or two minor versions later than written below. The migration is not a MAJOR bump:
+**1.1.0 is the Tauri 2 migration (#83).** The older phases below (numbered `1.1.0` onward when originally written) come
+after 1.1.0, each shifted to later minor versions (starting after 1.1.0 / 1.2.0). The migration is not a MAJOR bump:
 nothing changes for the person using the app except a smaller, faster launcher. 2.0.0 stays a deliberate
 choice for later, after the quality-of-life phases. The launch post and the demo videos use 1.0.3, the first
 version with the new name and the in-app changelog; #59 and #60 are narrow cases and follow in 1.0.5. The Tauri decision moved up from

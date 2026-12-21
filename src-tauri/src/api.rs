@@ -1,0 +1,272 @@
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub label: Option<String>,
+    pub email: Option<String>,
+    pub real_name: Option<String>,
+    pub photo: Option<String>,
+    pub profile_dir: Option<String>,
+    pub signed_in: Option<bool>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartStep {
+    Closing,
+    Preparing,
+    Opening,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkerAccount {
+    pub id: String,
+    pub label: String,
+    pub profile_dir: String,
+    pub is_new: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub enum SignInStatus {
+    Starting {
+        step: StartStep,
+    },
+    Waiting,
+    Saving,
+    Checking {
+        #[serde(rename = "secondsLeft")]
+        seconds_left: u32,
+    },
+    NotFound,
+    Done {
+        account: MarkerAccount,
+    },
+    NotSaved,
+    Cancelled,
+    Failed {
+        #[serde(rename = "stashPath")]
+        stash_path: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherState {
+    pub default_name: String,
+    pub greeting_name: Option<String>,
+    pub accounts: Vec<Account>,
+    pub photos: HashMap<String, String>,
+    pub signed_out: Vec<String>,
+    pub checking: Vec<String>,
+    pub sign_in_available: bool,
+    pub simulated: bool,
+    pub sign_in_log: String,
+    pub timings_log: String,
+    pub sign_in: Option<SignInStatus>,
+    pub version: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionError {
+    NotInstalled,
+    LookupFailed,
+    LaunchFailed,
+    Running,
+    Folder,
+    NoWindow,
+    CloseFailed,
+    NoProfile,
+    Pending,
+    DefaultRunning,
+    Reopened,
+    ProfileInUse,
+    Disk,
+    NotSignedIn,
+    Simulated,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionResult {
+    pub state: LauncherState,
+    pub error: Option<ActionError>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum SignInTarget {
+    New {
+        label: String,
+        email: String,
+        #[serde(rename = "realName")]
+        real_name: String,
+    },
+    Existing {
+        #[serde(rename = "accountId")]
+        account_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangelogContext {
+    pub text: &'static str,
+    pub version: String,
+    pub last_seen_version: Option<String>,
+    pub updated: bool,
+    pub simulated: bool,
+}
+
+/// Sample LauncherState for Step 1 scaffold: uses placeholder data only and never touches real folders.
+pub fn sample_state(version: String) -> LauncherState {
+    LauncherState {
+        default_name: "John".to_string(),
+        greeting_name: None,
+        accounts: vec![
+            Account {
+                id: "main".to_string(),
+                label: None,
+                email: Some("johndoe@email.com".to_string()),
+                real_name: Some("John Doe".to_string()),
+                photo: None,
+                profile_dir: None,
+                signed_in: Some(true),
+            },
+            Account {
+                id: "work".to_string(),
+                label: Some("Work".to_string()),
+                email: Some("john.work@email.com".to_string()),
+                real_name: Some("John Doe".to_string()),
+                photo: None,
+                profile_dir: Some("sample-work".to_string()),
+                signed_in: Some(true),
+            },
+        ],
+        photos: HashMap::new(),
+        signed_out: Vec::new(),
+        checking: Vec::new(),
+        sign_in_available: true,
+        simulated: false,
+        sign_in_log: "sample-sign-in-check.log".to_string(),
+        timings_log: "sample-timings.log".to_string(),
+        sign_in: None,
+        version,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn get_state_json_has_exact_launcher_state_and_account_keys() {
+        let value = serde_json::to_value(sample_state("1.0.5".to_string()))
+            .expect("sample_state should serialize");
+
+        let obj = value
+            .as_object()
+            .expect("LauncherState must be a JSON object");
+        let actual_state_keys: BTreeSet<&str> = obj.keys().map(String::as_str).collect();
+        let expected_state_keys: BTreeSet<&str> = BTreeSet::from([
+            "defaultName",
+            "greetingName",
+            "accounts",
+            "photos",
+            "signedOut",
+            "checking",
+            "signInAvailable",
+            "simulated",
+            "signInLog",
+            "timingsLog",
+            "signIn",
+            "version",
+        ]);
+        assert_eq!(actual_state_keys, expected_state_keys);
+
+        let accounts = obj["accounts"]
+            .as_array()
+            .expect("accounts must be a JSON array");
+        assert_eq!(accounts.len(), 2);
+
+        let expected_account_keys: BTreeSet<&str> = BTreeSet::from([
+            "id",
+            "label",
+            "email",
+            "realName",
+            "photo",
+            "profileDir",
+            "signedIn",
+        ]);
+        for account in accounts {
+            let acc_obj = account.as_object().expect("Account must be a JSON object");
+            let actual_account_keys: BTreeSet<&str> = acc_obj.keys().map(String::as_str).collect();
+            assert_eq!(actual_account_keys, expected_account_keys);
+        }
+
+        assert_eq!(accounts[0]["id"], "main");
+        assert!(accounts[0]["profileDir"].is_null());
+        assert_eq!(accounts[0]["email"], "johndoe@email.com");
+        assert_eq!(accounts[0]["realName"], "John Doe");
+        assert_eq!(accounts[1]["id"], "work");
+        assert_eq!(accounts[1]["label"], "Work");
+        assert!(!accounts[1]["profileDir"].is_null());
+        assert_eq!(obj["version"], "1.0.5");
+    }
+
+    #[test]
+    fn sign_in_target_deserializes_both_variants_in_camel_case() {
+        let new_target: SignInTarget = serde_json::from_str(
+            r#"{"label":"Work","email":"johndoe@email.com","realName":"John Doe"}"#,
+        )
+        .expect("new target should deserialize");
+        assert_eq!(
+            new_target,
+            SignInTarget::New {
+                label: "Work".to_string(),
+                email: "johndoe@email.com".to_string(),
+                real_name: "John Doe".to_string(),
+            }
+        );
+
+        let existing: SignInTarget = serde_json::from_str(r#"{"accountId":"work"}"#)
+            .expect("existing target should deserialize");
+        assert_eq!(
+            existing,
+            SignInTarget::Existing {
+                account_id: "work".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn sign_in_status_serializes_nested_camel_case_fields() {
+        let checking = serde_json::to_value(SignInStatus::Checking { seconds_left: 12 })
+            .expect("checking should serialize");
+        assert_eq!(checking["phase"], "checking");
+        assert_eq!(checking["secondsLeft"], 12);
+
+        let failed = serde_json::to_value(SignInStatus::Failed {
+            stash_path: Some("stash".to_string()),
+        })
+        .expect("failed should serialize");
+        assert_eq!(failed["phase"], "failed");
+        assert_eq!(failed["stashPath"], "stash");
+    }
+}

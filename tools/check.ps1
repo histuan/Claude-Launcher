@@ -1,7 +1,8 @@
 # Runs the local verification checks for Multi-Account Launcher in one command:
 #   1. npm run typecheck
 #   2. npm test (prints only failures and the summary)
-#   3. Optional -Shots: runs the UI harness with its default scenario and writes PNGs to out/shots/
+#   3. rust: cargo fmt --check, cargo clippy and cargo test when src-tauri/ exists
+#   4. Optional -Shots: runs the UI harness with its default scenario and writes PNGs to out/shots/
 #      (uses a fake preload; never opens Claude Desktop or touches real profiles).
 # Ends with "PASSED" or "FAILED: <reasons>" and exits 0 or 1.
 # Usage:
@@ -155,7 +156,113 @@ if ($ts.TimedOut) {
   }
 }
 
-# 3. Optional UI harness screenshots
+# 3. Rust checks (fmt, clippy, test) when src-tauri/ exists
+$tauriManifest = Join-Path $root 'src-tauri\Cargo.toml'
+if (Test-Path -LiteralPath $tauriManifest) {
+  Write-Output '== rust'
+  $cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
+  $cargoExe = if ($cargoCmd) { $cargoCmd.Source } else { $null }
+  $fallbackCargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+  if (-not $cargoExe -and (Test-Path -LiteralPath (Join-Path $fallbackCargoBin 'cargo.exe'))) {
+    $cargoExe = Join-Path $fallbackCargoBin 'cargo.exe'
+  }
+
+  if (-not $cargoExe) {
+    Write-Output '   warning: cargo not found in PATH or %USERPROFILE%\.cargo\bin (skipped)'
+  } else {
+    $prevPath = $env:PATH
+    $prevCargoHome = $env:CARGO_HOME
+    $prevRustupHome = $env:RUSTUP_HOME
+    try {
+      $cargoBinDir = Split-Path -Parent $cargoExe
+      if (($env:PATH -split ';') -notcontains $cargoBinDir) {
+        $env:PATH = "$cargoBinDir;$env:PATH"
+      }
+      $cargoHomeCandidate = Split-Path -Parent $cargoBinDir
+      if (-not $env:CARGO_HOME -and (Split-Path -Leaf $cargoHomeCandidate) -eq '.cargo') {
+        $ownerHome = Split-Path -Parent $cargoHomeCandidate
+        $profileRustupSettings = Join-Path $env:USERPROFILE '.rustup\settings.toml'
+        if (($ownerHome -ne $env:USERPROFILE) -and -not (Test-Path -LiteralPath $profileRustupSettings)) {
+          $env:CARGO_HOME = $cargoHomeCandidate
+          if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = Join-Path $ownerHome '.rustup' }
+        }
+      }
+
+      # tauri::generate_context!() expects frontendDist (out/web) to exist during cargo clippy / test.
+      $buildWebOk = $true
+      $outWebHtml = Join-Path $root 'out\web\renderer\index.html'
+      if (-not (Test-Path -LiteralPath $outWebHtml) -and (Test-Path -LiteralPath (Join-Path $root 'out\src\renderer\index.html'))) {
+        $bw = Invoke-Step -FilePath 'node' -Arguments @('scripts/build-web.ts') -WorkingDirectory $root -TimeoutSeconds 120
+        if ($bw.TimedOut -or $bw.ExitCode -ne 0) {
+          Write-Output "   FAILED (build-web exit $($bw.ExitCode))"
+          foreach ($line in (Get-MeaningfulLines ($bw.Stdout + "`n" + $bw.Stderr) | Select-Object -Last 20)) {
+            Write-Output "   $line"
+          }
+          $failures.Add("rust (build-web exit $($bw.ExitCode))")
+          $buildWebOk = $false
+        }
+      }
+
+      $rustOk = $true
+      if ($buildWebOk) {
+        $fmt = Invoke-Step -FilePath $cargoExe -Arguments @('fmt', '--manifest-path', 'src-tauri/Cargo.toml', '--check') -WorkingDirectory $root -TimeoutSeconds 120
+        if ($fmt.TimedOut) {
+          Write-Output '   FAILED (cargo fmt timed out)'
+          $failures.Add('rust fmt (timed out)')
+          $rustOk = $false
+        } elseif ($fmt.ExitCode -ne 0) {
+          Write-Output "   FAILED (cargo fmt exit $($fmt.ExitCode))"
+          foreach ($line in (Get-MeaningfulLines ($fmt.Stdout + "`n" + $fmt.Stderr) | Select-Object -First 25)) {
+            Write-Output "   $line"
+          }
+          $failures.Add("rust fmt (exit $($fmt.ExitCode))")
+          $rustOk = $false
+        }
+
+        $clippy = Invoke-Step -FilePath $cargoExe -Arguments @('clippy', '--manifest-path', 'src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings') -WorkingDirectory $root -TimeoutSeconds 600
+        if ($clippy.TimedOut) {
+          Write-Output '   FAILED (cargo clippy timed out)'
+          $failures.Add('rust clippy (timed out)')
+          $rustOk = $false
+        } elseif ($clippy.ExitCode -ne 0) {
+          Write-Output "   FAILED (cargo clippy exit $($clippy.ExitCode))"
+          foreach ($line in (Get-MeaningfulLines ($clippy.Stderr + "`n" + $clippy.Stdout) | Select-Object -Last 30)) {
+            Write-Output "   $line"
+          }
+          $failures.Add("rust clippy (exit $($clippy.ExitCode))")
+          $rustOk = $false
+        }
+
+        $ctest = Invoke-Step -FilePath $cargoExe -Arguments @('test', '--manifest-path', 'src-tauri/Cargo.toml') -WorkingDirectory $root -TimeoutSeconds 600
+        $ctestCombined = Strip-Ansi ($ctest.Stdout + "`n" + $ctest.Stderr)
+        if ($ctest.TimedOut) {
+          Write-Output '   FAILED (cargo test timed out)'
+          $failures.Add('rust test (timed out)')
+          $rustOk = $false
+        } elseif ($ctest.ExitCode -ne 0) {
+          Write-Output "   FAILED (cargo test exit $($ctest.ExitCode))"
+          foreach ($line in (Get-MeaningfulLines $ctestCombined | Select-Object -Last 30)) {
+            Write-Output "   $line"
+          }
+          $failures.Add("rust test (exit $($ctest.ExitCode))")
+          $rustOk = $false
+        } elseif ($rustOk) {
+          $passedTotal = 0
+          foreach ($m in [regex]::Matches($ctestCombined, 'test result: ok\. (\d+) passed;')) {
+            $passedTotal += [int]$m.Groups[1].Value
+          }
+          Write-Output "   fmt + clippy ok, $passedTotal tests passed"
+        }
+      }
+    } finally {
+      $env:PATH = $prevPath
+      $env:CARGO_HOME = $prevCargoHome
+      $env:RUSTUP_HOME = $prevRustupHome
+    }
+  }
+}
+
+# 4. Optional UI harness screenshots
 if ($Shots) {
   Write-Output '== shots'
   $harnessDir = if ($env:LAUNCHER_HARNESS -and $env:LAUNCHER_HARNESS.Trim() -ne '') {

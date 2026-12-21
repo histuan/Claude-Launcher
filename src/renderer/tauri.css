@@ -1,0 +1,4 @@
+/* Tauri override for native DWM titlebar (decorations: true): avoid the 36px top gap left by the hidden custom strip. */
+:root {
+  --titlebar-height: 20px;
+}

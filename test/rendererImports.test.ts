@@ -96,6 +96,15 @@ test('renderer module graph (out/src/renderer/app.js) has zero Node built-in imp
   assert.deepEqual(violations, []);
 });
 
+test('Tauri bridge module graph (out/src/renderer/tauriBridge.js) has zero Node built-in imports', () => {
+  const entry = path.resolve('out/src/renderer/tauriBridge.js');
+  const { visited, violations } = findNodeBuiltins(entry);
+  assert.ok(visited.length >= 3, `expected to walk the Tauri bridge graph, only visited ${visited.length} files`);
+  assert.ok(visited.some((f) => f.endsWith(path.join('core', 'changelog.js'))), 'expected core/changelog.js in graph');
+  assert.ok(visited.some((f) => f.endsWith(path.join('core', 'version.js'))), 'expected core/version.js in graph');
+  assert.deepEqual(violations, []);
+});
+
 test('guard detects a transitive node:path or bare fs import in a fixture graph', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'renderer-guard-'));
   try {
