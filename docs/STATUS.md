@@ -1,11 +1,11 @@
 # Status
 
-**Current state:** **v1.0.4** is released (What's new link in the corner, full history with New tags after an update,
-version label back to the release page; #70). In review (next release, no version bump yet): Receive memories splits
-at ~40,000 characters by default with a step-2 button to split smaller (#60), waits for an explicit **Open Claude**
-click before opening Claude in steps 1 and 2 (#64), and adds a test guard keeping Node built-ins out of the renderer
-module graph. Works on Windows 10 and 11 (Windows 10 confirmed by users); e-mail and Google sign-in both tested. Next:
-Phase 8 in [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
+**Current state:** **v1.0.5 in review**: Receive memories splits at ~40,000 characters with a step-2 button
+to split smaller (#60) and opens Claude only on **Open Claude** (#64); varied greetings, an update dialog with
+per-phase titles and **Try again**, and the card badge wrapping before `⋯` (#32); community files, Dependabot,
+CodeQL and the installer SHA-256 in the release notes (#34). 1.0.4 (What's new link) is released. Works on Windows 10
+and 11 (Windows 10 confirmed by users); e-mail and Google sign-in both tested. Next: Phase 8 in
+[`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
 
 What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is done and reviewed:
@@ -85,6 +85,19 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### 1.0.5 (release)
+
+Before the merge, check only the harness screenshots (`tools/check.ps1 -Shots`). Do not install the PR build or run
+`npm start` on the real PC: both save `lastSeenVersion = 1.0.5` in the real config, and step 1 below would then show
+nothing.
+
+After the merge, with 1.0.4 installed:
+
+1. Update from the launcher: it opens again with **What's new in 1.0.5**, once. 1.0.5 shows **Current** and **New**.
+2. The release page starts with the download link and the installer's SHA-256. `Get-FileHash` of the downloaded
+   installer gives the same value.
+3. The Phase 8A and Receive memories steps below apply to this version.
 
 ### Phase 8A (varied greetings, update dialog and card badge)
 
