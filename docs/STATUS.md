@@ -5,7 +5,7 @@
 `window.launcher` bridge (`src/renderer/tauriBridge.ts`), `npm run build:web`, a separate CI workflow
 (`.github/workflows/tauri.yml`), and the `== rust` step in `tools/check.ps1`. Step 2 replaced the Electron screenshot
 harness with automated Playwright + `axe-core` UI tests in installed Microsoft Edge (`ui-tests/`, reference PNGs in
-`ui-tests/snapshots/`), wired into `tools/check.ps1 -Shots` and `tauri.yml`. Works on Windows 10 and 11 (Windows 10
+`ui-tests/snapshots/`), wired into `tools/check.ps1 -Shots` (and `axe-core` into `tauri.yml`). Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
