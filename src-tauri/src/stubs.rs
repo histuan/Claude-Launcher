@@ -1,56 +1,50 @@
-// Placeholder command implementations for Step 1 of #83.
-// Each command returns a neutral value matching src/core/api.ts and shrinks as later steps port real logic.
-use tauri::AppHandle;
+// Placeholder command implementations for features not yet ported (Steps 3b through 9 of #83).
+// Commands returning ActionResult return the real current state instead of sample placeholders.
+use tauri::{AppHandle, State};
 
-use crate::api::{sample_state, ActionError, ActionResult, LauncherState, SignInTarget};
+use crate::accounts::{self, AccountsState};
+use crate::api::{ActionError, ActionResult, SignInTarget};
+use crate::store::ConfigStore;
 
-fn ok_result(app: &AppHandle) -> ActionResult {
+fn ok_result(app: &AppHandle, store: &ConfigStore, accounts: &AccountsState) -> ActionResult {
+    let cfg = store.current();
     ActionResult {
-        state: sample_state(app.package_info().version.to_string()),
+        state: accounts::build_state(app, store, accounts, &cfg),
         error: None,
     }
 }
 
-#[tauri::command]
-pub fn set_greeting_name(app: AppHandle, name: Option<String>) -> LauncherState {
-    let _ = name;
-    sample_state(app.package_info().version.to_string())
-}
-
-#[tauri::command]
-pub fn rename_account(app: AppHandle, id: String, label: String) -> LauncherState {
-    let _ = (id, label);
-    sample_state(app.package_info().version.to_string())
-}
-
-#[tauri::command]
-pub fn set_details(app: AppHandle, id: String, email: String, real_name: String) -> LauncherState {
-    let _ = (id, email, real_name);
-    sample_state(app.package_info().version.to_string())
-}
-
-#[tauri::command]
-pub fn set_photo(app: AppHandle, id: String, data_url: Option<String>) -> LauncherState {
-    let _ = (id, data_url);
-    sample_state(app.package_info().version.to_string())
-}
-
-#[tauri::command]
-pub fn open_account(app: AppHandle, id: String) -> ActionResult {
+#[tauri::command(async)]
+pub fn open_account(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+) -> ActionResult {
     let _ = id;
-    ok_result(&app)
+    ok_result(&app, &store, &accounts)
 }
 
-#[tauri::command]
-pub fn close_account(app: AppHandle, id: String) -> ActionResult {
+#[tauri::command(async)]
+pub fn close_account(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+) -> ActionResult {
     let _ = id;
-    ok_result(&app)
+    ok_result(&app, &store, &accounts)
 }
 
-#[tauri::command]
-pub fn start_sign_in(app: AppHandle, target: SignInTarget) -> ActionResult {
+#[tauri::command(async)]
+pub fn start_sign_in(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    target: SignInTarget,
+) -> ActionResult {
     let _ = target;
-    ok_result(&app)
+    ok_result(&app, &store, &accounts)
 }
 
 #[tauri::command]
@@ -65,19 +59,22 @@ pub fn finish_sign_in() {}
 #[tauri::command]
 pub fn wait_longer_sign_in() {}
 
-#[tauri::command]
-pub fn remove_account(app: AppHandle, id: String, close_first: bool) -> ActionResult {
+#[tauri::command(async)]
+pub fn remove_account(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+    close_first: bool,
+) -> ActionResult {
     let _ = (id, close_first);
-    ok_result(&app)
+    ok_result(&app, &store, &accounts)
 }
 
 #[tauri::command]
 pub fn running_accounts() -> Vec<String> {
     Vec::new()
 }
-
-#[tauri::command]
-pub fn whats_new_seen() {}
 
 #[tauri::command]
 pub fn copy_diagnostics() -> bool {

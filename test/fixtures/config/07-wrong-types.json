@@ -1,0 +1,66 @@
+{
+  "name": "wrong-types",
+  "input": {
+    "version": "old",
+    "greetingName": 123,
+    "accounts": [
+      {
+        "id": "main",
+        "label": 99,
+        "email": false,
+        "realName": [],
+        "photo": {},
+        "profileDir": null,
+        "signedIn": "yes"
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "profileDir": "D:\\profiles\\work",
+        "signedIn": 1
+      }
+    ],
+    "claudeApp": { "exe": 42 },
+    "windowsName": 3,
+    "defaultProfile": "",
+    "knownUpdate": 42,
+    "claudeCheck": {
+      "version": "",
+      "failed": ["accountKeys", 42, null, "cookieColumns"]
+    },
+    "lastSeenVersion": "   "
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": null,
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": "D:\\profiles\\work",
+        "signedIn": null
+      }
+    ],
+    "claudeApp": null,
+    "windowsName": null,
+    "defaultProfile": null,
+    "knownUpdate": null,
+    "claudeCheck": {
+      "version": null,
+      "failed": ["accountKeys", "cookieColumns"]
+    },
+    "lastSeenVersion": null
+  }
+}

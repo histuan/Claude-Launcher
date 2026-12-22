@@ -5,7 +5,11 @@
 `window.launcher` bridge (`src/renderer/tauriBridge.ts`), `npm run build:web`, a separate CI workflow
 (`.github/workflows/tauri.yml`), and the `== rust` step in `tools/check.ps1`. Step 2 replaced the Electron screenshot
 harness with automated Playwright + `axe-core` UI tests in installed Microsoft Edge (`ui-tests/`, reference PNGs in
-`ui-tests/snapshots/`), wired into `tools/check.ps1 -Shots` (and `axe-core` into `tauri.yml`). Works on Windows 10 and 11 (Windows 10
+`ui-tests/snapshots/`), wired into `tools/check.ps1 -Shots` (and `axe-core` into `tauri.yml`). Step 3a replaced the
+sample data with real config and photo storage in Rust (`src-tauri/src/store.rs`, `accounts.rs`, `updates.rs`,
+`window.rs`), shared config parity fixtures (`test/fixtures/config/`), Windows display name lookup via `NetUserGetInfo`
+(level 2), and real-app Playwright CDP tests (`app-tests/`, wired into `tools/check.ps1 -App` and `tauri.yml`). Until
+step 10, the Tauri build writes only to `%APPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
@@ -87,6 +91,21 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Tauri config, photos and real-app tests (step 3a of #83)
+
+Until step 10 of #83, the Tauri build stores its config and photos in `%APPDATA%\claude-launcher-tauri-dev` and never
+touches `%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\Claude-Data`, `%LOCALAPPDATA%\ClaudeLauncher` or
+`%USERPROFILE%\ClaudeProfiles`. The automated app tests isolate `APPDATA`, `LOCALAPPDATA`, `USERPROFILE` and
+`WEBVIEW2_USER_DATA_FOLDER` inside fresh temporary folders for every case.
+
+1. Run `powershell -ExecutionPolicy Bypass -File tools/check.ps1 -Shots -App` and confirm `== typecheck`, `== test`,
+   `== rust`, `== shots` and `== app` all finish with `PASSED`.
+2. Confirm `ui-tests/snapshots/` stays unchanged and `%APPDATA%\claude-launcher\config.json` keeps its original
+   modification timestamp.
+3. Optional manual check with the compiled Tauri binary (`src-tauri\target\debug\multi-account-launcher.exe`, without
+   installing any setup): rename Main, edit details, pick a square photo, close and reopen to verify persistence in
+   `%APPDATA%\claude-launcher-tauri-dev`.
 
 ### Automated UI screens and accessibility (step 2 of #83)
 

@@ -1,0 +1,55 @@
+{
+  "name": "duplicates-and-order",
+  "input": {
+    "accounts": [
+      { "id": "work", "label": "Work", "profileDir": "D:\\profiles\\work" },
+      { "id": "work", "label": "Duplicate", "profileDir": "D:\\profiles\\other" },
+      null,
+      42,
+      { "label": "Missing id", "profileDir": "D:\\profiles\\noid" },
+      { "id": "", "label": "Empty id", "profileDir": "D:\\profiles\\empty" },
+      { "id": "main", "label": "Home", "profileDir": null },
+      { "id": "main-second", "label": "Second main", "profileDir": null },
+      { "id": "client", "label": "Client", "profileDir": "D:\\profiles\\client" }
+    ]
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": null,
+    "accounts": [
+      {
+        "id": "main",
+        "label": "Home",
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": "D:\\profiles\\work",
+        "signedIn": null
+      },
+      {
+        "id": "client",
+        "label": "Client",
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": "D:\\profiles\\client",
+        "signedIn": null
+      }
+    ],
+    "claudeApp": null,
+    "windowsName": null,
+    "defaultProfile": null,
+    "knownUpdate": null,
+    "claudeCheck": null,
+    "lastSeenVersion": null
+  }
+}

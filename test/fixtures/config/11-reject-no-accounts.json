@@ -1,0 +1,7 @@
+{
+  "name": "reject-no-accounts",
+  "input": {
+    "accounts": "nope"
+  },
+  "expectError": true
+}

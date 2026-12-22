@@ -1,0 +1,93 @@
+{
+  "name": "full-1.0.5",
+  "input": {
+    "version": 1,
+    "greetingName": "John",
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "email": "john.doe@example.com",
+        "realName": "John Doe",
+        "photo": "main.png",
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "email": "john.work@example.com",
+        "realName": "John Doe",
+        "photo": "work.png",
+        "profileDir": "C:\\Users\\JohnDoe\\ClaudeProfiles\\work",
+        "signedIn": true
+      },
+      {
+        "id": "personal",
+        "label": "Personal",
+        "email": "personal@example.com",
+        "realName": null,
+        "photo": null,
+        "profileDir": "C:\\Users\\JohnDoe\\ClaudeProfiles\\personal",
+        "signedIn": false
+      }
+    ],
+    "claudeApp": {
+      "exe": "C:\\Program Files\\WindowsApps\\Claude_5.1231.0.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe",
+      "family": "Claude_pzs8sxrjxfjjc"
+    },
+    "windowsName": "John",
+    "defaultProfile": "C:\\Users\\JohnDoe\\AppData\\Local\\Claude-Data\\claude_1",
+    "knownUpdate": "1.0.6",
+    "claudeCheck": {
+      "version": "5.1231.0.0",
+      "failed": ["accountKeys"]
+    },
+    "lastSeenVersion": "1.0.5"
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": "John",
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "email": "john.doe@example.com",
+        "realName": "John Doe",
+        "photo": "main.png",
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "email": "john.work@example.com",
+        "realName": "John Doe",
+        "photo": "work.png",
+        "profileDir": "C:\\Users\\JohnDoe\\ClaudeProfiles\\work",
+        "signedIn": true
+      },
+      {
+        "id": "personal",
+        "label": "Personal",
+        "email": "personal@example.com",
+        "realName": null,
+        "photo": null,
+        "profileDir": "C:\\Users\\JohnDoe\\ClaudeProfiles\\personal",
+        "signedIn": false
+      }
+    ],
+    "claudeApp": {
+      "exe": "C:\\Program Files\\WindowsApps\\Claude_5.1231.0.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe",
+      "family": "Claude_pzs8sxrjxfjjc"
+    },
+    "windowsName": "John",
+    "defaultProfile": "C:\\Users\\JohnDoe\\AppData\\Local\\Claude-Data\\claude_1",
+    "knownUpdate": "1.0.6",
+    "claudeCheck": {
+      "version": "5.1231.0.0",
+      "failed": ["accountKeys"]
+    },
+    "lastSeenVersion": "1.0.5"
+  }
+}

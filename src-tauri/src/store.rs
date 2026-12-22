@@ -1,0 +1,1099 @@
+// Launcher config (JSON in userData) and card photos (userData/photos/<id>.png).
+// Format-compatible with src/core/config.ts, src/main/configStore.ts, src/core/details.ts and src/main/photos.ts.
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::api::Account;
+
+/// Development data directory inside %APPDATA%.
+/// Step 10 of #83 switches this constant to "claude-launcher".
+pub const DATA_DIR_NAME: &str = "claude-launcher-tauri-dev";
+
+pub const CONFIG_VERSION: u32 = 1;
+pub const MAX_NAME_LENGTH: usize = 40;
+pub const MAX_EMAIL_LENGTH: usize = 254;
+pub const MAX_REAL_NAME_LENGTH: usize = 60;
+
+const PHOTO_PREFIX: &str = "data:image/png;base64,";
+const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const PHOTO_MAX_SIDE: u32 = 1024;
+const PHOTO_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedClaude {
+    pub exe: String,
+    pub family: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeCheck {
+    pub version: Option<String>,
+    pub failed: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherConfig {
+    pub version: u32,
+    pub greeting_name: Option<String>,
+    pub accounts: Vec<Account>,
+    pub claude_app: Option<CachedClaude>,
+    pub windows_name: Option<String>,
+    pub default_profile: Option<String>,
+    pub known_update: Option<String>,
+    pub claude_check: Option<ClaudeCheck>,
+    pub last_seen_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Details {
+    pub email: String,
+    pub real_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailsError {
+    EmailMissing,
+    EmailInvalid,
+}
+
+#[derive(Debug)]
+pub enum StoreError {
+    MissingEnv(&'static str),
+    InvalidConfig(String),
+    Io(io::Error),
+    Serialize(serde_json::Error),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingEnv(name) => write!(f, "Environment variable {name} is missing or empty"),
+            Self::InvalidConfig(msg) => write!(f, "{msg}"),
+            Self::Io(err) => write!(f, "{err}"),
+            Self::Serialize(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<io::Error> for StoreError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl From<serde_json::Error> for StoreError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Serialize(err)
+    }
+}
+
+/// Resolves the launcher data folder from %APPDATA% (the single place reading APPDATA).
+pub fn data_dir() -> Result<PathBuf, StoreError> {
+    let appdata = std::env::var("APPDATA").ok();
+    data_dir_from_env(appdata.as_deref())
+}
+
+pub fn data_dir_from_env(appdata: Option<&str>) -> Result<PathBuf, StoreError> {
+    let base = appdata
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or(StoreError::MissingEnv("APPDATA"))?;
+    Ok(PathBuf::from(base).join(DATA_DIR_NAME))
+}
+
+pub fn is_main(account: &Account) -> bool {
+    account.profile_dir.is_none()
+}
+
+fn default_main_account() -> Account {
+    Account {
+        id: "main".to_string(),
+        label: None,
+        email: None,
+        real_name: None,
+        photo: None,
+        profile_dir: None,
+        signed_in: None,
+    }
+}
+
+pub fn default_config() -> LauncherConfig {
+    LauncherConfig {
+        version: CONFIG_VERSION,
+        greeting_name: None,
+        accounts: vec![default_main_account()],
+        claude_app: None,
+        windows_name: None,
+        default_profile: None,
+        known_update: None,
+        claude_check: None,
+        last_seen_version: None,
+    }
+}
+
+fn is_demo_id(id: &str) -> bool {
+    id == "demo-work" || id == "demo-college"
+}
+
+fn text(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).map(str::to_string)
+}
+
+fn text_non_empty(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Matches `/\\WindowsApps\\[^\\]+\\(?:[^\\]+\\)*Claude\.exe$/i` without `..` segments.
+fn is_valid_claude_exe(exe: &str) -> bool {
+    if exe.split(['\\', '/']).any(|seg| seg == "..") {
+        return false;
+    }
+    let segs: Vec<&str> = exe.split('\\').collect();
+    if segs.len() < 4 {
+        return false;
+    }
+    if !segs[segs.len() - 1].eq_ignore_ascii_case("Claude.exe") {
+        return false;
+    }
+    segs.iter().enumerate().skip(1).any(|(i, seg)| {
+        seg.eq_ignore_ascii_case("WindowsApps")
+            && i + 2 < segs.len()
+            && segs[i + 1..].iter().all(|part| !part.is_empty())
+    })
+}
+
+fn parse_cached_claude(value: Option<&Value>) -> Option<CachedClaude> {
+    let obj = value.and_then(Value::as_object)?;
+    let exe = obj.get("exe").and_then(Value::as_str)?;
+    if !is_valid_claude_exe(exe) {
+        return None;
+    }
+    Some(CachedClaude {
+        exe: exe.to_string(),
+        family: text_non_empty(obj.get("family")),
+    })
+}
+
+fn parse_claude_check(value: Option<&Value>) -> Option<ClaudeCheck> {
+    let obj = value.and_then(Value::as_object)?;
+    let failed = obj
+        .get("failed")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(ClaudeCheck {
+        version: text_non_empty(obj.get("version")),
+        failed,
+    })
+}
+
+/// Trims whitespace and caps at MAX_NAME_LENGTH Unicode scalar values (never splits an emoji).
+pub fn clean_name(value: Option<&str>) -> Option<String> {
+    let capped: String = value
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(MAX_NAME_LENGTH)
+        .collect();
+    if capped.is_empty() {
+        None
+    } else {
+        Some(capped)
+    }
+}
+
+/// Validates JSON read from disk. Returns Err when the root is not a config object at all.
+pub fn parse_config(raw: &Value) -> Result<LauncherConfig, StoreError> {
+    let data = raw
+        .as_object()
+        .ok_or_else(|| StoreError::InvalidConfig("Config is not an object".to_string()))?;
+    let items = data
+        .get("accounts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| StoreError::InvalidConfig("Config has no accounts list".to_string()))?;
+
+    let mut main: Option<Account> = None;
+    let mut others: Vec<Account> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for item in items {
+        let Some(a) = item.as_object() else { continue };
+        let Some(id) = text_non_empty(a.get("id")) else {
+            continue;
+        };
+        if seen.contains(&id) || is_demo_id(&id) {
+            continue;
+        }
+        let account = Account {
+            id: id.clone(),
+            label: text(a.get("label")),
+            email: text(a.get("email")),
+            real_name: text(a.get("realName")),
+            photo: text(a.get("photo")),
+            profile_dir: text(a.get("profileDir")),
+            signed_in: a.get("signedIn").and_then(Value::as_bool),
+        };
+        if is_main(&account) {
+            if main.is_some() {
+                continue;
+            }
+            main = Some(account);
+        } else {
+            others.push(account);
+        }
+        seen.insert(id);
+    }
+
+    let mut accounts = Vec::with_capacity(1 + others.len());
+    accounts.push(main.unwrap_or_else(default_main_account));
+    accounts.extend(others);
+
+    let last_seen_version = data
+        .get("lastSeenVersion")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Ok(LauncherConfig {
+        version: CONFIG_VERSION,
+        greeting_name: clean_name(data.get("greetingName").and_then(Value::as_str)),
+        accounts,
+        claude_app: parse_cached_claude(data.get("claudeApp")),
+        windows_name: text(data.get("windowsName")),
+        default_profile: text_non_empty(data.get("defaultProfile")),
+        known_update: text_non_empty(data.get("knownUpdate")),
+        claude_check: parse_claude_check(data.get("claudeCheck")),
+        last_seen_version,
+    })
+}
+
+pub fn parse_config_str(raw: &str) -> Result<LauncherConfig, StoreError> {
+    let value: Value = serde_json::from_str(raw)?;
+    parse_config(&value)
+}
+
+pub fn serialize_config(cfg: &LauncherConfig) -> Result<String, StoreError> {
+    let mut json = serde_json::to_string_pretty(cfg)?;
+    json.push('\n');
+    Ok(json)
+}
+
+fn is_valid_email(mail: &str) -> bool {
+    if mail.chars().count() > MAX_EMAIL_LENGTH || mail.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some((local, domain)) = mail.split_once('@') else {
+        return false;
+    };
+    if local.is_empty() || domain.is_empty() || domain.contains('@') {
+        return false;
+    }
+    let mut parts = domain.split('.');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let Some(second) = parts.next() else {
+        return false;
+    };
+    !first.is_empty() && !second.is_empty() && parts.all(|part| !part.is_empty())
+}
+
+/// Validates account details (matches src/core/details.ts).
+pub fn check_details(email: &str, real_name: &str) -> Result<Details, DetailsError> {
+    let mail = email.trim();
+    if mail.is_empty() {
+        return Err(DetailsError::EmailMissing);
+    }
+    if !is_valid_email(mail) {
+        return Err(DetailsError::EmailInvalid);
+    }
+    let capped: String = real_name
+        .trim()
+        .chars()
+        .take(MAX_REAL_NAME_LENGTH)
+        .collect();
+    let clean_real = capped.trim();
+    Ok(Details {
+        email: mail.to_string(),
+        real_name: if clean_real.is_empty() {
+            None
+        } else {
+            Some(clean_real.to_string())
+        },
+    })
+}
+
+pub fn set_greeting_name(cfg: &LauncherConfig, name: Option<&str>) -> LauncherConfig {
+    let mut next = cfg.clone();
+    next.greeting_name = clean_name(name);
+    next
+}
+
+/// Empty name: Main goes back to its default text (None); other accounts keep their name.
+pub fn rename_account(cfg: &LauncherConfig, id: &str, label: &str) -> LauncherConfig {
+    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
+        return cfg.clone();
+    };
+    let name = clean_name(Some(label));
+    if name.is_none() && !is_main(&cfg.accounts[idx]) {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.accounts[idx].label = name;
+    next
+}
+
+/// "Edit details" (any card, Main included). An invalid e-mail leaves the config unchanged.
+pub fn set_details(cfg: &LauncherConfig, id: &str, email: &str, real_name: &str) -> LauncherConfig {
+    let Ok(details) = check_details(email, real_name) else {
+        return cfg.clone();
+    };
+    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
+        return cfg.clone();
+    };
+    let mut next = cfg.clone();
+    next.accounts[idx].email = Some(details.email);
+    next.accounts[idx].real_name = details.real_name;
+    next
+}
+
+/// Photo file name in userData/photos (None = back to the initial).
+pub fn set_photo(cfg: &LauncherConfig, id: &str, photo: Option<&str>) -> LauncherConfig {
+    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
+        return cfg.clone();
+    };
+    let mut next = cfg.clone();
+    next.accounts[idx].photo = photo.map(str::to_string);
+    next
+}
+
+pub fn set_last_seen_version(cfg: &LauncherConfig, version: Option<&str>) -> LauncherConfig {
+    let clean = version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if cfg.last_seen_version == clean {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.last_seen_version = clean;
+    next
+}
+
+pub fn set_windows_name(cfg: &LauncherConfig, name: Option<&str>) -> LauncherConfig {
+    let next_name = name.map(str::to_string);
+    if cfg.windows_name == next_name {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.windows_name = next_name;
+    next
+}
+
+// ---------- Card photos (matches src/main/photos.ts) ----------
+
+/// `<id>.png` for a plain account id (`^[a-z0-9][a-z0-9-]*$`); None for anything that could be a path.
+pub fn photo_file_name(id: &str) -> Option<String> {
+    let mut bytes = id.bytes();
+    let first = bytes.next()?;
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return None;
+    }
+    if !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        return None;
+    }
+    Some(format!("{id}.png"))
+}
+
+/// Decodes a PNG data URL from the renderer; returns None unless it is a valid square PNG <= 1024 px and <= 2 MB.
+pub fn decode_photo(data_url: &str) -> Option<Vec<u8>> {
+    let encoded = data_url.strip_prefix(PHOTO_PREFIX)?;
+    if data_url.len() > (PHOTO_MAX_BYTES * 4) / 3 + PHOTO_PREFIX.len() + 4 {
+        return None;
+    }
+    let buf = BASE64.decode(encoded).ok()?;
+    if buf.len() > PHOTO_MAX_BYTES || buf.len() < 24 {
+        return None;
+    }
+    if buf[0..8] != PNG_SIGNATURE || &buf[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([buf[16], buf[17], buf[18], buf[19]]);
+    let height = u32::from_be_bytes([buf[20], buf[21], buf[22], buf[23]]);
+    (width > 0 && width == height && width <= PHOTO_MAX_SIDE).then_some(buf)
+}
+
+pub fn save_photo(dir: &Path, id: &str, data_url: &str) -> io::Result<Option<String>> {
+    let (Some(name), Some(bytes)) = (photo_file_name(id), decode_photo(data_url)) else {
+        return Ok(None);
+    };
+    write_bytes_atomic(&dir.join(&name), &bytes)?;
+    Ok(Some(name))
+}
+
+pub fn read_photo(dir: &Path, file_name: &str) -> Option<String> {
+    let id = file_name.strip_suffix(".png")?;
+    if photo_file_name(id).as_deref() != Some(file_name) {
+        return None;
+    }
+    let bytes = fs::read(dir.join(file_name)).ok()?;
+    let url = format!("{PHOTO_PREFIX}{}", BASE64.encode(&bytes));
+    decode_photo(&url)?;
+    Some(url)
+}
+
+pub fn delete_photo(dir: &Path, id: &str) -> io::Result<()> {
+    let Some(name) = photo_file_name(id) else {
+        return Ok(());
+    };
+    match fs::remove_file(dir.join(name)) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn load_all_photos(dir: &Path, accounts: &[Account]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for account in accounts {
+        if let Some(file_name) = account.photo.as_deref() {
+            if let Some(url) = read_photo(dir, file_name) {
+                map.insert(account.id.clone(), url);
+            }
+        }
+    }
+    map
+}
+
+// ---------- Atomic file writes & ConfigStore ----------
+
+fn temp_path_for(target: &Path) -> PathBuf {
+    let mut os: OsString = target.as_os_str().to_os_string();
+    os.push(".tmp");
+    PathBuf::from(os)
+}
+
+fn corrupt_backup_path(target: &Path) -> PathBuf {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut os: OsString = target.as_os_str().to_os_string();
+    os.push(format!(".corrupt-{ms}"));
+    let candidate = PathBuf::from(os);
+    if !candidate.exists() {
+        return candidate;
+    }
+    for n in 1u32..1000 {
+        let mut alt: OsString = target.as_os_str().to_os_string();
+        alt.push(format!(".corrupt-{ms}-{n}"));
+        let path = PathBuf::from(alt);
+        if !path.exists() {
+            return path;
+        }
+    }
+    candidate
+}
+
+/// Writes bytes via a sibling `.tmp` file with `sync_all` before renaming into place.
+fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = temp_path_for(target);
+    let write_res = (|| -> io::Result<()> {
+        let mut file = File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, target)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res
+}
+
+fn write_config_atomic(target: &Path, cfg: &LauncherConfig) -> Result<(), StoreError> {
+    let json = serialize_config(cfg)?;
+    write_bytes_atomic(target, json.as_bytes())?;
+    Ok(())
+}
+
+/// Reads and writes `config.json` atomically, one write at a time.
+/// On write failure, the in-memory config stays at its previous value.
+pub struct ConfigStore {
+    data_dir: PathBuf,
+    file: PathBuf,
+    photos_dir: PathBuf,
+    current: Mutex<LauncherConfig>,
+}
+
+impl ConfigStore {
+    /// Loads `config.json` from `data_dir`.
+    /// - Missing file: writes and returns `default_config()`.
+    /// - Unreadable JSON/UTF-8 or invalid config shape: renames to `config.json.corrupt-<ms>` and writes `default_config()`.
+    /// - Any other I/O error (access denied, file in use, etc.): returns Err without writing anything.
+    pub fn load(data_dir: PathBuf) -> Result<Self, StoreError> {
+        let file = data_dir.join("config.json");
+        let photos_dir = data_dir.join("photos");
+
+        let cfg = match fs::read(&file) {
+            Ok(bytes) => {
+                let parsed = std::str::from_utf8(&bytes)
+                    .map_err(|err| StoreError::InvalidConfig(format!("Invalid UTF-8: {err}")))
+                    .and_then(parse_config_str);
+                match parsed {
+                    Ok(valid) => valid,
+                    Err(err) => {
+                        let backup = corrupt_backup_path(&file);
+                        eprintln!("Config unreadable ({err}); moved to {}", backup.display());
+                        fs::rename(&file, &backup)?;
+                        let fresh = default_config();
+                        write_config_atomic(&file, &fresh)?;
+                        fresh
+                    }
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let fresh = default_config();
+                write_config_atomic(&file, &fresh)?;
+                fresh
+            }
+            Err(err) => return Err(StoreError::Io(err)),
+        };
+
+        Ok(Self {
+            data_dir,
+            file,
+            photos_dir,
+            current: Mutex::new(cfg),
+        })
+    }
+
+    pub fn current(&self) -> LauncherConfig {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn photos_dir(&self) -> &Path {
+        &self.photos_dir
+    }
+
+    pub fn sign_in_log_path(&self) -> String {
+        self.data_dir
+            .join("sign-in-check.log")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    pub fn timings_log_path(&self) -> String {
+        self.data_dir
+            .join("sign-in-timings.log")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Serializes updates one at a time. If writing fails, memory keeps the previous config.
+    pub fn update<F>(&self, change: F) -> Result<LauncherConfig, StoreError>
+    where
+        F: FnOnce(&LauncherConfig) -> LauncherConfig,
+    {
+        let mut guard = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let next = change(&guard);
+        if next == *guard {
+            return Ok(guard.clone());
+        }
+        write_config_atomic(&self.file, &next)?;
+        *guard = next.clone();
+        Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(prefix: &str) -> Self {
+            let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let pid = std::process::id();
+            let dir = std::env::temp_dir().join(format!("launcher-store-{prefix}-{pid}-{seq}"));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn minimal_png(width: u32, height: u32) -> Vec<u8> {
+        let mut buf = vec![0u8; 33];
+        buf[0..8].copy_from_slice(&PNG_SIGNATURE);
+        buf[8..12].copy_from_slice(&13u32.to_be_bytes());
+        buf[12..16].copy_from_slice(b"IHDR");
+        buf[16..20].copy_from_slice(&width.to_be_bytes());
+        buf[20..24].copy_from_slice(&height.to_be_bytes());
+        buf
+    }
+
+    fn png_data_url(width: u32, height: u32) -> String {
+        format!(
+            "{PHOTO_PREFIX}{}",
+            BASE64.encode(minimal_png(width, height))
+        )
+    }
+
+    #[test]
+    fn store_does_not_depend_on_feature_modules() {
+        let src = include_str!("store.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap_or(src);
+        for forbidden in [
+            "crate::accounts",
+            "crate::updates",
+            "crate::window",
+            "crate::stubs",
+            "crate::dwm",
+        ] {
+            assert!(
+                !code.contains(forbidden),
+                "store.rs must not depend on {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn data_dir_uses_appdata_env_and_dev_folder() {
+        assert_eq!(DATA_DIR_NAME, "claude-launcher-tauri-dev");
+        let dir = data_dir_from_env(Some(r"C:\Temp\AppData")).expect("valid APPDATA");
+        assert_eq!(
+            dir,
+            PathBuf::from(r"C:\Temp\AppData").join("claude-launcher-tauri-dev")
+        );
+        assert!(data_dir_from_env(None).is_err());
+        assert!(data_dir_from_env(Some("   ")).is_err());
+    }
+
+    #[test]
+    fn default_config_matches_expected_shape() {
+        let cfg = default_config();
+        assert_eq!(cfg.version, CONFIG_VERSION);
+        assert_eq!(cfg.greeting_name, None);
+        assert_eq!(cfg.accounts.len(), 1);
+        assert_eq!(cfg.accounts[0].id, "main");
+        assert_eq!(cfg.accounts[0].profile_dir, None);
+        assert_eq!(cfg.claude_app, None);
+        assert_eq!(cfg.windows_name, None);
+        assert_eq!(cfg.default_profile, None);
+        assert_eq!(cfg.known_update, None);
+        assert_eq!(cfg.claude_check, None);
+        assert_eq!(cfg.last_seen_version, None);
+    }
+
+    #[test]
+    fn shared_config_fixtures_match_expected_and_roundtrip() {
+        let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("test")
+            .join("fixtures")
+            .join("config");
+        let mut entries: Vec<PathBuf> = fs::read_dir(&fixtures_dir)
+            .expect("test/fixtures/config directory should exist")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+            .collect();
+        entries.sort();
+        assert!(!entries.is_empty(), "expected at least one config fixture");
+
+        for path in entries {
+            let text = fs::read_to_string(&path).expect("read fixture");
+            let doc: Value = serde_json::from_str(&text).expect("parse fixture json");
+            let name = doc["name"].as_str().unwrap_or("unnamed");
+            if doc["expectError"].as_bool() == Some(true) {
+                assert!(
+                    parse_config(&doc["input"]).is_err(),
+                    "fixture {name} should fail parse_config"
+                );
+                continue;
+            }
+            let parsed =
+                parse_config(&doc["input"]).unwrap_or_else(|e| panic!("fixture {name}: {e}"));
+            let serialized_value = serde_json::to_value(&parsed).expect("serialize parsed");
+            assert_eq!(serialized_value, doc["expected"], "fixture {name} mismatch");
+
+            // Round-trip: pretty-printed JSON matches exact 2-space + trailing newline format.
+            let written = serialize_config(&parsed).expect("serialize pretty");
+            assert!(written.ends_with('\n'));
+            let reparsed = parse_config_str(&written).expect("reparse serialized");
+            assert_eq!(reparsed, parsed, "fixture {name} round-trip mismatch");
+        }
+    }
+
+    #[test]
+    fn clean_name_trims_and_caps_without_splitting_emoji() {
+        let cfg = default_config();
+        assert_eq!(
+            set_greeting_name(&cfg, Some("  John  "))
+                .greeting_name
+                .as_deref(),
+            Some("John")
+        );
+        assert_eq!(set_greeting_name(&cfg, Some("   ")).greeting_name, None);
+        assert_eq!(set_greeting_name(&cfg, None).greeting_name, None);
+
+        let long_ascii = "x".repeat(100);
+        assert_eq!(
+            set_greeting_name(&cfg, Some(&long_ascii))
+                .greeting_name
+                .as_deref()
+                .map(|s| s.chars().count()),
+            Some(MAX_NAME_LENGTH)
+        );
+
+        // 39 ASCII chars + emoji = 40 Unicode scalar values: Rust keeps the whole emoji intact.
+        let with_emoji = format!("{}🚀extra", "a".repeat(39));
+        let cleaned = clean_name(Some(&with_emoji)).expect("non-empty");
+        assert_eq!(cleaned.chars().count(), 40);
+        assert!(cleaned.ends_with('🚀'));
+    }
+
+    #[test]
+    fn rename_details_photo_and_versions_preserve_future_fields() {
+        let raw = serde_json::json!({
+            "version": 1,
+            "greetingName": "John",
+            "accounts": [
+                { "id": "main", "label": "Home", "profileDir": null, "signedIn": null },
+                { "id": "work", "label": "Work", "profileDir": "C:\\Users\\John\\ClaudeProfiles\\work", "signedIn": true }
+            ],
+            "claudeApp": {
+                "exe": "C:\\Program Files\\WindowsApps\\Claude_5.1231.0.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe",
+                "family": "Claude_pzs8sxrjxfjjc"
+            },
+            "windowsName": "John",
+            "defaultProfile": "C:\\Users\\John\\AppData\\Local\\Claude-Data\\claude_1",
+            "knownUpdate": "1.0.6",
+            "claudeCheck": { "version": "5.1231.0.0", "failed": ["accountKeys"] },
+            "lastSeenVersion": "1.0.4"
+        });
+        let cfg = parse_config(&raw).expect("valid config");
+
+        let renamed = rename_account(&cfg, "work", "  Job  ");
+        assert_eq!(renamed.accounts[1].label.as_deref(), Some("Job"));
+        assert_eq!(rename_account(&cfg, "work", "   "), cfg);
+        assert_eq!(rename_account(&cfg, "main", "").accounts[0].label, None);
+        assert_eq!(rename_account(&cfg, "missing", "X"), cfg);
+
+        let detailed = set_details(&renamed, "main", "  john@example.com ", "  John Doe ");
+        assert_eq!(
+            detailed.accounts[0].email.as_deref(),
+            Some("john@example.com")
+        );
+        assert_eq!(detailed.accounts[0].real_name.as_deref(), Some("John Doe"));
+        assert_eq!(
+            set_details(&detailed, "main", "john@example.com", "").accounts[0].real_name,
+            None
+        );
+        assert_eq!(set_details(&detailed, "work", "bad-email", "X"), detailed);
+        assert_eq!(set_details(&detailed, "missing", "a@b.cd", "X"), detailed);
+
+        let with_photo = set_photo(&detailed, "main", Some("main.png"));
+        assert_eq!(with_photo.accounts[0].photo.as_deref(), Some("main.png"));
+        assert_eq!(set_photo(&with_photo, "main", None).accounts[0].photo, None);
+        assert_eq!(set_photo(&with_photo, "missing", Some("x.png")), with_photo);
+
+        let seen = set_last_seen_version(&with_photo, Some(" 1.0.5 "));
+        assert_eq!(seen.last_seen_version.as_deref(), Some("1.0.5"));
+        assert_eq!(
+            set_last_seen_version(&seen, Some("   ")).last_seen_version,
+            None
+        );
+
+        let updated_win = set_windows_name(&seen, Some("Jane"));
+        assert_eq!(updated_win.windows_name.as_deref(), Some("Jane"));
+
+        // Every future-stage field survives untouched across all edits.
+        assert!(updated_win.claude_app.is_some());
+        assert!(updated_win.claude_check.is_some());
+        assert_eq!(updated_win.claude_app, cfg.claude_app);
+        assert_eq!(updated_win.default_profile, cfg.default_profile);
+        assert_eq!(updated_win.known_update, cfg.known_update);
+        assert_eq!(updated_win.claude_check, cfg.claude_check);
+        assert_eq!(updated_win.accounts[1].signed_in, Some(true));
+    }
+
+    #[test]
+    fn check_details_validates_email_and_caps_real_name() {
+        assert_eq!(
+            check_details("  me@work.com ", "  John R. "),
+            Ok(Details {
+                email: "me@work.com".to_string(),
+                real_name: Some("John R.".to_string()),
+            })
+        );
+        assert_eq!(
+            check_details("user@sub.example.com", "   "),
+            Ok(Details {
+                email: "user@sub.example.com".to_string(),
+                real_name: None,
+            })
+        );
+        assert_eq!(check_details("   ", "x"), Err(DetailsError::EmailMissing));
+        let too_long = format!("{}@b.cd", "a".repeat(250));
+        for bad in [
+            "me",
+            "me@",
+            "@work.com",
+            "me@work",
+            "me@@work.com",
+            "me @work.com",
+            "me@work.",
+            "me@.work.com",
+            "me@work..com",
+            too_long.as_str(),
+        ] {
+            assert_eq!(
+                check_details(bad, ""),
+                Err(DetailsError::EmailInvalid),
+                "{bad}"
+            );
+        }
+        let long = check_details("a@b.cd", &"x".repeat(100)).expect("valid");
+        assert_eq!(
+            long.real_name.as_deref().map(|s| s.chars().count()),
+            Some(MAX_REAL_NAME_LENGTH)
+        );
+    }
+
+    #[test]
+    fn claude_app_rejects_paths_outside_windows_apps() {
+        let pkg = r"C:\Program Files\WindowsApps\Claude_5.1231.0.0_x64__pzs8sxrjxfjjc";
+        let ok_app = parse_config(&serde_json::json!({
+            "accounts": [],
+            "claudeApp": { "exe": format!("{pkg}\\app\\Claude.exe"), "family": "Claude_pzs8sxrjxfjjc" }
+        }))
+        .unwrap();
+        assert!(ok_app.claude_app.is_some());
+
+        let ok_bin = parse_config(&serde_json::json!({
+            "accounts": [],
+            "claudeApp": { "exe": format!("{pkg}\\bin\\Claude.exe") }
+        }))
+        .unwrap();
+        assert_eq!(
+            ok_bin.claude_app.as_ref().map(|c| c.exe.as_str()),
+            Some(format!("{pkg}\\bin\\Claude.exe").as_str())
+        );
+
+        for bad in [
+            serde_json::json!({ "exe": r"C:\Temp\Claude.exe" }),
+            serde_json::json!({ "exe": r"C:\Temp\evil.exe" }),
+            serde_json::json!({ "exe": 42 }),
+            serde_json::json!("x"),
+            serde_json::json!(null),
+            serde_json::json!({ "exe": format!("{pkg}\\app\\other.exe") }),
+            serde_json::json!({ "exe": format!("{pkg}\\..\\..\\Temp\\Claude.exe") }),
+            serde_json::json!({ "exe": format!("{pkg}\\Claude.exe.bak") }),
+            serde_json::json!({ "exe": r"C:\Program Files\WindowsApps\Claude.exe" }),
+        ] {
+            let parsed = parse_config(&serde_json::json!({ "accounts": [], "claudeApp": bad }))
+                .expect("config valid");
+            assert_eq!(parsed.claude_app, None, "must reject {bad}");
+        }
+    }
+
+    #[test]
+    fn photos_validate_decode_save_read_and_delete() {
+        assert_eq!(photo_file_name("main").as_deref(), Some("main.png"));
+        assert_eq!(
+            photo_file_name("trabalho-agil-2").as_deref(),
+            Some("trabalho-agil-2.png")
+        );
+        for bad in ["..", "../x", r"a\b", "a/b", "", "A B", "-dash", "main.png"] {
+            assert_eq!(photo_file_name(bad), None, "must reject {bad}");
+        }
+
+        assert!(decode_photo(&png_data_url(256, 256)).is_some());
+        assert!(decode_photo(&png_data_url(256, 200)).is_none());
+        assert!(decode_photo(&png_data_url(2048, 2048)).is_none());
+        assert!(decode_photo(&png_data_url(0, 0)).is_none());
+        assert!(decode_photo(&format!(
+            "data:image/jpeg;base64,{}",
+            BASE64.encode(minimal_png(256, 256))
+        ))
+        .is_none());
+        assert!(
+            decode_photo("data:image/png;base64,aGVsbG8gd29ybGQgaGVsbG8gd29ybGQgaGVsbG8=")
+                .is_none()
+        );
+        assert!(decode_photo("file:///C:/x.png").is_none());
+
+        let tmp = TempDir::new("photos");
+        let dir = tmp.path().join("photos");
+        let data = png_data_url(256, 256);
+
+        assert_eq!(
+            save_photo(&dir, "work", &data).expect("save").as_deref(),
+            Some("work.png")
+        );
+        assert_eq!(
+            fs::read(dir.join("work.png")).expect("read bytes"),
+            minimal_png(256, 256)
+        );
+        assert_eq!(read_photo(&dir, "work.png").as_deref(), Some(data.as_str()));
+        assert_eq!(
+            save_photo(&dir, "work", "data:image/png;base64,AAAA").expect("invalid"),
+            None
+        );
+        assert_eq!(save_photo(&dir, "../evil", &data).expect("bad id"), None);
+        assert!(!tmp.path().join("evil.png").exists());
+        assert_eq!(read_photo(&dir, "../x.png"), None);
+        assert_eq!(read_photo(&dir, "missing.png"), None);
+
+        delete_photo(&dir, "work").expect("delete");
+        assert!(!dir.join("work.png").exists());
+        delete_photo(&dir, "work").expect("delete again is ok");
+    }
+
+    #[test]
+    fn config_store_creates_updates_concurrently_and_backs_up_corrupt() {
+        let tmp = TempDir::new("basic");
+        let data_dir = tmp.path().join("sub");
+        let store = Arc::new(ConfigStore::load(data_dir.clone()).expect("first load"));
+        assert_eq!(store.current(), default_config());
+        assert!(data_dir.join("config.json").exists());
+        assert!(!data_dir.join("config.json.tmp").exists());
+
+        // Concurrent updates run one at a time without losing either change.
+        let s1 = Arc::clone(&store);
+        let s2 = Arc::clone(&store);
+        let t1 = thread::spawn(move || s1.update(|c| rename_account(c, "main", "Home")));
+        let t2 = thread::spawn(move || s2.update(|c| set_greeting_name(c, Some("John"))));
+        t1.join().unwrap().expect("rename ok");
+        t2.join().unwrap().expect("greeting ok");
+
+        let reloaded = ConfigStore::load(data_dir.clone()).expect("reload");
+        assert_eq!(
+            reloaded.current().accounts[0].label.as_deref(),
+            Some("Home")
+        );
+        assert_eq!(reloaded.current().greeting_name.as_deref(), Some("John"));
+
+        // Corrupt JSON (and invalid UTF-8) is moved aside as .corrupt-<ms>.
+        fs::write(data_dir.join("config.json"), b"{ not json").expect("write corrupt");
+        let recovered = ConfigStore::load(data_dir.clone()).expect("recover");
+        assert_eq!(recovered.current(), default_config());
+        let has_backup = fs::read_dir(&data_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("config.json.corrupt-")
+            });
+        assert!(has_backup, "expected config.json.corrupt-* backup");
+    }
+
+    #[test]
+    fn config_store_writes_via_temp_file_and_keeps_memory_on_write_error() {
+        let tmp = TempDir::new("atomic");
+        let data_dir = tmp.path().to_path_buf();
+        let store = ConfigStore::load(data_dir.clone()).expect("load");
+        store
+            .update(|c| set_greeting_name(c, Some("Before")))
+            .expect("initial update");
+
+        // Blocking the sibling temp file path proves writes go through the temp file (not direct overwrite).
+        fs::create_dir(data_dir.join("config.json.tmp")).expect("block tmp path with dir");
+
+        let err = store.update(|c| set_greeting_name(c, Some("After")));
+        assert!(
+            err.is_err(),
+            "write must fail when sibling temp file cannot be created"
+        );
+        assert_eq!(
+            store.current().greeting_name.as_deref(),
+            Some("Before"),
+            "in-memory config must stay unchanged when write fails"
+        );
+        let on_disk =
+            parse_config_str(&fs::read_to_string(data_dir.join("config.json")).expect("read disk"))
+                .expect("disk config intact");
+        assert_eq!(on_disk.greeting_name.as_deref(), Some("Before"));
+    }
+
+    #[test]
+    fn config_store_refuses_non_not_found_read_errors_without_overwriting() {
+        let tmp = TempDir::new("read-err");
+        let data_dir = tmp.path().to_path_buf();
+        // A directory at config.json causes a read error other than NotFound (IsADirectory / PermissionDenied).
+        let config_path = data_dir.join("config.json");
+        fs::create_dir(&config_path).expect("dir at config.json");
+        let sentinel = config_path.join("keep.txt");
+        fs::write(&sentinel, "do not touch").expect("sentinel");
+
+        let err = ConfigStore::load(data_dir.clone());
+        assert!(err.is_err(), "non-NotFound read error must fail load");
+        assert!(
+            sentinel.exists(),
+            "must not overwrite or rename on non-NotFound error"
+        );
+        let has_backup = fs::read_dir(&data_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("config.json.corrupt-")
+            });
+        assert!(
+            !has_backup,
+            "must not create corrupt backup on I/O read error"
+        );
+    }
+}

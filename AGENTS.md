@@ -93,12 +93,14 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
   Justify any new dependency in one line in the report.
 - **Commands:** `npm ci`; `npm run build` (`src/` + `test/` into `out/`); `npm run build:web` (assemble `out/web/` for
   Tauri: renderer, reachable `core/` modules, fonts, `tauri.css`, bridge); `npm run typecheck`; `npm test`;
-  `npm run test:ui` (Edge screenshots + axe-core); `npm run test:ui:update` (update reference PNGs intentionally);
+  `npm run test:ui` (rebuilds `out/web/` + Edge screenshots + axe-core); `npm run test:ui:update` (rebuilds `out/web/` +
+  updates reference PNGs intentionally); `npm run test:app` (Playwright CDP tests against the compiled Tauri app);
   `npm start` (only with my OK).
 - **Architecture:** `src/core/` (pure logic); `src/main/` (Electron main + `preload.cts` CJS); `src/main/system/` (only
   place touching Windows, injectable for mocks); `src/renderer/` (`contextIsolation`, `tauriBridge.ts` typed
   `window.launcher` loaded before `app.js` in `out/web/`; **all user-facing texts** in `src/renderer/strings.ts`,
-  English); `src-tauri/` (Tauri 2 Rust shell, IPC commands and temporary `stubs.rs`). Config JSON in `userData`.
+  English); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command modules and temporary
+  `stubs.rs`). Config JSON in `userData` (`%APPDATA%\claude-launcher-tauri-dev` for Tauri until step 10 of #83).
 
 ## Where things live
 
@@ -112,8 +114,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`
-- Tauri 2 shell: `src-tauri/src/main.rs`, `commands.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
-- Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `ui-tests/*.spec.ts`, `tools/check.ps1`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `accounts.rs`, `updates.rs`, `window.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/config/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/check.ps1`
 
 ## Rules that must never be broken
 
@@ -130,12 +132,17 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 ## Verification
 
 - End every task with `powershell -ExecutionPolicy Bypass -File tools/check.ps1` (add `-Shots` when the interface
-  changes). It runs `== typecheck`, `== test`, `== rust` (fmt, clippy, cargo test) and optional `== shots` (Edge UI
-  screenshot comparison + axe-core on `out/web/`). Done only when the last line is `PASSED`; quote it in the report.
-- Logic: `node:test` with mocks of `src/main/system/`. Bugs get a failing test first.
+  changes, `-App` when Rust or the Tauri bridge changes). It runs `== typecheck`, `== test`, `== rust` (fmt, clippy,
+  cargo test), optional `== shots` (Edge UI screenshot comparison + axe-core on `out/web/`), and optional `== app`
+  (Playwright CDP tests against the compiled Tauri binary on temporary folders). Done only when the last line is
+  `PASSED`; quote it in the report.
+- Logic: `node:test` with mocks of `src/main/system/` and Rust unit/parity tests on `test/fixtures/config/`. Every new
+  test must fail without its fix (bugs get a failing test first).
 - Interface: before visual work, read `docs/DESIGN.md` (create via `impeccable` if absent). Verify at 720 x 480 and
   large sizes via `tools/check.ps1 -Shots`. Reference PNGs live in `ui-tests/snapshots/` and never update automatically;
-  run `npm run test:ui:update` only for intentional visual changes and explain why in the report.
+  run `npm run test:ui:update` only for intentional visual changes and explain why in the report. If a Microsoft Edge
+  update changes multiple screens without any code change, verify the drift on a clean `main` first and update the
+  reference PNGs in a dedicated PR stating the Edge version.
 - Performance: reproduce and measure before changing; include before/after numbers (earlier runs in `docs/perf/`).
 - Write a short "How to test" in `docs/STATUS.md` and in the PR, plus risk and how to revert.
 
