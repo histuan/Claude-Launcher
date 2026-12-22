@@ -57,7 +57,6 @@ function spawnFakeDirect(exe: string, args: string[], env: IsolatedEnv): number 
       USERPROFILE: env.userProfile,
     },
     stdio: 'ignore',
-    windowsHide: true,
     detached: true,
   });
   if (!child.pid) throw new Error(`Failed to spawn ${exe}`);
@@ -309,8 +308,8 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
 
     await waitUntil(() => {
       const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
-      return mains.length === 2;
-    }, 'both fake Claude instances running');
+      return mains.length === 2 && mains.every((p) => p.hasWindow);
+    }, 'both fake Claude instances running with visible windows');
 
     const app = await launchTauriApp(env);
     try {
@@ -454,8 +453,8 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
 
     await waitUntil(() => {
       const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
-      return mains.length === 1;
-    }, 'fake Main running');
+      return mains.length === 1 && mains[0]!.hasWindow;
+    }, 'fake Main running with visible window');
 
     const app = await launchTauriApp(env);
     try {

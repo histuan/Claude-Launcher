@@ -142,9 +142,9 @@ mod win_impl {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IsIconic,
-        MsgWaitForMultipleObjects, PeekMessageW, PostQuitMessage, RegisterClassW, ShowWindow,
-        TranslateMessage, CW_USEDEFAULT, MSG, PM_REMOVE, QS_ALLINPUT, SW_RESTORE, SW_SHOW,
-        WM_CLOSE, WM_DESTROY, WM_QUIT, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        IsWindowVisible, MsgWaitForMultipleObjects, PeekMessageW, PostQuitMessage, RegisterClassW,
+        ShowWindow, TranslateMessage, CW_USEDEFAULT, MSG, PM_REMOVE, QS_ALLINPUT, SW_RESTORE,
+        SW_SHOW, WM_CLOSE, WM_DESTROY, WM_QUIT, WNDCLASSW, WS_OVERLAPPEDWINDOW,
     };
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -299,13 +299,21 @@ mod win_impl {
             std::process::exit(1);
         }
 
+        // Windows overrides the very first ShowWindow() call with STARTUPINFO.wShowWindow when a
+        // parent sets STARTF_USESHOWWINDOW (e.g. Node's windowsHide: true). Calling ShowWindow a
+        // second time if still hidden guarantees the GUI window actually becomes visible.
+        let show_window = |hwnd: HWND| unsafe {
+            ShowWindow(hwnd, SW_SHOW);
+            if IsWindowVisible(hwnd) == 0 {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            UpdateWindow(hwnd);
+        };
+
         let start = Instant::now();
         let mut shown = false;
         if behavior == Behavior::Normal {
-            unsafe {
-                ShowWindow(hwnd, SW_SHOW);
-                UpdateWindow(hwnd);
-            }
+            show_window(hwnd);
             shown = true;
             append_log(profile_dir, "shown immediate");
         }
@@ -334,10 +342,7 @@ mod win_impl {
 
             if let Behavior::Slow(delay) = behavior {
                 if !shown && elapsed >= delay {
-                    unsafe {
-                        ShowWindow(hwnd, SW_SHOW);
-                        UpdateWindow(hwnd);
-                    }
+                    show_window(hwnd);
                     shown = true;
                     append_log(profile_dir, "shown slow");
                 }
@@ -357,11 +362,8 @@ mod win_impl {
             if wait_res == WAIT_OBJECT_0 {
                 append_log(profile_dir, "activated");
                 if behavior != Behavior::NeverWindow {
-                    if !shown {
-                        unsafe {
-                            ShowWindow(hwnd, SW_SHOW);
-                            UpdateWindow(hwnd);
-                        }
+                    if !shown || unsafe { IsWindowVisible(hwnd) == 0 } {
+                        show_window(hwnd);
                         shown = true;
                         append_log(profile_dir, "shown activated");
                     } else if unsafe { IsIconic(hwnd) != 0 } {
