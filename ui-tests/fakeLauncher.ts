@@ -1,0 +1,306 @@
+// Typed fake window.launcher implementing LauncherApi for Edge/Playwright UI tests.
+// Checked by `npm run typecheck` (`tsc -p ui-tests`) so missing or mismatched methods fail at compile time.
+import type {
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, UpdateStatus,
+} from '../src/core/api.js';
+
+export type NextErrorKey =
+  | 'openAccount'
+  | 'closeAccount'
+  | 'removeAccount'
+  | 'show'
+  | 'install'
+  | 'memoriesBegin'
+  | 'memoriesOpenClaude';
+
+export interface FakeLauncherConfig {
+  state: LauncherState;
+  running: string[];
+  history: ChangelogEntry[];
+  whatsNew: ChangelogEntry[];
+  holdWhatsNew?: boolean;
+  randomValue?: number;
+}
+
+export interface FakeLauncherCallLog {
+  whatsNewSeen: number;
+  cardsShown: number;
+  openVersionNotes: number;
+  openRepo: number;
+  memoriesOpenClaude: number;
+  memoriesUseParts: string[][];
+  memoriesReplaceParts: string[][];
+  memoriesCopyPart: number[];
+  memoriesFinish: number;
+  memoriesCancel: number;
+  updateLater: number;
+  updateOpenNotes: number;
+  updateOpenReleases: number;
+}
+
+export interface FakeLauncherMock {
+  signIn(status: SignInStatus): void;
+  update(status: UpdateStatus): void;
+  setState(patch: Partial<LauncherState>): void;
+  setRunning(ids: string[]): void;
+  nextError(key: NextErrorKey, error: ActionError | null): void;
+  nextCopyDiagnostics(ok: boolean): void;
+  resolveStart(error?: ActionError | null): void;
+  setHoldMemoriesOpenClaude(hold: boolean): void;
+  resolveMemoriesOpenClaude(error?: ActionError | null): void;
+  setHistory(entries: ChangelogEntry[]): void;
+  resolveWhatsNew(entries: ChangelogEntry[]): void;
+  getCalls(): FakeLauncherCallLog;
+}
+
+declare global {
+  interface Window {
+    launcher: LauncherApi;
+    __mock?: FakeLauncherMock;
+  }
+}
+
+/**
+ * Self-contained browser init script injected before app.js runs.
+ * Must not reference outer runtime helpers because Playwright serializes this function with toString().
+ */
+export function installFakeLauncher(config: FakeLauncherConfig): void {
+  const fixedRandom = config.randomValue ?? 0.1;
+  Math.random = () => fixedRandom;
+  try {
+    window.localStorage.removeItem('launcher:lastGreeting');
+  } catch {
+    // ignore storage errors
+  }
+
+  let state: LauncherState = structuredClone(config.state);
+  let running: string[] = [...config.running];
+  let history: ChangelogEntry[] = structuredClone(config.history);
+  const initialWhatsNew: ChangelogEntry[] = structuredClone(config.whatsNew);
+  const holdWhatsNew = config.holdWhatsNew === true;
+
+  let signInListener: (status: SignInStatus) => void = () => {};
+  let updateListener: (status: UpdateStatus) => void = () => {};
+  let cardsListener: () => void = () => {};
+
+  let pendingStart: ((result: ActionResult) => void) | null = null;
+  let pendingWhatsNew: ((entries: ChangelogEntry[]) => void) | null = null;
+  let queuedWhatsNew: ChangelogEntry[] | null = null;
+  let holdMemoriesOpenClaude = false;
+  let pendingMemoriesOpenClaude: ((error: ActionError | null) => void) | null = null;
+
+  const nextErrors: Partial<Record<NextErrorKey, ActionError | null>> = {};
+  let nextDiagnosticsResult: boolean | undefined;
+
+  const calls: FakeLauncherCallLog = {
+    whatsNewSeen: 0,
+    cardsShown: 0,
+    openVersionNotes: 0,
+    openRepo: 0,
+    memoriesOpenClaude: 0,
+    memoriesUseParts: [],
+    memoriesReplaceParts: [],
+    memoriesCopyPart: [],
+    memoriesFinish: 0,
+    memoriesCancel: 0,
+    updateLater: 0,
+    updateOpenNotes: 0,
+    updateOpenReleases: 0,
+  };
+
+  const takeError = (key: NextErrorKey): ActionError | null => {
+    const value = key in nextErrors ? (nextErrors[key] ?? null) : null;
+    delete nextErrors[key];
+    return value;
+  };
+
+  const snapshot = (): LauncherState => structuredClone(state);
+  const resultWith = (key: NextErrorKey): Promise<ActionResult> =>
+    Promise.resolve({ state: snapshot(), error: takeError(key) });
+
+  const launcher: LauncherApi = {
+    getState: () => Promise.resolve(snapshot()),
+    setGreetingName: (name: string | null) => {
+      const cleaned = name?.trim() ?? '';
+      state = { ...state, greetingName: cleaned ? cleaned : null };
+      return Promise.resolve(snapshot());
+    },
+    renameAccount: (id: string, label: string) => {
+      const cleaned = label.trim();
+      state = {
+        ...state,
+        accounts: state.accounts.map((a) => (a.id === id ? { ...a, label: cleaned || a.label } : a)),
+      };
+      return Promise.resolve(snapshot());
+    },
+    setDetails: (id: string, email: string, realName: string) => {
+      state = {
+        ...state,
+        accounts: state.accounts.map((a) => (
+          a.id === id ? { ...a, email: email.trim() || null, realName: realName.trim() || null } : a
+        )),
+      };
+      return Promise.resolve(snapshot());
+    },
+    setPhoto: (id: string, dataUrl: string | null) => {
+      const photos = { ...state.photos };
+      if (dataUrl === null) delete photos[id];
+      else photos[id] = dataUrl;
+      state = { ...state, photos };
+      return Promise.resolve(snapshot());
+    },
+    openAccount: (_id: string) => resultWith('openAccount'),
+    closeAccount: (_id: string) => resultWith('closeAccount'),
+    startSignIn: (_target: SignInTarget) => new Promise<ActionResult>((resolve) => {
+      pendingStart = resolve;
+    }),
+    confirmSignIn: () => Promise.resolve(),
+    cancelSignIn: () => Promise.resolve(),
+    finishSignIn: () => Promise.resolve(),
+    waitLongerSignIn: () => Promise.resolve(),
+    onSignIn: (listener: (status: SignInStatus) => void) => {
+      signInListener = listener;
+    },
+    onCardsChanged: (listener: () => void) => {
+      cardsListener = listener;
+    },
+    removeAccount: (_id: string, _closeFirst?: boolean) => resultWith('removeAccount'),
+    runningAccounts: () => Promise.resolve([...running]),
+    memories: {
+      begin: (_sourceId: string, _targetId: string) => Promise.resolve(takeError('memoriesBegin')),
+      proceed: () => Promise.resolve(),
+      openClaude: () => {
+        calls.memoriesOpenClaude += 1;
+        if (holdMemoriesOpenClaude) {
+          return new Promise<ActionError | null>((resolve) => {
+            pendingMemoriesOpenClaude = resolve;
+          });
+        }
+        return Promise.resolve(takeError('memoriesOpenClaude'));
+      },
+      useParts: (parts: string[]) => {
+        calls.memoriesUseParts.push([...parts]);
+        return Promise.resolve();
+      },
+      replaceParts: (parts: string[]) => {
+        calls.memoriesReplaceParts.push([...parts]);
+        return Promise.resolve();
+      },
+      copyPart: (index: number) => {
+        calls.memoriesCopyPart.push(index);
+        return Promise.resolve();
+      },
+      finish: () => {
+        calls.memoriesFinish += 1;
+        return Promise.resolve();
+      },
+      cancel: () => {
+        calls.memoriesCancel += 1;
+        return Promise.resolve();
+      },
+    },
+    cardsShown: () => {
+      calls.cardsShown += 1;
+      return Promise.resolve();
+    },
+    openVersionNotes: () => {
+      calls.openVersionNotes += 1;
+      return Promise.resolve();
+    },
+    history: () => Promise.resolve(structuredClone(history)),
+    whatsNew: () => {
+      if (!holdWhatsNew) return Promise.resolve(structuredClone(initialWhatsNew));
+      if (queuedWhatsNew !== null) {
+        const list = queuedWhatsNew;
+        queuedWhatsNew = null;
+        return Promise.resolve(structuredClone(list));
+      }
+      return new Promise<ChangelogEntry[]>((resolve) => {
+        pendingWhatsNew = resolve;
+      });
+    },
+    whatsNewSeen: () => {
+      calls.whatsNewSeen += 1;
+      return Promise.resolve();
+    },
+    openRepo: () => {
+      calls.openRepo += 1;
+      return Promise.resolve();
+    },
+    copyDiagnostics: () => {
+      const value = nextDiagnosticsResult ?? true;
+      nextDiagnosticsResult = undefined;
+      return Promise.resolve(value);
+    },
+    updates: {
+      onStatus: (listener: (status: UpdateStatus) => void) => {
+        updateListener = listener;
+      },
+      later: () => {
+        calls.updateLater += 1;
+        return Promise.resolve();
+      },
+      show: () => Promise.resolve(takeError('show')),
+      install: () => Promise.resolve(takeError('install')),
+      openNotes: () => {
+        calls.updateOpenNotes += 1;
+        return Promise.resolve();
+      },
+      openReleases: () => {
+        calls.updateOpenReleases += 1;
+        return Promise.resolve();
+      },
+    },
+  };
+
+  const mock: FakeLauncherMock = {
+    signIn: (status) => {
+      signInListener(status);
+    },
+    update: (status) => {
+      updateListener(status);
+    },
+    setState: (patch) => {
+      state = { ...state, ...patch };
+      cardsListener();
+    },
+    setRunning: (ids) => {
+      running = [...ids];
+    },
+    nextError: (key, error) => {
+      nextErrors[key] = error;
+    },
+    nextCopyDiagnostics: (ok) => {
+      nextDiagnosticsResult = ok;
+    },
+    resolveStart: (error) => {
+      const resolver = pendingStart;
+      pendingStart = null;
+      resolver?.({ state: snapshot(), error: error ?? null });
+    },
+    setHoldMemoriesOpenClaude: (hold) => {
+      holdMemoriesOpenClaude = hold;
+    },
+    resolveMemoriesOpenClaude: (error) => {
+      const resolver = pendingMemoriesOpenClaude;
+      pendingMemoriesOpenClaude = null;
+      resolver?.(error ?? null);
+    },
+    setHistory: (entries) => {
+      history = structuredClone(entries);
+    },
+    resolveWhatsNew: (entries) => {
+      if (pendingWhatsNew) {
+        const resolver = pendingWhatsNew;
+        pendingWhatsNew = null;
+        resolver(structuredClone(entries));
+      } else {
+        queuedWhatsNew = structuredClone(entries);
+      }
+    },
+    getCalls: () => structuredClone(calls),
+  };
+
+  window.launcher = launcher;
+  window.__mock = mock;
+}

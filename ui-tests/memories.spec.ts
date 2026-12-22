@@ -1,0 +1,119 @@
+import { expect, test } from '@playwright/test';
+import { dropMemoryZip, expectShot, mock, mountLauncher, openCardMenu } from './app.js';
+import { LARGE_MEMORY_ZIP_BASE64, SAMPLE_MEMORY_ZIP_BASE64 } from './fixtures.js';
+
+test.describe('Receive memories assistant', () => {
+  test('source picker, warning, step 1 with Open Claude, zip checklist and step 2', async ({ page }) => {
+    await mountLauncher(page);
+
+    await openCardMenu(page, 1);
+    await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
+    await expect(page.locator('#menu .menu-title')).toHaveText('Receive memories from');
+    await expect(page.locator('#menu button', { hasText: 'Personal' })).toHaveCount(0);
+    await expectShot(page, '17-mem-sources');
+
+    await page.locator('#menu button').first().click();
+    await expect(page.locator('#dialog')).toHaveAttribute('open', '');
+    await expect(page.locator('#dialog-confirm')).toBeFocused();
+    await expect(page.locator('#dialog-confirm')).toHaveText('Proceed');
+    await expect(page.locator('#dialog-cancel')).toHaveClass(/danger/);
+    await expectShot(page, '17-mem-warning');
+
+    await page.locator('#dialog-confirm').click();
+    await expect(page.locator('#memories')).toHaveAttribute('open', '');
+    await expect(page.locator('#memories-open')).toBeVisible();
+    await expect(page.locator('#memories-open')).toHaveText('Open Claude');
+    await expect(page.locator('#memories-open')).toBeFocused();
+    await expectShot(page, '18-mem-step1');
+
+    // Step 1: Open Claude shows progress while pending, restores tip on success, and reports errors cleanly.
+    await mock.setHoldMemoriesOpenClaude(page, true);
+    await page.locator('#memories-open').click();
+    await expect(page.locator('#memories-open')).toBeDisabled();
+    await expect(page.locator('#memories-tip')).toHaveText('Opening Claude…');
+    await mock.resolveMemoriesOpenClaude(page, null);
+    await expect(page.locator('#memories-open')).toBeEnabled();
+    await expect(page.locator('#memories-tip')).toContainText('Tip:');
+    expect((await mock.getCalls(page)).memoriesOpenClaude).toBe(1);
+
+    await mock.setHoldMemoriesOpenClaude(page, false);
+    await mock.nextError(page, 'memoriesOpenClaude', 'launchFailed');
+    await page.locator('#memories-open').click();
+    await expect(page.locator('#memories-error')).toHaveText('Could not open Claude');
+    await expectShot(page, '18-mem-step1-open-error');
+
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-error')).toHaveText('Paste the memories first, or drop the exported .zip.');
+    await expectShot(page, '18-mem-step1-empty-error');
+
+    await dropMemoryZip(page, SAMPLE_MEMORY_ZIP_BASE64);
+    await expect(page.locator('#memories-files')).toBeVisible();
+    await expect(page.locator('#memories-total')).toContainText('4 of 5 files');
+    await expectShot(page, '18-mem-step1-zip');
+
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-title')).toHaveText('Step 2 of 2 · Import into “Work”');
+    await expect(page.locator('#memories-open')).toBeFocused();
+    await expect(page.locator('#memories-split')).toBeVisible();
+    await expectShot(page, '19-mem-step2');
+
+    // Step 2: Open Claude opens target account without leaving step 2.
+    await page.locator('#memories-open').click();
+    await expect(page.locator('#memories-error')).toHaveText('');
+    expect((await mock.getCalls(page)).memoriesOpenClaude).toBe(3);
+
+    await page.locator('#memories-copy').click();
+    await expect(page.locator('#memories-tip')).toHaveText('The memories are on the clipboard again.');
+    await expectShot(page, '19-mem-step2-copied');
+  });
+
+  test('multi-part zip import and Split into smaller parts', async ({ page }) => {
+    await mountLauncher(page);
+
+    await openCardMenu(page, 1);
+    await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
+    await page.locator('#menu button').first().click();
+    await page.locator('#dialog-confirm').click();
+    await expect(page.locator('#memories')).toHaveAttribute('open', '');
+
+    await dropMemoryZip(page, LARGE_MEMORY_ZIP_BASE64);
+    await expect(page.locator('#memories-total')).toContainText('over 40,000: imported in 2 parts');
+
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-part')).toHaveText('Part 1 of 2 is on the clipboard.');
+    await expect(page.locator('#memories-copy')).toHaveText('Copy part');
+    await expect(page.locator('#memories-next')).toHaveText('Next part');
+    await expect(page.locator('#memories-split')).toBeVisible();
+    await expectShot(page, '19-mem-step2-multiparts');
+
+    await page.locator('#memories-split').click();
+    await expect(page.locator('#memories-part')).toHaveText('Part 1 of 4 is on the clipboard.');
+    await expect(page.locator('#memories-tip')).toHaveText(
+      'Split into 4 smaller parts (under 20,000 characters each). Part 1 is on the clipboard.',
+    );
+    const afterSplit = await mock.getCalls(page);
+    expect(afterSplit.memoriesReplaceParts).toHaveLength(1);
+    expect(afterSplit.memoriesReplaceParts[0]).toHaveLength(4);
+    await expectShot(page, '19-mem-step2-split-smaller');
+
+    // Splitting again halves to 10,000, which is smaller than a single file: must report an error without cutting.
+    await page.locator('#memories-split').click();
+    await expect(page.locator('#memories-error')).toContainText('over the 10,000-character limit, and a file is never cut.');
+    expect((await mock.getCalls(page)).memoriesReplaceParts).toHaveLength(1);
+  });
+
+  test('pasted plain text hides Split into smaller parts in step 2', async ({ page }) => {
+    await mountLauncher(page);
+
+    await openCardMenu(page, 1);
+    await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
+    await page.locator('#menu button').first().click();
+    await page.locator('#dialog-confirm').click();
+
+    await page.locator('#memories-text').fill('John Doe prefers short plain answers.');
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-title')).toHaveText('Step 2 of 2 · Import into “Work”');
+    await expect(page.locator('#memories-split')).toBeHidden();
+    await expect(page.locator('#memories-open')).toBeVisible();
+  });
+});

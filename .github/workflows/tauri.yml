@@ -8,6 +8,8 @@ on:
       - 'src/renderer/**'
       - 'src/core/**'
       - 'scripts/**'
+      - 'ui-tests/**'
+      - 'playwright.config.ts'
       - 'CHANGELOG.md'
       - 'package*.json'
       - '.github/workflows/tauri.yml'
@@ -17,6 +19,8 @@ on:
       - 'src/renderer/**'
       - 'src/core/**'
       - 'scripts/**'
+      - 'ui-tests/**'
+      - 'playwright.config.ts'
       - 'CHANGELOG.md'
       - 'package*.json'
       - '.github/workflows/tauri.yml'
@@ -40,7 +44,12 @@ jobs:
         with:
           workspaces: 'src-tauri -> target'
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run build:web
+      # Screenshot pixel comparison runs locally via tools/check.ps1 -Shots (windows-latest software rasterizer
+      # differs by 7-74 px on anti-aliased borders and SVG curves; keep strict local threshold instead of loosening).
+      - name: Accessibility tests (axe-core)
+        run: npx playwright test ui-tests/accessibility.spec.ts
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
