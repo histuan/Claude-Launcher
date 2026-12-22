@@ -4,11 +4,14 @@
 #   3. rust: cargo fmt --check, cargo clippy and cargo test when src-tauri/ exists
 #   4. Optional -Shots: builds out/web/ and runs Playwright UI & accessibility tests in Edge
 #      (typed fake window.launcher; never opens Claude Desktop or touches real profiles; never updates snapshots).
+#   5. Optional -App: builds the Tauri binary (no installer) and runs app-tests/ against the real app via CDP
+#      (isolated temp folders only; never touches real config or profiles).
 # Ends with "PASSED" or "FAILED: <reasons>" and exits 0 or 1.
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File tools/check.ps1 [-Shots]
+#   powershell -ExecutionPolicy Bypass -File tools/check.ps1 [-Shots] [-App]
 param(
-  [switch]$Shots
+  [switch]$Shots,
+  [switch]$App
 )
 
 $ErrorActionPreference = 'Stop'
@@ -400,6 +403,163 @@ if ($Shots) {
         $snapCount = @(Get-ChildItem -LiteralPath (Join-Path $root 'ui-tests\snapshots') -Filter '*.png' -File -ErrorAction SilentlyContinue).Count
         Write-Output "   $passedCount tests passed, $snapCount reference screens matched ($shotsSec s)"
       }
+    }
+  }
+}
+
+# 5. Optional real Tauri app end-to-end tests (-App: builds binary without installer, runs app-tests/ via CDP)
+if ($App) {
+  Write-Output '== app'
+  $appSw = [System.Diagnostics.Stopwatch]::StartNew()
+  $cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
+  $cargoExe = if ($cargoCmd) { $cargoCmd.Source } else { $null }
+  $fallbackCargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+  if (-not $cargoExe -and (Test-Path -LiteralPath (Join-Path $fallbackCargoBin 'cargo.exe'))) {
+    $cargoExe = Join-Path $fallbackCargoBin 'cargo.exe'
+  }
+
+  $srcRendererHtml = Join-Path $root 'out\src\renderer\index.html'
+  $appResultsDir = Join-Path $root 'out\app-test-results'
+  $appReportPath = Join-Path $appResultsDir 'report.json'
+
+  if (-not $cargoExe) {
+    Write-Output '   FAILED (cargo not found in PATH or %USERPROFILE%\.cargo\bin)'
+    $failures.Add('app (cargo not found)')
+  } elseif (-not (Test-Path -LiteralPath $srcRendererHtml)) {
+    Write-Output '   FAILED (out/src/renderer/index.html missing)'
+    $failures.Add('app (build output missing)')
+  } else {
+    $prevPath = $env:PATH
+    $prevCargoHome = $env:CARGO_HOME
+    $prevRustupHome = $env:RUSTUP_HOME
+    $prevAppExe = $env:TAURI_APP_EXE
+    try {
+      $cargoBinDir = Split-Path -Parent $cargoExe
+      if (($env:PATH -split ';') -notcontains $cargoBinDir) {
+        $env:PATH = "$cargoBinDir;$env:PATH"
+      }
+      $cargoHomeCandidate = Split-Path -Parent $cargoBinDir
+      if (-not $env:CARGO_HOME -and (Split-Path -Leaf $cargoHomeCandidate) -eq '.cargo') {
+        $ownerHome = Split-Path -Parent $cargoHomeCandidate
+        $profileRustupSettings = Join-Path $env:USERPROFILE '.rustup\settings.toml'
+        if (($ownerHome -ne $env:USERPROFILE) -and -not (Test-Path -LiteralPath $profileRustupSettings)) {
+          $env:CARGO_HOME = $cargoHomeCandidate
+          if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = Join-Path $ownerHome '.rustup' }
+        }
+      }
+
+      $appPrepOk = $true
+      $bw = Invoke-Step -FilePath 'node' -Arguments @('scripts/build-web.ts') -WorkingDirectory $root -TimeoutSeconds 120
+      if ($bw.TimedOut -or $bw.ExitCode -ne 0) {
+        Write-Output "   FAILED (build-web exit $($bw.ExitCode))"
+        foreach ($line in (Get-MeaningfulLines ($bw.Stdout + "`n" + $bw.Stderr) | Select-Object -Last 20)) {
+          Write-Output "   $line"
+        }
+        $failures.Add("app (build-web exit $($bw.ExitCode))")
+        $appPrepOk = $false
+      }
+
+      if ($appPrepOk) {
+        $cbuild = Invoke-Step -FilePath $cargoExe -Arguments @('build', '--manifest-path', 'src-tauri/Cargo.toml') -WorkingDirectory $root -TimeoutSeconds 600
+        if ($cbuild.TimedOut) {
+          Write-Output '   FAILED (cargo build timed out)'
+          $failures.Add('app (cargo build timed out)')
+          $appPrepOk = $false
+        } elseif ($cbuild.ExitCode -ne 0) {
+          Write-Output "   FAILED (cargo build exit $($cbuild.ExitCode))"
+          foreach ($line in (Get-MeaningfulLines ($cbuild.Stderr + "`n" + $cbuild.Stdout) | Select-Object -Last 30)) {
+            Write-Output "   $line"
+          }
+          $failures.Add("app (cargo build exit $($cbuild.ExitCode))")
+          $appPrepOk = $false
+        }
+      }
+
+      if ($appPrepOk) {
+        $appExe = Join-Path $root 'src-tauri\target\debug\multi-account-launcher.exe'
+        if (-not (Test-Path -LiteralPath $appExe)) {
+          Write-Output "   FAILED (compiled binary missing: $appExe)"
+          $failures.Add('app (binary missing)')
+        } else {
+          if (Test-Path -LiteralPath $appResultsDir) {
+            Remove-Item -LiteralPath $appResultsDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $appResultsDir -Force | Out-Null
+
+          $env:TAURI_APP_EXE = $appExe
+          $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 300
+          $appSw.Stop()
+          $appSec = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $appSw.Elapsed.TotalSeconds)
+
+          if ($pw.TimedOut) {
+            Write-Output '   FAILED (playwright app tests timed out)'
+            $failures.Add('app (timed out)')
+          } elseif ($pw.ExitCode -ne 0) {
+            Write-Output "   FAILED (playwright exit $($pw.ExitCode), $appSec s)"
+            $failTitles = New-Object System.Collections.Generic.List[string]
+            if (Test-Path -LiteralPath $appReportPath) {
+              try {
+                $report = Get-Content -LiteralPath $appReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                $stack = New-Object System.Collections.Generic.List[object]
+                if ($report.suites) {
+                  foreach ($s in $report.suites) { if ($null -ne $s) { $stack.Add($s) } }
+                }
+                while ($stack.Count -gt 0) {
+                  $suite = $stack[0]
+                  $stack.RemoveAt(0)
+                  if ($suite.suites) {
+                    foreach ($child in $suite.suites) { if ($null -ne $child) { $stack.Add($child) } }
+                  }
+                  if (-not $suite.specs) { continue }
+                  foreach ($spec in $suite.specs) {
+                    if ($null -eq $spec -or -not $spec.tests) { continue }
+                    foreach ($t in $spec.tests) {
+                      if ($null -eq $t -or $t.status -eq 'expected' -or $t.status -eq 'skipped') { continue }
+                      $lastResult = if ($t.results) { @($t.results) | Select-Object -Last 1 } else { $null }
+                      $errMsg = if ($lastResult -and $lastResult.error -and $lastResult.error.message) { Strip-Ansi $lastResult.error.message } else { '' }
+                      $errLines = @($errMsg -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+                      Write-Output "   test failed: $($spec.title)"
+                      foreach ($line in ($errLines | Select-Object -First 8)) {
+                        Write-Output "     $($line.Trim())"
+                      }
+                      $failTitles.Add($spec.title)
+                    }
+                  }
+                }
+              } catch {
+                foreach ($line in (Get-MeaningfulLines ($pw.Stdout + "`n" + $pw.Stderr) | Select-Object -Last 25)) {
+                  Write-Output "   $line"
+                }
+              }
+            } else {
+              foreach ($line in (Get-MeaningfulLines ($pw.Stdout + "`n" + $pw.Stderr) | Select-Object -Last 25)) {
+                Write-Output "   $line"
+              }
+            }
+            if ($failTitles.Count -gt 0) {
+              $summaryList = ($failTitles | Select-Object -First 3) -join ', '
+              if ($failTitles.Count -gt 3) { $summaryList += " (+$($failTitles.Count - 3) more)" }
+              $failures.Add("app ($summaryList)")
+            } else {
+              $failures.Add("app (exit $($pw.ExitCode))")
+            }
+          } else {
+            $passedCount = 0
+            if (Test-Path -LiteralPath $appReportPath) {
+              try {
+                $report = Get-Content -LiteralPath $appReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                $passedCount = [int]$report.stats.expected
+              } catch {}
+            }
+            Write-Output "   $passedCount tests passed ($appSec s)"
+          }
+        }
+      }
+    } finally {
+      $env:PATH = $prevPath
+      $env:CARGO_HOME = $prevCargoHome
+      $env:RUSTUP_HOME = $prevRustupHome
+      $env:TAURI_APP_EXE = $prevAppExe
     }
   }
 }

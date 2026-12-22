@@ -9,7 +9,10 @@ on:
       - 'src/core/**'
       - 'scripts/**'
       - 'ui-tests/**'
+      - 'app-tests/**'
+      - 'test/fixtures/config/**'
       - 'playwright.config.ts'
+      - 'playwright.app.config.ts'
       - 'CHANGELOG.md'
       - 'package*.json'
       - '.github/workflows/tauri.yml'
@@ -20,7 +23,10 @@ on:
       - 'src/core/**'
       - 'scripts/**'
       - 'ui-tests/**'
+      - 'app-tests/**'
+      - 'test/fixtures/config/**'
       - 'playwright.config.ts'
+      - 'playwright.app.config.ts'
       - 'CHANGELOG.md'
       - 'package*.json'
       - '.github/workflows/tauri.yml'
@@ -62,6 +68,10 @@ jobs:
       - name: Build Tauri installer (release profile)
         if: github.event_name != 'pull_request'
         run: npx tauri build
+      - name: Real Tauri app tests (Playwright CDP)
+        env:
+          TAURI_APP_EXE: src-tauri/target/release/multi-account-launcher.exe
+        run: npm run test:app
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'pull_request'
         with:
