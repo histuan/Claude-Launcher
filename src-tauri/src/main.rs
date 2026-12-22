@@ -2,6 +2,7 @@
 
 mod accounts;
 mod api;
+mod claude;
 mod dwm;
 mod store;
 mod stubs;
@@ -48,12 +49,13 @@ fn main() {
             accounts::rename_account,
             accounts::set_details,
             accounts::set_photo,
+            accounts::open_account,
+            accounts::running_accounts,
             updates::get_changelog_context,
             updates::whats_new_seen,
             window::cards_shown,
             window::open_repo,
             window::open_version_notes,
-            stubs::open_account,
             stubs::close_account,
             stubs::start_sign_in,
             stubs::confirm_sign_in,
@@ -61,7 +63,6 @@ fn main() {
             stubs::finish_sign_in,
             stubs::wait_longer_sign_in,
             stubs::remove_account,
-            stubs::running_accounts,
             stubs::copy_diagnostics,
             stubs::update_later,
             stubs::update_show,
