@@ -5,7 +5,8 @@ import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { parseConfig, type LauncherConfig } from '../src/core/config.js';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, launchTauriApp, spawnSecondInstance,
+  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, FAKE_CLAUDE_FAMILY,
+  launchTauriApp, spawnSecondInstance, writeFakeClaudeConfig,
 } from './launcher.js';
 
 function crc32(buf: Buffer): number {
@@ -103,7 +104,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
   test('first run creates default config, records version without What\'s new, and round-trips through TS parseConfig', async () => {
     const outside = captureOutsideSnapshots();
     const env = createIsolatedEnv('app-first-');
-    const app = await launchTauriApp(env, { username: 'JohnDoe' });
+    const app = await launchTauriApp(env, { username: 'JohnDoe', allowConfigOnlyWithoutFakeClaude: true });
     const errors = trackPageErrors(app.page);
     try {
       await expect(app.page.locator('.card')).toHaveCount(1);
@@ -133,6 +134,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
     const outside = captureOutsideSnapshots();
     const env = createIsolatedEnv('app-persist-');
     const avatarPng = makeSolidPng(32, [91, 141, 239, 255]);
+    writeFakeClaudeConfig(env);
 
     const first = await launchTauriApp(env, { username: 'JohnDoe' });
     const firstErrors = trackPageErrors(first.page);
@@ -231,7 +233,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
     writeFileSync(path.join(env.photosDir, 'main.png'), makeSolidPng(64, [80, 120, 220, 255]));
     writeFileSync(path.join(env.photosDir, 'work.png'), makeSolidPng(64, [150, 90, 220, 255]));
 
-    const app = await launchTauriApp(env, { username: 'John' });
+    const app = await launchTauriApp(env, { username: 'John', allowConfigOnlyWithoutFakeClaude: true });
     const errors = trackPageErrors(app.page);
     try {
       await expect(app.page.locator('.card')).toHaveCount(3);
@@ -272,7 +274,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
     mkdirSync(env.dataDir, { recursive: true });
     writeFileSync(env.configFile, '{ not valid json', 'utf8');
 
-    const app = await launchTauriApp(env, { username: 'JohnDoe' });
+    const app = await launchTauriApp(env, { username: 'JohnDoe', allowConfigOnlyWithoutFakeClaude: true });
     const errors = trackPageErrors(app.page);
     try {
       await expect(app.page.locator('.card')).toHaveCount(1);
@@ -302,7 +304,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       version: 1,
       greetingName: null,
       accounts: [{ id: 'main', label: null, email: null, realName: null, photo: null, profileDir: null, signedIn: null }],
-      claudeApp: null,
+      claudeApp: { exe: env.fakeClaudeExe, family: FAKE_CLAUDE_FAMILY },
       windowsName: 'JohnDoe',
       defaultProfile: null,
       knownUpdate: null,
@@ -347,7 +349,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       version: 1,
       greetingName: null,
       accounts: [{ id: 'main', label: null, email: null, realName: null, photo: null, profileDir: null, signedIn: null }],
-      claudeApp: null,
+      claudeApp: { exe: env.fakeClaudeExe, family: FAKE_CLAUDE_FAMILY },
       windowsName: 'JohnDoe',
       defaultProfile: null,
       knownUpdate: null,
@@ -372,6 +374,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
   test('launching a second instance exits without creating a second window', async () => {
     const outside = captureOutsideSnapshots();
     const env = createIsolatedEnv('app-single-');
+    writeFakeClaudeConfig(env);
     const first = await launchTauriApp(env, { username: 'JohnDoe' });
     const errors = trackPageErrors(first.page);
     try {
