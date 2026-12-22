@@ -237,9 +237,45 @@ export interface LaunchOptions {
   username?: string;
 }
 
+const HKLM_WV2_ARGS_KEY = 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments';
+const HKLM_WV2_UDF_KEY = 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\UserDataFolder';
+
+function useHklmPolicyForElevatedCi(): boolean {
+  return process.env.CI === 'true' && process.env.TAURI_APP_USE_HKLM_POLICY === '1';
+}
+
+function setElevatedCiWebView2Policy(exeName: string, port: number, webviewData: string): () => void {
+  execFileSync('reg', ['add', HKLM_WV2_ARGS_KEY, '/v', exeName, '/t', 'REG_SZ', '/d', `--remote-debugging-port=${port}`, '/f', '/reg:64'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  execFileSync('reg', ['add', HKLM_WV2_UDF_KEY, '/v', exeName, '/t', 'REG_SZ', '/d', webviewData, '/f', '/reg:64'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  let cleaned = false;
+  return () => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const key of [HKLM_WV2_ARGS_KEY, HKLM_WV2_UDF_KEY]) {
+      try {
+        execFileSync('reg', ['delete', key, '/v', exeName, '/f', '/reg:64'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        // Key or value may already be absent.
+      }
+    }
+  };
+}
+
 export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = {}): Promise<RunningApp> {
   const exe = resolveAppExe();
   const port = await getFreePort();
+  const clearPolicy = useHklmPolicyForElevatedCi()
+    ? setElevatedCiWebView2Policy(path.basename(exe), port, env.webviewData)
+    : () => {};
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     APPDATA: env.appdata,
@@ -261,6 +297,7 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
 
   const pid = child.pid;
   if (!pid) {
+    clearPolicy();
     throw new Error('Failed to spawn Tauri process (no PID)');
   }
 
@@ -289,6 +326,7 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
         }
         killPidTree(pid);
         await waitForExit(child);
+        clearPolicy();
       },
     };
   } catch (error) {
@@ -299,6 +337,7 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
     }
     killPidTree(pid);
     await waitForExit(child);
+    clearPolicy();
     throw error;
   }
 }

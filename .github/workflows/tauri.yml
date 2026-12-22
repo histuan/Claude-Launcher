@@ -68,9 +68,12 @@ jobs:
       - name: Build Tauri installer (release profile)
         if: github.event_name != 'pull_request'
         run: npx tauri build
+      # GitHub-hosted windows-latest runs elevated (High Integrity), where WebView2 v150+ ignores WEBVIEW2_* env vars
+      # and honors only HKLM policies; TAURI_APP_USE_HKLM_POLICY enables scoped HKLM policy writes for CI only.
       - name: Real Tauri app tests (Playwright CDP)
         env:
           TAURI_APP_EXE: src-tauri/target/release/multi-account-launcher.exe
+          TAURI_APP_USE_HKLM_POLICY: '1'
         run: npm run test:app
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'pull_request'
