@@ -71,6 +71,11 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Minimum window size is 720 x 480 (`minWidth`/`minHeight` in `src/main/main.ts`): verify UI changes at that size too.
 - In `#[tauri::command]`, parameter names map `snake_case` to JS `camelCase` keys; never prefix unused stub parameters
   with `_` (use `let _ = param;` inside the body).
+- In Playwright CDP app tests with a temp `USERPROFILE`, `AppData\Local` must exist inside that `USERPROFILE`
+  (Edge/WebView2 136+ requires it for `--remote-debugging-port`); in elevated processes such as `windows-latest`,
+  WebView2 150+ ignores `WEBVIEW2_*` env vars and requires scoped HKLM policies.
+- Never click or assert the Main account state in local PC app tests (an open real Claude Desktop counts as Main
+  running); every app test points `claudeApp` to the fake Claude binary and Main scenarios run only when `CI=true`.
 
 ## GitHub process
 
@@ -114,8 +119,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`
-- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `accounts.rs`, `updates.rs`, `window.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
-- Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/config/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/check.ps1`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/`, `accounts.rs`, `updates.rs`, `window.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/fake-claude/`, `tools/check.ps1`
 
 ## Rules that must never be broken
 
