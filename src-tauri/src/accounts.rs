@@ -1,10 +1,13 @@
-// Account state, Windows display name lookup and card editing commands.
+// Account state, Windows display name lookup, running accounts, launch and card editing commands.
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::api::LauncherState;
+use crate::api::{Account, ActionError, ActionResult, LauncherState};
+use crate::claude::{self, ClaudeLookup, ClaudeProcess, ProcessQueryError};
 use crate::store::{self, ConfigStore, LauncherConfig};
 
 struct WindowsNameState {
@@ -16,6 +19,38 @@ struct WindowsNameState {
 pub struct AccountsState {
     photos: Mutex<HashMap<String, String>>,
     windows_name: Mutex<WindowsNameState>,
+    last_running: Mutex<Vec<String>>,
+    opening: Arc<AtomicBool>,
+}
+
+struct OpeningGuard {
+    flag: Arc<AtomicBool>,
+    release: bool,
+}
+
+impl OpeningGuard {
+    fn try_acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        if flag.swap(true, Ordering::SeqCst) {
+            None
+        } else {
+            Some(Self {
+                flag: Arc::clone(flag),
+                release: true,
+            })
+        }
+    }
+
+    fn keep_locked(&mut self) {
+        self.release = false;
+    }
+}
+
+impl Drop for OpeningGuard {
+    fn drop(&mut self) {
+        if self.release {
+            self.flag.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 impl AccountsState {
@@ -28,6 +63,30 @@ impl AccountsState {
                 stale: cached.is_some(),
                 value: cached,
             }),
+            last_running: Mutex::new(Vec::new()),
+            opening: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Resolves currently running account ids. On query failure, keeps and returns the last good list.
+    fn resolve_running<F>(&self, accounts: &[Account], query: F) -> Vec<String>
+    where
+        F: FnOnce() -> Result<Vec<ClaudeProcess>, ProcessQueryError>,
+    {
+        match query() {
+            Ok(procs) => {
+                let ids = claude::running_account_ids(accounts, &procs);
+                let mut guard = self.last_running.lock().unwrap_or_else(|e| e.into_inner());
+                *guard = ids.clone();
+                ids
+            }
+            Err(err) => {
+                eprintln!("Process query failed: {err}");
+                self.last_running
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+            }
         }
     }
 
@@ -301,6 +360,144 @@ pub fn set_details(
     Ok(build_state(&app, &store, &accounts, &cfg))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OpenOutcome {
+    error: Option<ActionError>,
+    should_exit: bool,
+}
+
+/// Core open-account flow with injectable system hooks for deterministic unit testing.
+fn execute_open_account<FFind, FDir, FLaunch, FFront>(
+    accounts_state: &AccountsState,
+    cfg: &LauncherConfig,
+    id: &str,
+    find_claude: FFind,
+    create_dir: FDir,
+    launch_and_wait: FLaunch,
+    bring_to_front: FFront,
+) -> OpenOutcome
+where
+    FFind: FnOnce() -> ClaudeLookup,
+    FDir: FnOnce(&str) -> std::io::Result<()>,
+    FLaunch: FnOnce(&str, Option<&str>) -> std::io::Result<Option<u32>>,
+    FFront: FnOnce(u32) -> bool,
+{
+    let Some(mut guard) = OpeningGuard::try_acquire(&accounts_state.opening) else {
+        return OpenOutcome {
+            error: None,
+            should_exit: false,
+        };
+    };
+
+    let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
+        return OpenOutcome {
+            error: None,
+            should_exit: false,
+        };
+    };
+
+    let lookup = find_claude();
+    let exe = match lookup {
+        ClaudeLookup::Found { app, .. } => app.exe,
+        other => {
+            return OpenOutcome {
+                error: claude::lookup_error(&other),
+                should_exit: false,
+            };
+        }
+    };
+
+    if let Some(dir) = account.profile_dir.as_deref() {
+        if let Err(err) = create_dir(dir) {
+            eprintln!("Could not prepare profile folder: {err}");
+            return OpenOutcome {
+                error: Some(ActionError::LaunchFailed),
+                should_exit: false,
+            };
+        }
+    }
+
+    let pid = match launch_and_wait(&exe, account.profile_dir.as_deref()) {
+        Ok(Some(pid)) => pid,
+        Ok(None) => {
+            return OpenOutcome {
+                error: Some(ActionError::NoWindow),
+                should_exit: false,
+            };
+        }
+        Err(err) => {
+            eprintln!("Could not open Claude: {err}");
+            return OpenOutcome {
+                error: Some(ActionError::LaunchFailed),
+                should_exit: false,
+            };
+        }
+    };
+
+    let _ = bring_to_front(pid);
+    guard.keep_locked();
+    OpenOutcome {
+        error: None,
+        should_exit: true,
+    }
+}
+
+#[tauri::command(async)]
+pub fn running_accounts(
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+) -> Vec<String> {
+    let cfg = store.current();
+    let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
+    accounts.resolve_running(&cfg.accounts, || claude::query_claude_processes(known_exe))
+}
+
+#[tauri::command(async)]
+pub fn open_account(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+) -> ActionResult {
+    let cfg = store.current();
+    let outcome = execute_open_account(
+        &accounts,
+        &cfg,
+        &id,
+        || {
+            claude::find_claude_live(cfg.claude_app.as_ref(), |found| {
+                store
+                    .update(|c| store::set_claude_app(c, found.clone()))
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
+        },
+        |dir| {
+            let user_profile = std::env::var("USERPROFILE").map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set")
+            })?;
+            claude::create_profile_dir(dir, &user_profile)
+        },
+        claude::launch_and_wait_for_window,
+        claude::bring_to_front,
+    );
+
+    if outcome.should_exit {
+        // Close the launcher only after the IPC response has reached the renderer.
+        let app_to_exit = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            app_to_exit.exit(0);
+        });
+    }
+
+    let latest = store.current();
+    ActionResult {
+        state: build_state(&app, &store, &accounts, &latest),
+        error: outcome.error,
+    }
+}
+
 #[tauri::command(async)]
 pub fn set_photo(
     app: AppHandle,
@@ -426,6 +623,228 @@ mod tests {
         assert_eq!(cleared.accounts[0].photo, None);
         assert!(accounts.photo_map_for(&cleared).is_empty());
         assert!(!store.photos_dir().join("main.png").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_running_keeps_last_good_list_on_query_error() {
+        let dir = temp_dir("running-fallback");
+        let cfg_json = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": null, "profileDir": null },
+                { "id": "work", "label": "Work", "profileDir": "C:\\Users\\John\\ClaudeProfiles\\work" }
+            ]
+        });
+        fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
+        let store = ConfigStore::load(dir.clone()).expect("load");
+        let cfg = store.current();
+        let accounts = AccountsState::new(&cfg, store.photos_dir());
+
+        let first = accounts.resolve_running(&cfg.accounts, || {
+            Ok(vec![ClaudeProcess {
+                pid: 42,
+                profile_dir: Some(r"C:\Users\John\ClaudeProfiles\work".to_string()),
+                has_window: None,
+            }])
+        });
+        assert_eq!(first, vec!["work"]);
+
+        // Query error keeps the last good list instead of inventing closed accounts.
+        let during_err = accounts.resolve_running(&cfg.accounts, || {
+            Err(ProcessQueryError::UnreadableCommandLine { pid: 42 })
+        });
+        assert_eq!(during_err, vec!["work"]);
+
+        // A later clean empty result clears the running state.
+        let closed = accounts.resolve_running(&cfg.accounts, || Ok(Vec::new()));
+        assert!(closed.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_account_reports_lookup_launch_and_window_errors_and_prevents_double_open() {
+        use crate::claude::lookup::ClaudeSource;
+        use crate::store::CachedClaude;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Barrier;
+
+        let dir = temp_dir("open-flow");
+        let cfg_json = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": null, "profileDir": null },
+                { "id": "work", "label": "Work", "profileDir": "C:\\Users\\John\\ClaudeProfiles\\work" }
+            ]
+        });
+        fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
+        let store = ConfigStore::load(dir.clone()).expect("load");
+        let cfg = store.current();
+        let accounts = Arc::new(AccountsState::new(&cfg, store.photos_dir()));
+
+        let found_exe = || ClaudeLookup::Found {
+            app: CachedClaude {
+                exe: r"C:\Temp\WindowsApps\Claude_9.9.9.0_x64__teste\app\Claude.exe".to_string(),
+                family: None,
+            },
+            source: ClaudeSource::Cache,
+        };
+
+        // Lookup errors keep launcher open and release the opening lock.
+        let not_installed = execute_open_account(
+            &accounts,
+            &cfg,
+            "work",
+            || ClaudeLookup::NotInstalled,
+            |_| Ok(()),
+            |_, _| Ok(Some(1)),
+            |_| true,
+        );
+        assert_eq!(
+            not_installed,
+            OpenOutcome {
+                error: Some(ActionError::NotInstalled),
+                should_exit: false,
+            }
+        );
+
+        let lookup_failed = execute_open_account(
+            &accounts,
+            &cfg,
+            "work",
+            || ClaudeLookup::Failed {
+                reason: "timeout".to_string(),
+            },
+            |_| Ok(()),
+            |_, _| Ok(Some(1)),
+            |_| true,
+        );
+        assert_eq!(
+            lookup_failed,
+            OpenOutcome {
+                error: Some(ActionError::LookupFailed),
+                should_exit: false,
+            }
+        );
+
+        // No window -> NoWindow, launcher stays open.
+        let no_win = execute_open_account(
+            &accounts,
+            &cfg,
+            "work",
+            found_exe,
+            |_| Ok(()),
+            |_, _| Ok(None),
+            |_| true,
+        );
+        assert_eq!(
+            no_win,
+            OpenOutcome {
+                error: Some(ActionError::NoWindow),
+                should_exit: false,
+            }
+        );
+
+        // Spawn error -> LaunchFailed, launcher stays open.
+        let spawn_err = execute_open_account(
+            &accounts,
+            &cfg,
+            "work",
+            found_exe,
+            |_| Ok(()),
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")),
+            |_| true,
+        );
+        assert_eq!(
+            spawn_err,
+            OpenOutcome {
+                error: Some(ActionError::LaunchFailed),
+                should_exit: false,
+            }
+        );
+
+        // Concurrent double-click launches only once and focuses the resolved PID.
+        let launches = Arc::new(AtomicUsize::new(0));
+        let focused = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+
+        let acc1 = Arc::clone(&accounts);
+        let cfg1 = cfg.clone();
+        let l1 = Arc::clone(&launches);
+        let f1 = Arc::clone(&focused);
+        let b_start = Arc::clone(&started);
+        let b_rel = Arc::clone(&release);
+        let t1 = std::thread::spawn(move || {
+            execute_open_account(
+                &acc1,
+                &cfg1,
+                "work",
+                found_exe,
+                |_| Ok(()),
+                |_, _| {
+                    l1.fetch_add(1, Ordering::SeqCst);
+                    b_start.wait();
+                    b_rel.wait();
+                    Ok(Some(777))
+                },
+                |pid| {
+                    f1.store(pid as usize, Ordering::SeqCst);
+                    true
+                },
+            )
+        });
+
+        started.wait();
+        let second_click = execute_open_account(
+            &accounts,
+            &cfg,
+            "work",
+            found_exe,
+            |_| Ok(()),
+            |_, _| {
+                launches.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(888))
+            },
+            |_| true,
+        );
+        release.wait();
+
+        let first_click = t1.join().unwrap();
+        assert_eq!(
+            first_click,
+            OpenOutcome {
+                error: None,
+                should_exit: true,
+            }
+        );
+        assert_eq!(
+            second_click,
+            OpenOutcome {
+                error: None,
+                should_exit: false,
+            }
+        );
+        assert_eq!(launches.load(Ordering::SeqCst), 1);
+        assert_eq!(focused.load(Ordering::SeqCst), 777);
+
+        // After success, the lock stays held while the launcher exits so a late click cannot launch again.
+        let late_click = execute_open_account(
+            &accounts,
+            &cfg,
+            "work",
+            found_exe,
+            |_| Ok(()),
+            |_, _| {
+                launches.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(999))
+            },
+            |_| true,
+        );
+        assert!(!late_click.should_exit);
+        assert_eq!(launches.load(Ordering::SeqCst), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

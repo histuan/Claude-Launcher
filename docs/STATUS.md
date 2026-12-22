@@ -8,8 +8,12 @@ harness with automated Playwright + `axe-core` UI tests in installed Microsoft E
 `ui-tests/snapshots/`), wired into `tools/check.ps1 -Shots` (and `axe-core` into `tauri.yml`). Step 3a replaced the
 sample data with real config and photo storage in Rust (`src-tauri/src/store.rs`, `accounts.rs`, `updates.rs`,
 `window.rs`), shared config parity fixtures (`test/fixtures/config/`), Windows display name lookup via `NetUserGetInfo`
-(level 2), and real-app Playwright CDP tests (`app-tests/`, wired into `tools/check.ps1 -App` and `tauri.yml`). Until
-step 10, the Tauri build writes only to `%APPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
+(level 2), and real-app Playwright CDP tests (`app-tests/`, wired into `tools/check.ps1 -App` and `tauri.yml`). Step 3b
+added lone UTF-16 surrogate recovery in `store.rs`, the `src-tauri/src/claude/` module (cached MSIX lookup via
+`%SystemRoot%` PowerShell, Windows API process and window detection, detached launch with 3 s relaunch and 8 s window
+wait, foreground focus), real `running_accounts` and `open_account` commands in `accounts.rs`, and the test-only stand-in
+`tools/fake-claude/` crate with end-to-end tests in `app-tests/claude.spec.ts`. Until step 10, the Tauri build writes
+only to `%APPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
@@ -91,6 +95,18 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Tauri Claude lookup, running accounts, launch and fake Claude (step 3b of #83)
+
+All automated app tests point `claudeApp` to a stand-in `Claude.exe` built from `tools/fake-claude/` (outside
+`src-tauri/` and never bundled in release installers), copied into a fresh temporary `WindowsApps` folder per test.
+Before and after each test, the harness checks that real Claude Desktop PIDs and real launcher folders did not change.
+Main account scenarios run only when `CI=true`.
+
+1. Run `powershell -ExecutionPolicy Bypass -File tools/check.ps1 -Shots -App` and confirm `== typecheck`, `== test`,
+   `== rust`, `== shots` and `== app` all finish with `PASSED` and no leftover fake Claude processes.
+2. Confirm `ui-tests/snapshots/` stays unchanged and `%APPDATA%\claude-launcher\config.json` keeps its original
+   modification timestamp.
 
 ### Tauri config, photos and real-app tests (step 3a of #83)
 

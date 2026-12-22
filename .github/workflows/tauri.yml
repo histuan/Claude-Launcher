@@ -10,7 +10,8 @@ on:
       - 'scripts/**'
       - 'ui-tests/**'
       - 'app-tests/**'
-      - 'test/fixtures/config/**'
+      - 'tools/fake-claude/**'
+      - 'test/fixtures/**'
       - 'playwright.config.ts'
       - 'playwright.app.config.ts'
       - 'CHANGELOG.md'
@@ -24,7 +25,8 @@ on:
       - 'scripts/**'
       - 'ui-tests/**'
       - 'app-tests/**'
-      - 'test/fixtures/config/**'
+      - 'tools/fake-claude/**'
+      - 'test/fixtures/**'
       - 'playwright.config.ts'
       - 'playwright.app.config.ts'
       - 'CHANGELOG.md'
@@ -48,7 +50,9 @@ jobs:
           cache: npm
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: 'src-tauri -> target'
+          workspaces: |
+            src-tauri -> target
+            tools/fake-claude -> target
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:web
@@ -59,6 +63,8 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: cargo fmt --manifest-path tools/fake-claude/Cargo.toml --check
+      - run: cargo clippy --manifest-path tools/fake-claude/Cargo.toml --all-targets -- -D warnings
       - name: Build Tauri installer (PR profile)
         if: github.event_name == 'pull_request'
         env:
@@ -68,11 +74,15 @@ jobs:
       - name: Build Tauri installer (release profile)
         if: github.event_name != 'pull_request'
         run: npx tauri build
+      # Build the stand-in Claude binary only after the release installer is built (never bundled).
+      - name: Build fake Claude binary (test only)
+        run: cargo build --manifest-path tools/fake-claude/Cargo.toml
       # GitHub-hosted windows-latest runs elevated (High Integrity), where WebView2 v150+ ignores WEBVIEW2_* env vars
       # and honors only HKLM policies; TAURI_APP_USE_HKLM_POLICY enables scoped HKLM policy writes for CI only.
       - name: Real Tauri app tests (Playwright CDP)
         env:
           TAURI_APP_EXE: src-tauri/target/release/multi-account-launcher.exe
+          FAKE_CLAUDE_EXE: tools/fake-claude/target/debug/Claude.exe
           TAURI_APP_USE_HKLM_POLICY: '1'
         run: npm run test:app
       - uses: actions/upload-artifact@v7

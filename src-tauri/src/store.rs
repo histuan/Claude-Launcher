@@ -293,8 +293,114 @@ pub fn parse_config(raw: &Value) -> Result<LauncherConfig, StoreError> {
     })
 }
 
+fn parse_hex4(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let mut val = 0u16;
+    for &b in &bytes[..4] {
+        let digit = match b {
+            b'0'..=b'9' => (b - b'0') as u16,
+            b'a'..=b'f' => (b - b'a' + 10) as u16,
+            b'A'..=b'F' => (b - b'A' + 10) as u16,
+            _ => return None,
+        };
+        val = (val << 4) | digit;
+    }
+    Some(val)
+}
+
+/// Replaces unpaired UTF-16 surrogate escapes (`\uD800`..`\uDFFF`) inside JSON strings with `\ufffd`.
+/// Leaves escaped backslashes (`\\ud83d`) and valid surrogate pairs (`\ud83d\ude80`) intact.
+fn repair_lone_surrogates(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut changed = false;
+    let mut in_string = false;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !in_string {
+            if b == b'"' {
+                in_string = true;
+            }
+            let ch = raw[i..].chars().next()?;
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+
+        if b == b'"' {
+            in_string = false;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+
+        if b == b'\\' {
+            if i + 1 >= bytes.len() {
+                out.push('\\');
+                i += 1;
+                continue;
+            }
+            if bytes[i + 1] == b'u' {
+                if let Some(code) = parse_hex4(&bytes[i + 2..]) {
+                    let is_high = (0xD800..=0xDBFF).contains(&code);
+                    let is_low = (0xDC00..=0xDFFF).contains(&code);
+                    if is_high {
+                        let paired_low = i + 12 <= bytes.len()
+                            && bytes[i + 6] == b'\\'
+                            && bytes[i + 7] == b'u'
+                            && parse_hex4(&bytes[i + 8..])
+                                .is_some_and(|low| (0xDC00..=0xDFFF).contains(&low));
+                        if paired_low {
+                            out.push_str(&raw[i..i + 12]);
+                            i += 12;
+                        } else {
+                            out.push_str("\\ufffd");
+                            changed = true;
+                            i += 6;
+                        }
+                        continue;
+                    }
+                    if is_low {
+                        out.push_str("\\ufffd");
+                        changed = true;
+                        i += 6;
+                        continue;
+                    }
+                    out.push_str(&raw[i..i + 6]);
+                    i += 6;
+                    continue;
+                }
+            }
+            // Consume `\\`, `\"`, `\n`, etc. as a unit so `\\ud83d` is never mistaken for `\ud83d`.
+            let next_ch = raw[i + 1..].chars().next()?;
+            out.push('\\');
+            out.push(next_ch);
+            i += 1 + next_ch.len_utf8();
+            continue;
+        }
+
+        let ch = raw[i..].chars().next()?;
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    changed.then_some(out)
+}
+
 pub fn parse_config_str(raw: &str) -> Result<LauncherConfig, StoreError> {
-    let value: Value = serde_json::from_str(raw)?;
+    let value: Value = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(orig_err) => {
+            let Some(repaired) = repair_lone_surrogates(raw) else {
+                return Err(StoreError::Serialize(orig_err));
+            };
+            serde_json::from_str(&repaired).map_err(|_| StoreError::Serialize(orig_err))?
+        }
+    };
     parse_config(&value)
 }
 
@@ -413,6 +519,15 @@ pub fn set_windows_name(cfg: &LauncherConfig, name: Option<&str>) -> LauncherCon
     }
     let mut next = cfg.clone();
     next.windows_name = next_name;
+    next
+}
+
+pub fn set_claude_app(cfg: &LauncherConfig, app: CachedClaude) -> LauncherConfig {
+    if cfg.claude_app.as_ref() == Some(&app) {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.claude_app = Some(app);
     next
 }
 
@@ -1094,6 +1209,76 @@ mod tests {
         assert!(
             !has_backup,
             "must not create corrupt backup on I/O read error"
+        );
+    }
+
+    #[test]
+    fn lone_surrogate_half_emoji_recovers_all_accounts_and_preserves_escaped_backslash() {
+        // Raw JSON text as Electron 1.0.x can write when slicing a 40 UTF-16 unit name mid-emoji.
+        let raw = r#"{
+  "version": 1,
+  "greetingName": "Jane\ud83d",
+  "accounts": [
+    { "id": "main", "label": "Main \ud83d\ude80", "email": null, "realName": null, "photo": null, "profileDir": null, "signedIn": null },
+    { "id": "work", "label": "Work \uD83D", "email": "work@example.com", "realName": null, "photo": null, "profileDir": "C:\\ud83d\\ClaudeProfiles\\work", "signedIn": true },
+    { "id": "side", "label": "Side \udc00 ok \ud83d\ud83d\ude80", "email": null, "realName": "Path C:\\\\ud83d and C:\\\ud83d", "photo": null, "profileDir": "C:\\Users\\John\\ClaudeProfiles\\side", "signedIn": false }
+  ]
+}"#;
+
+        let parsed = parse_config_str(raw).expect("lone surrogate config must still load");
+        assert_eq!(parsed.greeting_name.as_deref(), Some("Jane\u{FFFD}"));
+        assert_eq!(parsed.accounts.len(), 3, "all 3 accounts must survive");
+        assert_eq!(parsed.accounts[0].label.as_deref(), Some("Main 🚀"));
+        assert_eq!(parsed.accounts[1].label.as_deref(), Some("Work \u{FFFD}"));
+        // Escaped backslash before "ud83d" is literal text, NOT a surrogate escape.
+        assert_eq!(
+            parsed.accounts[1].profile_dir.as_deref(),
+            Some(r"C:\ud83d\ClaudeProfiles\work")
+        );
+        // High surrogate followed by a valid pair becomes U+FFFD + pair; low surrogate alone becomes U+FFFD.
+        assert_eq!(
+            parsed.accounts[2].label.as_deref(),
+            Some("Side \u{FFFD} ok \u{FFFD}🚀")
+        );
+        // Even backslashes (\\\\ud83d -> \\ud83d literal) vs odd backslashes (\\\ud83d -> \ + lone surrogate).
+        assert_eq!(
+            parsed.accounts[2].real_name.as_deref(),
+            Some("Path C:\\\\ud83d and C:\\\u{FFFD}")
+        );
+
+        // Also verify ConfigStore::load does NOT rename this file to .corrupt-*.
+        let tmp = TempDir::new("lone-surrogate");
+        fs::write(tmp.path().join("config.json"), raw.as_bytes()).expect("write raw config");
+        let store = ConfigStore::load(tmp.path().to_path_buf()).expect("load store");
+        assert_eq!(store.current().accounts.len(), 3);
+        let has_backup = fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("config.json.corrupt-")
+            });
+        assert!(
+            !has_backup,
+            "lone surrogate must be repaired, not moved to .corrupt-*"
+        );
+    }
+
+    #[test]
+    fn escaped_backslash_ud83d_alone_loads_normally_without_touching_path() {
+        let raw = r#"{
+  "version": 1,
+  "accounts": [
+    { "id": "main", "label": null, "profileDir": null },
+    { "id": "work", "label": "C:\\ud83d", "profileDir": "C:\\ud83d\\ClaudeProfiles\\work" }
+  ]
+}"#;
+        let parsed = parse_config_str(raw).expect("valid json with escaped \\ud83d");
+        assert_eq!(parsed.accounts[1].label.as_deref(), Some(r"C:\ud83d"));
+        assert_eq!(
+            parsed.accounts[1].profile_dir.as_deref(),
+            Some(r"C:\ud83d\ClaudeProfiles\work")
         );
     }
 }

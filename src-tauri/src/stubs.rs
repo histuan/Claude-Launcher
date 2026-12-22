@@ -15,17 +15,6 @@ fn ok_result(app: &AppHandle, store: &ConfigStore, accounts: &AccountsState) -> 
 }
 
 #[tauri::command(async)]
-pub fn open_account(
-    app: AppHandle,
-    store: State<'_, ConfigStore>,
-    accounts: State<'_, AccountsState>,
-    id: String,
-) -> ActionResult {
-    let _ = id;
-    ok_result(&app, &store, &accounts)
-}
-
-#[tauri::command(async)]
 pub fn close_account(
     app: AppHandle,
     store: State<'_, ConfigStore>,
@@ -69,11 +58,6 @@ pub fn remove_account(
 ) -> ActionResult {
     let _ = (id, close_first);
     ok_result(&app, &store, &accounts)
-}
-
-#[tauri::command]
-pub fn running_accounts() -> Vec<String> {
-    Vec::new()
 }
 
 #[tauri::command]

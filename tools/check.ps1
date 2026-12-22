@@ -249,7 +249,32 @@ if (Test-Path -LiteralPath $tauriManifest) {
           }
           $failures.Add("rust test (exit $($ctest.ExitCode))")
           $rustOk = $false
-        } elseif ($rustOk) {
+        }
+
+        $fakeManifest = Join-Path $root 'tools\fake-claude\Cargo.toml'
+        if (Test-Path -LiteralPath $fakeManifest) {
+          $ffmt = Invoke-Step -FilePath $cargoExe -Arguments @('fmt', '--manifest-path', 'tools/fake-claude/Cargo.toml', '--check') -WorkingDirectory $root -TimeoutSeconds 120
+          if ($ffmt.TimedOut -or $ffmt.ExitCode -ne 0) {
+            Write-Output "   FAILED (fake-claude cargo fmt exit $($ffmt.ExitCode))"
+            foreach ($line in (Get-MeaningfulLines ($ffmt.Stdout + "`n" + $ffmt.Stderr) | Select-Object -First 20)) {
+              Write-Output "   $line"
+            }
+            $failures.Add("rust fake-claude fmt (exit $($ffmt.ExitCode))")
+            $rustOk = $false
+          }
+
+          $fclippy = Invoke-Step -FilePath $cargoExe -Arguments @('clippy', '--manifest-path', 'tools/fake-claude/Cargo.toml', '--all-targets', '--', '-D', 'warnings') -WorkingDirectory $root -TimeoutSeconds 300
+          if ($fclippy.TimedOut -or $fclippy.ExitCode -ne 0) {
+            Write-Output "   FAILED (fake-claude cargo clippy exit $($fclippy.ExitCode))"
+            foreach ($line in (Get-MeaningfulLines ($fclippy.Stderr + "`n" + $fclippy.Stdout) | Select-Object -Last 25)) {
+              Write-Output "   $line"
+            }
+            $failures.Add("rust fake-claude clippy (exit $($fclippy.ExitCode))")
+            $rustOk = $false
+          }
+        }
+
+        if ($rustOk) {
           $passedTotal = 0
           foreach ($m in [regex]::Matches($ctestCombined, 'test result: ok\. (\d+) passed;')) {
             $passedTotal += [int]$m.Groups[1].Value
@@ -476,20 +501,49 @@ if ($App) {
       }
 
       if ($appPrepOk) {
+        $fakeManifest = Join-Path $root 'tools\fake-claude\Cargo.toml'
+        if (Test-Path -LiteralPath $fakeManifest) {
+          $fbuild = Invoke-Step -FilePath $cargoExe -Arguments @('build', '--manifest-path', 'tools/fake-claude/Cargo.toml') -WorkingDirectory $root -TimeoutSeconds 300
+          if ($fbuild.TimedOut -or $fbuild.ExitCode -ne 0) {
+            Write-Output "   FAILED (fake-claude cargo build exit $($fbuild.ExitCode))"
+            foreach ($line in (Get-MeaningfulLines ($fbuild.Stderr + "`n" + $fbuild.Stdout) | Select-Object -Last 25)) {
+              Write-Output "   $line"
+            }
+            $failures.Add("app (fake-claude build exit $($fbuild.ExitCode))")
+            $appPrepOk = $false
+          }
+        }
+      }
+
+      if ($appPrepOk) {
         $appExe = Join-Path $root 'src-tauri\target\debug\multi-account-launcher.exe'
+        $fakeExe = Join-Path $root 'tools\fake-claude\target\debug\Claude.exe'
         if (-not (Test-Path -LiteralPath $appExe)) {
           Write-Output "   FAILED (compiled binary missing: $appExe)"
           $failures.Add('app (binary missing)')
+        } elseif ((Test-Path -LiteralPath (Join-Path $root 'tools\fake-claude\Cargo.toml')) -and -not (Test-Path -LiteralPath $fakeExe)) {
+          Write-Output "   FAILED (fake Claude binary missing: $fakeExe)"
+          $failures.Add('app (fake Claude binary missing)')
         } else {
           if (Test-Path -LiteralPath $appResultsDir) {
             Remove-Item -LiteralPath $appResultsDir -Recurse -Force
           }
           New-Item -ItemType Directory -Path $appResultsDir -Force | Out-Null
 
-          $env:TAURI_APP_EXE = $appExe
-          $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 300
+          $prevFakeExe = $env:FAKE_CLAUDE_EXE
+          try {
+            $env:TAURI_APP_EXE = $appExe
+            if (Test-Path -LiteralPath $fakeExe) { $env:FAKE_CLAUDE_EXE = $fakeExe }
+            $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 420
+          } finally {
+            $env:FAKE_CLAUDE_EXE = $prevFakeExe
+          }
           $appSw.Stop()
           $appSec = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $appSw.Elapsed.TotalSeconds)
+
+          $leakedFake = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and ($_.ExecutablePath -like '*\WindowsApps\Claude_9.9.9.0_x64__teste\*' -or $_.ExecutablePath -like '*\tools\fake-claude\*')
+          })
 
           if ($pw.TimedOut) {
             Write-Output '   FAILED (playwright app tests timed out)'
@@ -543,15 +597,22 @@ if ($App) {
             } else {
               $failures.Add("app (exit $($pw.ExitCode))")
             }
+          } elseif ($leakedFake.Count -gt 0) {
+            $leakedPids = ($leakedFake | ForEach-Object { $_.ProcessId }) -join ', '
+            Write-Output "   FAILED (leftover fake Claude processes: PIDs $leakedPids)"
+            $failures.Add("app (leftover fake Claude processes: $leakedPids)")
           } else {
             $passedCount = 0
+            $skippedCount = 0
             if (Test-Path -LiteralPath $appReportPath) {
               try {
                 $report = Get-Content -LiteralPath $appReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
                 $passedCount = [int]$report.stats.expected
+                $skippedCount = [int]$report.stats.skipped
               } catch {}
             }
-            Write-Output "   $passedCount tests passed ($appSec s)"
+            $skipNote = if ($skippedCount -gt 0) { ", $skippedCount skipped" } else { '' }
+            Write-Output "   $passedCount tests passed$skipNote ($appSec s)"
           }
         }
       }

@@ -4,4 +4,5 @@ out/
 .claude/settings.local.json
 src-tauri/target/
 src-tauri/gen/
+tools/fake-claude/target/
 /Microsoft/
