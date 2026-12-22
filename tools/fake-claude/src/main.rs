@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 const MAX_LIFETIME: Duration = Duration::from_secs(60);
 const BEHAVIOR_FILE: &str = "fake-claude.behavior";
 const LAUNCH_LOG_FILE: &str = "fake-claude-launches.log";
-const PID_FILE: &str = "fake-claude.pid";
 
 /// Key names from test/fixtures/claude-5.1231.0.0/config-key-names-new-profile.json with synthetic values.
 const PROFILE_CONFIG_JSON: &str = "{\n  \"first_launch_at\": \"2026-01-01T00:00:00.000Z\",\n  \"locale\": \"en-US\",\n  \"updaterLastSeenVersion\": \"9.9.9.0\",\n  \"version_first_launch\": \"9.9.9.0\",\n  \"windowSizeWasSignedIn\": false\n}\n";
@@ -244,7 +243,6 @@ mod win_impl {
         }
 
         let my_pid = std::process::id();
-        let _ = fs::write(profile_dir.join(PID_FILE), format!("{my_pid}\n"));
         ensure_profile_config(profile_dir);
         append_log(profile_dir, &format!("start pid={my_pid}"));
 

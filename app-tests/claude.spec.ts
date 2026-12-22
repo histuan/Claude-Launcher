@@ -6,8 +6,8 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { LauncherApi } from '../src/core/api.js';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, killPidTree,
-  launchTauriApp, listProcessesInDir, readRecordedFakePid, waitForFakeProcessesGone, writeFakeClaudeConfig,
+  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, killFakeProcesses,
+  launchTauriApp, listProcessesInDir, waitForFakeProcessesGone, writeFakeClaudeConfig,
   type IsolatedEnv,
 } from './launcher.js';
 
@@ -79,16 +79,6 @@ function trackPageErrors(page: Page): string[] {
   return errors;
 }
 
-function killTrackedAndProfilePids(pids: Set<number>, profileDirs: string[]): void {
-  for (const dir of profileDirs) {
-    const pid = readRecordedFakePid(dir);
-    if (pid !== null) pids.add(pid);
-  }
-  for (const pid of pids) {
-    killPidTree(pid);
-  }
-}
-
 test.describe('Real Tauri app: Claude launch, window detection and running accounts (fake Claude)', () => {
   test('safety helper refuses to start without claudeApp pointing to fake Claude in temp', async () => {
     const env = createIsolatedEnv('app-guard-');
@@ -119,7 +109,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     const workDir = path.join(env.profilesDir, 'work');
     setupAccountsConfig(env, [{ id: 'work', label: 'Work', profileDir: workDir }]);
 
-    const openedPids = new Set<number>();
     const app = await launchTauriApp(env);
     const errors = trackPageErrors(app.page);
     try {
@@ -136,7 +125,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       expect(mains[0]!.hasWindow).toBe(true);
       expect(mains[0]!.commandLine.toLowerCase()).toContain(`--user-data-dir=${workDir.toLowerCase()}`);
       expect(children.length).toBeGreaterThanOrEqual(1);
-      openedPids.add(mains[0]!.pid);
 
       // Profile config.json created with the fixture key names.
       const profileCfg = JSON.parse(readFileSync(path.join(workDir, 'config.json'), 'utf8')) as Record<string, unknown>;
@@ -146,7 +134,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       expect(errors).toEqual([]);
     } finally {
       await app.close();
-      killTrackedAndProfilePids(openedPids, [workDir]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -160,7 +148,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     setupAccountsConfig(env, [{ id: 'work', label: 'Work', profileDir: workDir }]);
     writeBehavior(workDir, 'mode=slow\ndelay_ms=1200\n');
 
-    const openedPids = new Set<number>();
     const app = await launchTauriApp(env);
     try {
       const t0 = Date.now();
@@ -173,7 +160,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
       expect(mains).toHaveLength(1);
       expect(mains[0]!.hasWindow).toBe(true);
-      openedPids.add(mains[0]!.pid);
 
       const log = readLaunchLog(workDir);
       expect(log.filter((l) => l.startsWith('start '))).toHaveLength(1);
@@ -181,7 +167,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       expect(log.filter((l) => l.startsWith('relaunch '))).toHaveLength(0);
     } finally {
       await app.close();
-      killTrackedAndProfilePids(openedPids, [workDir]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -195,7 +181,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     setupAccountsConfig(env, [{ id: 'work', label: 'Work', profileDir: workDir }]);
     writeBehavior(workDir, 'mode=second_launch\n');
 
-    const openedPids = new Set<number>();
     const app = await launchTauriApp(env);
     try {
       const t0 = Date.now();
@@ -208,7 +193,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
       expect(mains).toHaveLength(1);
       expect(mains[0]!.hasWindow).toBe(true);
-      openedPids.add(mains[0]!.pid);
 
       const log = readLaunchLog(workDir);
       expect(log.filter((l) => l.startsWith('start '))).toHaveLength(1);
@@ -217,7 +201,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       expect(log).toContain('shown activated');
     } finally {
       await app.close();
-      killTrackedAndProfilePids(openedPids, [workDir]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -231,7 +215,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     setupAccountsConfig(env, [{ id: 'work', label: 'Work', profileDir: workDir }]);
     writeBehavior(workDir, 'mode=never_window\n');
 
-    const openedPids = new Set<number>();
     const app = await launchTauriApp(env);
     try {
       await app.page.locator('.card .card-open').nth(1).click();
@@ -242,12 +225,9 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       const log = readLaunchLog(workDir);
       expect(log.filter((l) => l.startsWith('start '))).toHaveLength(1);
       expect(log.filter((l) => l.startsWith('relaunch '))).toHaveLength(1);
-
-      const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
-      for (const m of mains) openedPids.add(m.pid);
     } finally {
       await app.close();
-      killTrackedAndProfilePids(openedPids, [workDir]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -299,12 +279,9 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       { id: 'my-side', label: 'My Side', profileDir: spaceDir },
     ]);
 
-    const pids = new Set<number>();
     // Launch Work with uppercased path and trailing slash, and My Side with a space in the folder name.
     const workPid = spawnFakeDirect(env.fakeClaudeExe, [`--user-data-dir=${workDir.toUpperCase()}\\`], env);
-    pids.add(workPid);
     const spacePid = spawnFakeDirect(env.fakeClaudeExe, [`--user-data-dir=${spaceDir}`], env);
-    pids.add(spacePid);
 
     await waitUntil(() => {
       const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
@@ -322,19 +299,17 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       await expect(spaceStatus).toHaveText('Running');
 
       // Close Work only: Work clears while My Side stays Running.
-      killPidTree(workPid);
-      pids.delete(workPid);
+      killFakeProcesses(env.root, workPid);
       await expect(workStatus).toBeHidden({ timeout: 10_000 });
       await expect(spaceStatus).toBeVisible();
       await expect(spaceStatus).toHaveText('Running');
 
       // Close My Side: My Side also clears.
-      killPidTree(spacePid);
-      pids.delete(spacePid);
+      killFakeProcesses(env.root, spacePid);
       await expect(spaceStatus).toBeHidden({ timeout: 10_000 });
     } finally {
       await app.close();
-      killTrackedAndProfilePids(pids, [workDir, spaceDir]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -356,11 +331,10 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     const cliExe = path.join(cliDir, 'claude.exe');
     copyFileSync(env.fakeClaudeExe, cliExe);
 
-    const pids = new Set<number>();
     // Standalone --type=renderer child with workDir must NOT count as running.
-    pids.add(spawnFakeDirect(env.fakeClaudeExe, ['--type=renderer', `--user-data-dir=${workDir}`], env));
+    spawnFakeDirect(env.fakeClaudeExe, ['--type=renderer', `--user-data-dir=${workDir}`], env);
     // A claude.exe outside WindowsApps (like Claude Code CLI) with otherDir must NOT count as running.
-    pids.add(spawnFakeDirect(cliExe, [`--user-data-dir=${otherDir}`], env));
+    spawnFakeDirect(cliExe, [`--user-data-dir=${otherDir}`], env);
 
     await waitUntil(() => listProcessesInDir(env.root).length >= 2, 'ignored processes started');
 
@@ -375,7 +349,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       await expect(app.page.locator('.card').nth(2).locator('.running')).toBeHidden();
     } finally {
       await app.close();
-      killTrackedAndProfilePids(pids, [workDir, otherDir]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -412,7 +386,6 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     setupAccountsConfig(env, [{ id: 'work', label: 'Work', profileDir: workDir }]);
     writeBehavior(workDir, 'mode=slow\ndelay_ms=800\n');
 
-    const openedPids = new Set<number>();
     const app = await launchTauriApp(env);
     try {
       // Trigger two simultaneous openAccount invokes before the first completes.
@@ -427,14 +400,13 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
 
       const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
       expect(mains).toHaveLength(1);
-      openedPids.add(mains[0]!.pid);
 
       const log = readLaunchLog(workDir);
       expect(log.filter((l) => l.startsWith('start '))).toHaveLength(1);
       expect(log.filter((l) => l.startsWith('relaunch '))).toHaveLength(0);
     } finally {
       await app.close();
-      killTrackedAndProfilePids(openedPids, [workDir]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -447,9 +419,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     const env = createIsolatedEnv('app-ci-main-');
     writeFakeClaudeConfig(env);
 
-    const pids = new Set<number>();
-    const mainPid = spawnFakeDirect(env.fakeClaudeExe, [], env);
-    pids.add(mainPid);
+    spawnFakeDirect(env.fakeClaudeExe, [], env);
 
     await waitUntil(() => {
       const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
@@ -466,7 +436,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       expect(await app.waitForExit(15_000)).toBe(0);
     } finally {
       await app.close();
-      killTrackedAndProfilePids(pids, [path.join(env.localAppData, 'Claude-Data', 'claude_teste')]);
+      killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);
       assertNothingChangedOutside(outside, env);
       env.cleanup();

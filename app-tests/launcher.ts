@@ -261,9 +261,7 @@ export function createIsolatedEnv(prefix = 'launcher-app-'): IsolatedEnv {
     cleanup() {
       // Safety net: ensure no fake process from inside this test's temp root was left behind.
       const leftover = listProcessesInDir(root);
-      for (const proc of leftover) {
-        killPidTree(proc.pid);
-      }
+      killFakeProcesses(root);
       for (let attempt = 0; attempt < 20; attempt++) {
         try {
           rmSync(root, { recursive: true, force: true });
@@ -315,6 +313,21 @@ export function listProcessesInDir(rootDir: string): FakeProcessInfo[] {
   return result;
 }
 
+/**
+ * Ends the processes running from inside `rootDir` (all of them, or only `onlyPid`). A PID remembered from earlier is
+ * never trusted alone: Windows reuses PIDs, so it could belong to another program (even the real Claude) by now. Never use `taskkill /T`:
+ * it follows parent PIDs, and the real Claude's parent (a launcher that already closed) has a PID that can be reused.
+ */
+export function killFakeProcesses(rootDir: string, onlyPid?: number): void {
+  const pids = listProcessesInDir(rootDir).map((p) => p.pid).filter((pid) => onlyPid === undefined || pid === onlyPid);
+  if (pids.length === 0) return;
+  try {
+    execFileSync('taskkill', ['/F', ...pids.flatMap((pid) => ['/PID', String(pid)])], { stdio: 'ignore', windowsHide: true });
+  } catch {
+    // Some may have exited on their own; waitForFakeProcessesGone checks the result.
+  }
+}
+
 export async function waitForFakeProcessesGone(rootDir: string, timeoutMs = 8_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -325,13 +338,6 @@ export async function waitForFakeProcessesGone(rootDir: string, timeoutMs = 8_00
   if (still.length > 0) {
     throw new Error(`Fake process(es) still running in temp dir: PIDs [${still.map((p) => p.pid).join(', ')}]`);
   }
-}
-
-export function readRecordedFakePid(profileDir: string): number | null {
-  const pidFile = path.join(profileDir, 'fake-claude.pid');
-  if (!existsSync(pidFile)) return null;
-  const parsed = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 /** Refuses to start the app unless config.json points claudeApp.exe to an existing fake Claude inside env.root. */
@@ -377,21 +383,6 @@ export async function getFreePort(): Promise<number> {
       server.close((err) => (err ? reject(err) : resolve(port)));
     });
   });
-}
-
-export function killPidTree(pid: number): void {
-  try {
-    execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-  } catch {
-    try {
-      process.kill(pid);
-    } catch {
-      // Process may have already exited.
-    }
-  }
 }
 
 function waitForExit(child: ChildProcess, timeoutMs = 10_000): Promise<number | null> {
@@ -548,7 +539,7 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
           // Ignore CDP close errors when shutting down the host process.
         }
         if (child.exitCode === null && child.signalCode === null) {
-          killPidTree(pid);
+          child.kill();
           await waitForExit(child);
         }
         clearPolicy();
@@ -560,7 +551,7 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
     } catch {
       // Ignore cleanup errors.
     }
-    killPidTree(pid);
+    child.kill();
     await waitForExit(child);
     clearPolicy();
     throw error;
@@ -591,7 +582,7 @@ export function spawnSecondInstance(
     child.stderr?.on('data', (chunk: Buffer) => { err += chunk.toString('utf8'); });
 
     const timer = setTimeout(() => {
-      if (child.pid) killPidTree(child.pid);
+      child.kill();
       reject(new Error(`Second instance did not exit within 10 s.\nstderr:\n${err}`));
     }, 10_000);
 
