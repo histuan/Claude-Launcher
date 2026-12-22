@@ -1,0 +1,5 @@
+{
+  "name": "reject-null",
+  "input": null,
+  "expectError": true
+}

@@ -1,0 +1,34 @@
+{
+  "name": "manifest-claude-app",
+  "input": {
+    "accounts": [],
+    "claudeApp": {
+      "exe": "C:\\Program Files\\WindowsApps\\Claude_5.1231.0.0_x64__pzs8sxrjxfjjc\\bin\\Claude.exe",
+      "family": ""
+    }
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": null,
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      }
+    ],
+    "claudeApp": {
+      "exe": "C:\\Program Files\\WindowsApps\\Claude_5.1231.0.0_x64__pzs8sxrjxfjjc\\bin\\Claude.exe",
+      "family": null
+    },
+    "windowsName": null,
+    "defaultProfile": null,
+    "knownUpdate": null,
+    "claudeCheck": null,
+    "lastSeenVersion": null
+  }
+}

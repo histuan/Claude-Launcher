@@ -1,0 +1,41 @@
+{
+  "name": "demo-accounts",
+  "input": {
+    "accounts": [
+      { "id": "main", "label": null, "profileDir": null },
+      { "id": "demo-work", "label": "Demo Work", "profileDir": "D:\\dw" },
+      { "id": "demo-college", "label": "Demo College", "profileDir": "D:\\dc" },
+      { "id": "real-work", "label": "Real Work", "profileDir": "D:\\rw" }
+    ]
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": null,
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "real-work",
+        "label": "Real Work",
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": "D:\\rw",
+        "signedIn": null
+      }
+    ],
+    "claudeApp": null,
+    "windowsName": null,
+    "defaultProfile": null,
+    "knownUpdate": null,
+    "claudeCheck": null,
+    "lastSeenVersion": null
+  }
+}

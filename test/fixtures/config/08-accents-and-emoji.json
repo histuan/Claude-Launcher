@@ -1,0 +1,59 @@
+{
+  "name": "accents-and-emoji",
+  "input": {
+    "version": 1,
+    "greetingName": "  José 🚀 Café  ",
+    "accounts": [
+      {
+        "id": "main",
+        "label": "Principal ✨",
+        "email": "jose@example.com",
+        "realName": "José Álvares",
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "studio-agil",
+        "label": "Estúdio Ágil 🎨",
+        "email": "studio@example.com",
+        "realName": "Élodie São Paulo",
+        "photo": null,
+        "profileDir": "C:\\Users\\JohnDoe\\ClaudeProfiles\\studio-agil",
+        "signedIn": true
+      }
+    ],
+    "windowsName": "Élodie",
+    "lastSeenVersion": " 1.0.5 "
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": "José 🚀 Café",
+    "accounts": [
+      {
+        "id": "main",
+        "label": "Principal ✨",
+        "email": "jose@example.com",
+        "realName": "José Álvares",
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "studio-agil",
+        "label": "Estúdio Ágil 🎨",
+        "email": "studio@example.com",
+        "realName": "Élodie São Paulo",
+        "photo": null,
+        "profileDir": "C:\\Users\\JohnDoe\\ClaudeProfiles\\studio-agil",
+        "signedIn": true
+      }
+    ],
+    "claudeApp": null,
+    "windowsName": "Élodie",
+    "defaultProfile": null,
+    "knownUpdate": null,
+    "claudeCheck": null,
+    "lastSeenVersion": "1.0.5"
+  }
+}

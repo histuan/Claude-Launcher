@@ -1,0 +1,31 @@
+{
+  "name": "invalid-claude-app",
+  "input": {
+    "accounts": [],
+    "claudeApp": {
+      "exe": "C:\\Temp\\Claude.exe",
+      "family": "Claude_fake"
+    }
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": null,
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      }
+    ],
+    "claudeApp": null,
+    "windowsName": null,
+    "defaultProfile": null,
+    "knownUpdate": null,
+    "claudeCheck": null,
+    "lastSeenVersion": null
+  }
+}

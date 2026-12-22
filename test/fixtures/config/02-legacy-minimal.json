@@ -1,0 +1,51 @@
+{
+  "name": "legacy-minimal",
+  "input": {
+    "version": 1,
+    "greetingName": "Jane",
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "profileDir": null
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "email": "jane@example.com",
+        "profileDir": "C:\\Users\\JaneDoe\\ClaudeProfiles\\work",
+        "cookiePending": true
+      }
+    ]
+  },
+  "expected": {
+    "version": 1,
+    "greetingName": "Jane",
+    "accounts": [
+      {
+        "id": "main",
+        "label": null,
+        "email": null,
+        "realName": null,
+        "photo": null,
+        "profileDir": null,
+        "signedIn": null
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "email": "jane@example.com",
+        "realName": null,
+        "photo": null,
+        "profileDir": "C:\\Users\\JaneDoe\\ClaudeProfiles\\work",
+        "signedIn": null
+      }
+    ],
+    "claudeApp": null,
+    "windowsName": null,
+    "defaultProfile": null,
+    "knownUpdate": null,
+    "claudeCheck": null,
+    "lastSeenVersion": null
+  }
+}

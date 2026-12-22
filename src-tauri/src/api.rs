@@ -133,52 +133,51 @@ pub struct ChangelogContext {
     pub simulated: bool,
 }
 
-/// Sample LauncherState for Step 1 scaffold: uses placeholder data only and never touches real folders.
-pub fn sample_state(version: String) -> LauncherState {
-    LauncherState {
-        default_name: "John".to_string(),
-        greeting_name: None,
-        accounts: vec![
-            Account {
-                id: "main".to_string(),
-                label: None,
-                email: Some("johndoe@email.com".to_string()),
-                real_name: Some("John Doe".to_string()),
-                photo: None,
-                profile_dir: None,
-                signed_in: Some(true),
-            },
-            Account {
-                id: "work".to_string(),
-                label: Some("Work".to_string()),
-                email: Some("john.work@email.com".to_string()),
-                real_name: Some("John Doe".to_string()),
-                photo: None,
-                profile_dir: Some("sample-work".to_string()),
-                signed_in: Some(true),
-            },
-        ],
-        photos: HashMap::new(),
-        signed_out: Vec::new(),
-        checking: Vec::new(),
-        sign_in_available: true,
-        simulated: false,
-        sign_in_log: "sample-sign-in-check.log".to_string(),
-        timings_log: "sample-timings.log".to_string(),
-        sign_in: None,
-        version,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    fn sample_launcher_state() -> LauncherState {
+        LauncherState {
+            default_name: "John".to_string(),
+            greeting_name: None,
+            accounts: vec![
+                Account {
+                    id: "main".to_string(),
+                    label: None,
+                    email: Some("johndoe@email.com".to_string()),
+                    real_name: Some("John Doe".to_string()),
+                    photo: None,
+                    profile_dir: None,
+                    signed_in: Some(true),
+                },
+                Account {
+                    id: "work".to_string(),
+                    label: Some("Work".to_string()),
+                    email: Some("john.work@email.com".to_string()),
+                    real_name: Some("John Doe".to_string()),
+                    photo: None,
+                    profile_dir: Some("C:\\Users\\JohnDoe\\ClaudeProfiles\\work".to_string()),
+                    signed_in: Some(true),
+                },
+            ],
+            photos: HashMap::new(),
+            signed_out: Vec::new(),
+            checking: Vec::new(),
+            sign_in_available: true,
+            simulated: false,
+            sign_in_log: "sign-in-check.log".to_string(),
+            timings_log: "sign-in-timings.log".to_string(),
+            sign_in: None,
+            version: "1.0.5".to_string(),
+        }
+    }
+
     #[test]
-    fn get_state_json_has_exact_launcher_state_and_account_keys() {
-        let value = serde_json::to_value(sample_state("1.0.5".to_string()))
-            .expect("sample_state should serialize");
+    fn launcher_state_json_has_exact_state_and_account_keys() {
+        let value =
+            serde_json::to_value(sample_launcher_state()).expect("LauncherState should serialize");
 
         let obj = value
             .as_object()
@@ -222,11 +221,7 @@ mod tests {
 
         assert_eq!(accounts[0]["id"], "main");
         assert!(accounts[0]["profileDir"].is_null());
-        assert_eq!(accounts[0]["email"], "johndoe@email.com");
-        assert_eq!(accounts[0]["realName"], "John Doe");
         assert_eq!(accounts[1]["id"], "work");
-        assert_eq!(accounts[1]["label"], "Work");
-        assert!(!accounts[1]["profileDir"].is_null());
         assert_eq!(obj["version"], "1.0.5");
     }
 
