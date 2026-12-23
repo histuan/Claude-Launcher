@@ -669,16 +669,18 @@ pub struct ConfigStore {
     file: PathBuf,
     photos_dir: PathBuf,
     current: Mutex<LauncherConfig>,
+    corrupt_backup: Mutex<Option<PathBuf>>,
 }
 
 impl ConfigStore {
     /// Loads `config.json` from `data_dir`.
     /// - Missing file: writes and returns `default_config()`.
-    /// - Unreadable JSON/UTF-8 or invalid config shape: renames to `config.json.corrupt-<ms>` and writes `default_config()`.
+    /// - Unreadable JSON/UTF-8 or invalid config shape: renames to `config.json.corrupt-<ms>`, records the backup path, and writes `default_config()`.
     /// - Any other I/O error (access denied, file in use, etc.): returns Err without writing anything.
     pub fn load(data_dir: PathBuf) -> Result<Self, StoreError> {
         let file = data_dir.join("config.json");
         let photos_dir = data_dir.join("photos");
+        let mut corrupt_backup: Option<PathBuf> = None;
 
         let cfg = match fs::read(&file) {
             Ok(bytes) => {
@@ -693,6 +695,7 @@ impl ConfigStore {
                         fs::rename(&file, &backup)?;
                         let fresh = default_config();
                         write_config_atomic(&file, &fresh)?;
+                        corrupt_backup = Some(backup);
                         fresh
                     }
                 }
@@ -710,7 +713,20 @@ impl ConfigStore {
             file,
             photos_dir,
             current: Mutex::new(cfg),
+            corrupt_backup: Mutex::new(corrupt_backup),
         })
+    }
+
+    /// Returns the backup path once if startup recovered from a damaged config file.
+    pub fn take_corrupt_backup(&self) -> Option<PathBuf> {
+        self.corrupt_backup
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     pub fn current(&self) -> LauncherConfig {
@@ -813,6 +829,11 @@ mod tests {
             "crate::window",
             "crate::stubs",
             "crate::dwm",
+            "crate::memories",
+            "crate::diagnostics",
+            "crate::sign_in",
+            "crate::clipboard",
+            "crate::text",
         ] {
             assert!(
                 !code.contains(forbidden),
@@ -1279,6 +1300,76 @@ mod tests {
         assert_eq!(
             parsed.accounts[1].profile_dir.as_deref(),
             Some(r"C:\ud83d\ClaudeProfiles\work")
+        );
+    }
+
+    #[test]
+    fn corrupt_config_records_backup_path_once() {
+        let tmp = TempDir::new("corrupt-once");
+        fs::write(tmp.path().join("config.json"), "{ invalid json").expect("write corrupt");
+        let store = ConfigStore::load(tmp.path().to_path_buf()).expect("recover");
+
+        let backup = store
+            .take_corrupt_backup()
+            .expect("corrupt backup path must be recorded");
+        assert!(backup.exists(), "backup file must exist on disk");
+        assert!(
+            backup
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("config.json.corrupt-"),
+            "unexpected backup name: {}",
+            backup.display()
+        );
+        assert_eq!(
+            store.take_corrupt_backup(),
+            None,
+            "corrupt notice path must only be returned once"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn exclusively_locked_config_fails_load_without_overwriting() {
+        use std::fs::OpenOptions;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let tmp = TempDir::new("locked");
+        let cfg_path = tmp.path().join("config.json");
+        let original = "{\n  \"version\": 1,\n  \"accounts\": [{ \"id\": \"main\", \"label\": \"Keep\", \"profileDir\": null }]\n}\n";
+        fs::write(&cfg_path, original).expect("write original config");
+
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&cfg_path)
+            .expect("lock config exclusively");
+
+        let load_res = ConfigStore::load(tmp.path().to_path_buf());
+        assert!(
+            load_res.is_err(),
+            "loading an exclusively locked config.json must fail"
+        );
+        drop(lock);
+
+        assert_eq!(
+            fs::read_to_string(&cfg_path).expect("read after unlock"),
+            original,
+            "locked config.json must not be overwritten"
+        );
+        let has_backup = fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("config.json.corrupt-")
+            });
+        assert!(
+            !has_backup,
+            "locked config must not produce a .corrupt-* backup"
         );
     }
 }

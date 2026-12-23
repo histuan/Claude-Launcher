@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { LauncherApi, SignInStatus, UpdateStatus } from '../src/core/api.js';
-import { createTauriBridge, type ChangelogContext, type TauriEvent, type TauriGlobal } from '../src/renderer/tauriBridge.js';
+import {
+  createTauriBridge, installBrowserGuards, type ChangelogContext, type DiagnosticsContext, type TauriEvent, type TauriGlobal,
+} from '../src/renderer/tauriBridge.js';
 
 interface InvokeCall {
   cmd: string;
@@ -59,6 +61,24 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     invokeResult: (cmd) => {
       if (cmd === 'get_changelog_context') {
         return { text: '', version: '1.0.5', lastSeenVersion: null, updated: false, simulated: false } satisfies ChangelogContext;
+      }
+      if (cmd === 'get_diagnostics_context') {
+        return {
+          launcherVersion: '1.0.5',
+          foundClaudeExe: null,
+          windowsVersion: 'Windows 11 Pro 10.0.26100',
+          accounts: [{ label: null, state: 'unknown', running: false }],
+          paths: { claudeExe: null, mainProfile: null, extraProfiles: 'C:\\Users\\johnd\\ClaudeProfiles', log: 'sign-in-timings.log' },
+          log: '',
+          env: {},
+          personal: [],
+          claudeCheck: null,
+          detectionUnsure: false,
+          simulated: false,
+        } satisfies DiagnosticsContext;
+      }
+      if (cmd === 'write_diagnostics_clipboard') {
+        return true;
       }
       return undefined;
     },
@@ -129,7 +149,8 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     { cmd: 'get_changelog_context', args: undefined },
     { cmd: 'whats_new_seen', args: undefined },
     { cmd: 'open_repo', args: undefined },
-    { cmd: 'copy_diagnostics', args: undefined },
+    { cmd: 'get_diagnostics_context', args: undefined },
+    { cmd: 'write_diagnostics_clipboard', args: calls.find((c) => c.cmd === 'write_diagnostics_clipboard')!.args },
     { cmd: 'update_later', args: undefined },
     { cmd: 'update_show', args: undefined },
     { cmd: 'update_install', args: undefined },
@@ -242,6 +263,103 @@ test('history and whatsNew parse the changelog returned by get_changelog_context
 
   ctx = { ...ctx, lastSeenVersion: '1.0.4', updated: true, simulated: true };
   assert.deepEqual(await api.whatsNew(), []);
+});
+
+test('copyDiagnostics formats and redacts diagnostics in TypeScript and sends only the report text to Rust', async () => {
+  let writtenText = '';
+  const diagCtx: DiagnosticsContext = {
+    launcherVersion: '1.0.5',
+    foundClaudeExe: 'C:\\Program Files\\WindowsApps\\Claude_9.9.9.0_x64__teste\\app\\Claude.exe',
+    windowsVersion: 'Windows 11 Home Single Language 10.0.26300',
+    accounts: [
+      { label: null, state: 'unknown', running: false },
+      { label: 'Work', state: 'signedIn', running: true },
+      { label: 'johndoe@example.com', state: 'signedOut', running: false },
+    ],
+    paths: {
+      claudeExe: 'C:\\Program Files\\WindowsApps\\Claude_9.9.9.0_x64__teste\\app\\Claude.exe',
+      mainProfile: 'C:\\Users\\johnd\\AppData\\Local\\Claude-Data\\claude_abc',
+      extraProfiles: 'C:\\Users\\johnd\\ClaudeProfiles',
+      log: 'C:\\Users\\johnd\\AppData\\Roaming\\claude-launcher-tauri-dev\\sign-in-timings.log',
+    },
+    log: '2026-12-22T12:00:00.000Z  startup: cards shown: 200 ms for John Doe (johndoe@example.com) in C:\\Users\\johnd\\ClaudeProfiles\\work',
+    env: {
+      LOCALAPPDATA: 'C:\\Users\\johnd\\AppData\\Local',
+      APPDATA: 'C:\\Users\\johnd\\AppData\\Roaming',
+      USERPROFILE: 'C:\\Users\\johnd',
+      USERNAME: 'johnd',
+    },
+    personal: ['Jo', 'Johnny Windows', 'johndoe@example.com', 'John Doe'],
+    claudeCheck: null,
+    detectionUnsure: false,
+    simulated: false,
+  };
+
+  const { tauri } = makeFakeTauri({
+    invokeResult: (cmd, args) => {
+      if (cmd === 'get_diagnostics_context') return diagCtx;
+      if (cmd === 'write_diagnostics_clipboard') {
+        writtenText = String(args?.text ?? '');
+        return true;
+      }
+      return undefined;
+    },
+  });
+  const api = createTauriBridge(tauri, () => new Date('2026-12-22T12:05:00.000Z'));
+  const ok = await api.copyDiagnostics();
+
+  assert.equal(ok, true);
+  assert.match(writtenText, /Created: 2026-12-22T12:05:00\.000Z/);
+  assert.match(writtenText, /Launcher: 1\.0\.5/);
+  assert.match(writtenText, /Claude: 9\.9\.9\.0/);
+  assert.match(writtenText, /Windows: Windows 11 Home Single Language 10\.0\.26300/);
+  assert.match(writtenText, /- Main: unknown\n- Work: signed in, running\n- <e-mail>: not signed in/);
+  assert.match(writtenText, /Main profile: %LOCALAPPDATA%\\Claude-Data\\claude_abc/);
+  assert.match(writtenText, /Other profiles: %USERPROFILE%\\ClaudeProfiles/);
+  assert.match(writtenText, /Log: %APPDATA%\\claude-launcher-tauri-dev\\sign-in-timings\.log/);
+  for (const secret of ['johndoe@example.com', 'John Doe', 'johnd']) {
+    assert.ok(!writtenText.toLowerCase().includes(secret.toLowerCase()), `report leaked ${secret}`);
+  }
+
+  // Returns false when IPC fails.
+  const failing = createTauriBridge(makeFakeTauri({
+    invokeResult: () => { throw new Error('clipboard busy'); },
+  }).tauri);
+  assert.equal(await failing.copyDiagnostics(), false);
+});
+
+test('installBrowserGuards blocks browser menu, reload/find/print hotkeys and Ctrl+wheel while allowing editing keys', () => {
+  type EventLike = { preventDefault(): void; key?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean };
+  const listeners = new Map<string, (event: EventLike) => void>();
+  installBrowserGuards({
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    },
+  });
+
+  const dispatch = (type: string, props: Omit<EventLike, 'preventDefault'> = {}): boolean => {
+    const handler = listeners.get(type);
+    assert.ok(handler, `expected ${type} listener`);
+    let prevented = false;
+    handler({ ...props, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+
+  assert.equal(dispatch('contextmenu'), true);
+  assert.equal(dispatch('keydown', { key: 'F5' }), true);
+  assert.equal(dispatch('keydown', { key: 'F3' }), true);
+  assert.equal(dispatch('keydown', { key: 'r', ctrlKey: true }), true);
+  assert.equal(dispatch('keydown', { key: 'R', ctrlKey: true }), true);
+  assert.equal(dispatch('keydown', { key: 'p', ctrlKey: true }), true);
+  assert.equal(dispatch('keydown', { key: 'f', ctrlKey: true }), true);
+  assert.equal(dispatch('wheel', { ctrlKey: true }), true);
+
+  // Standard editing shortcuts and plain scroll must remain untouched.
+  for (const key of ['c', 'v', 'x', 'z', 'y', 'a']) {
+    assert.equal(dispatch('keydown', { key, ctrlKey: true }), false, `Ctrl+${key} must not be blocked`);
+  }
+  assert.equal(dispatch('keydown', { key: 'r' }), false);
+  assert.equal(dispatch('wheel', { ctrlKey: false }), false);
 });
 
 test('commands invoked by tauriBridge.ts match tauri::generate_handler! in src-tauri exactly', () => {

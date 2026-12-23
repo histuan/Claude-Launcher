@@ -32,6 +32,8 @@ test('build-web assembles out/web with minimal core modules, bridge before app.j
 
     const coreFiles = readdirSync(path.join(outWeb, 'core')).sort();
     assert.ok(coreFiles.includes('changelog.js'), 'changelog.js reachable from tauriBridge.js');
+    assert.ok(coreFiles.includes('diagnostics.js'), 'diagnostics.js reachable from tauriBridge.js');
+    assert.ok(coreFiles.includes('signIn.js'), 'signIn.js reachable from tauriBridge.js');
     assert.ok(coreFiles.includes('version.js'), 'version.js reachable from changelog.js');
     assert.ok(coreFiles.includes('memories.js'), 'memories.js reachable from app.js');
     assert.ok(!coreFiles.includes('config.js'), 'Node-only core/config.js must not be copied to web output');

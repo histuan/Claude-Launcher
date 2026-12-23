@@ -158,8 +158,8 @@ mod win {
 
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, HANDLE,
-        HWND, INVALID_HANDLE_VALUE, LPARAM, STILL_ACTIVE, WAIT_OBJECT_0,
+        CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, HANDLE, HWND, INVALID_HANDLE_VALUE,
+        LPARAM, STILL_ACTIVE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -377,12 +377,7 @@ mod win {
 
             if pid != 0 && candidate_name {
                 let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-                if handle.is_null() {
-                    let err = unsafe { GetLastError() };
-                    if err != ERROR_INVALID_PARAMETER {
-                        // Cannot read even image path; cannot confirm it is Claude Desktop.
-                    }
-                } else {
+                if !handle.is_null() {
                     let _handle_guard = OwnedHandle(handle);
                     if let Some(exe_path) = query_full_image_name(handle) {
                         if is_desktop_exe(&exe_path, known_exe) {

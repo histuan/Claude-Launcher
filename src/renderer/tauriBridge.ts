@@ -3,7 +3,11 @@
 import type {
   ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, UpdateStatus,
 } from '../core/api.js';
+import type { ClaudeCheck } from '../core/config.js';
 import { parseChangelog, whatsNewToShow } from '../core/changelog.js';
+import { buildDiagnostics, type DiagnosticsAccount, type DiagnosticsInput } from '../core/diagnostics.js';
+import { claudeVersion } from '../core/signIn.js';
+import { strings } from './strings.js';
 
 export interface TauriEvent<T = unknown> {
   payload: T;
@@ -26,6 +30,26 @@ export interface ChangelogContext {
   simulated: boolean;
 }
 
+export interface DiagnosticsAccountContext {
+  label: string | null;
+  state: DiagnosticsAccount['state'];
+  running: boolean;
+}
+
+export interface DiagnosticsContext {
+  launcherVersion: string;
+  foundClaudeExe: string | null;
+  windowsVersion: string;
+  accounts: DiagnosticsAccountContext[];
+  paths: DiagnosticsInput['paths'];
+  log: string;
+  env: DiagnosticsInput['env'];
+  personal: string[];
+  claudeCheck: ClaudeCheck | null;
+  detectionUnsure: boolean;
+  simulated: boolean;
+}
+
 declare global {
   interface Window {
     __TAURI__?: TauriGlobal;
@@ -33,7 +57,37 @@ declare global {
   }
 }
 
-export function createTauriBridge(tauri: TauriGlobal): LauncherApi {
+interface GuardEvent {
+  preventDefault(): void;
+  key?: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+}
+
+/**
+ * Disables browser-only UI in the Tauri webview: context menu, F5/F3, Ctrl+R, Ctrl+P, Ctrl+F and Ctrl+wheel zoom.
+ * Standard text editing keys (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+Z, Ctrl+Y, Ctrl+A) are never intercepted.
+ * Paired with `browserAcceleratorKeys: false` and `zoomHotkeysEnabled: false` in tauri.conf.json.
+ */
+export function installBrowserGuards(target: {
+  addEventListener(type: string, listener: (event: GuardEvent) => void, options?: { passive?: boolean }): void;
+}): void {
+  target.addEventListener('contextmenu', (e) => e.preventDefault());
+  target.addEventListener('keydown', (e) => {
+    const key = e.key ?? '';
+    const lower = key.toLowerCase();
+    const mod = e.ctrlKey === true || e.metaKey === true;
+    const isReload = key === 'F5' || (mod && !e.altKey && lower === 'r');
+    const isFindOrPrint = key === 'F3' || (mod && !e.altKey && (lower === 'p' || lower === 'f'));
+    if (isReload || isFindOrPrint) e.preventDefault();
+  });
+  target.addEventListener('wheel', (e) => {
+    if (e.ctrlKey === true) e.preventDefault();
+  }, { passive: false });
+}
+
+export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => new Date()): LauncherApi {
   const readyListeners: Promise<unknown>[] = [];
 
   function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -95,7 +149,32 @@ export function createTauriBridge(tauri: TauriGlobal): LauncherApi {
     },
     whatsNewSeen: () => invoke<void>('whats_new_seen'),
     openRepo: () => invoke<void>('open_repo'),
-    copyDiagnostics: () => invoke<boolean>('copy_diagnostics'),
+    async copyDiagnostics(): Promise<boolean> {
+      try {
+        const ctx = await invoke<DiagnosticsContext>('get_diagnostics_context');
+        const report = buildDiagnostics({
+          createdAt: now(),
+          launcherVersion: ctx.launcherVersion,
+          claudeVersion: ctx.foundClaudeExe ? claudeVersion(ctx.foundClaudeExe) : null,
+          windowsVersion: ctx.windowsVersion,
+          accounts: ctx.accounts.map((a) => ({
+            label: a.label ?? strings.mainAccount,
+            state: a.state,
+            running: a.running,
+          })),
+          paths: ctx.paths,
+          log: ctx.log,
+          env: ctx.env,
+          personal: ctx.personal,
+          claudeCheck: ctx.claudeCheck,
+          detectionUnsure: ctx.detectionUnsure,
+          simulated: ctx.simulated,
+        }, strings.diagnostics.report);
+        return await invoke<boolean>('write_diagnostics_clipboard', { text: report });
+      } catch {
+        return false;
+      }
+    },
     updates: {
       onStatus: (listener: (status: UpdateStatus) => void) => {
         listen<UpdateStatus>('launcher:update', listener);
@@ -110,5 +189,6 @@ export function createTauriBridge(tauri: TauriGlobal): LauncherApi {
 }
 
 if (typeof window !== 'undefined' && window.__TAURI__ && !window.launcher) {
+  installBrowserGuards(document);
   window.launcher = createTauriBridge(window.__TAURI__);
 }

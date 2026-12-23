@@ -1,27 +1,68 @@
-// Window lifecycle (cards_shown) and fixed external GitHub links.
+// Window creation, navigation lock, 5 s fallback visibility, single-instance reveal,
+// native Windows startup/corrupt notices, and fixed external GitHub links.
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, State};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, State, Url, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::accounts;
+use crate::accounts::{self, AccountsState};
+use crate::dwm;
+use crate::log::TimingsLog;
+use crate::store::ConfigStore;
+use crate::text;
 
 pub const REPO_URL: &str = "https://github.com/histuan/Claude-Launcher";
 pub const RELEASES_URL: &str = "https://github.com/histuan/Claude-Launcher/releases";
+pub const FALLBACK_SHOW_DELAY: Duration = Duration::from_secs(5);
 
 pub struct WindowState {
     started: Instant,
+    config_ms: OnceLock<u128>,
+    window_ms: OnceLock<u128>,
+    shown: AtomicBool,
     cards_shown_done: AtomicBool,
 }
 
 impl WindowState {
-    pub fn new() -> Self {
+    pub fn new(started: Instant) -> Self {
         Self {
-            started: Instant::now(),
+            started,
+            config_ms: OnceLock::new(),
+            window_ms: OnceLock::new(),
+            shown: AtomicBool::new(false),
             cards_shown_done: AtomicBool::new(false),
         }
     }
+
+    pub fn record_config_loaded(&self) {
+        let _ = self.config_ms.set(self.started.elapsed().as_millis());
+    }
+
+    pub fn record_window_created(&self) {
+        let _ = self.window_ms.set(self.started.elapsed().as_millis());
+    }
+
+    pub fn config_ms(&self) -> u128 {
+        *self.config_ms.get().unwrap_or(&0)
+    }
+
+    pub fn window_ms(&self) -> u128 {
+        *self.window_ms.get().unwrap_or(&0)
+    }
+}
+
+/// Only the bundled launcher page may load inside the main window.
+/// Blocks external URLs, other local paths, file:// drops, data:, javascript: and about:blank.
+pub fn is_allowed_navigation(url: &Url) -> bool {
+    let app_origin = (url.scheme() == "http"
+        && url.host_str() == Some("tauri.localhost")
+        && url.port().is_none())
+        || (url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none());
+    app_origin && url.path() == "/renderer/index.html"
 }
 
 pub fn release_page_url(releases_url: &str, version: &str) -> String {
@@ -48,13 +89,181 @@ pub fn release_page_url(releases_url: &str, version: &str) -> String {
     }
 }
 
-#[tauri::command]
-pub fn cards_shown(app: AppHandle, window: tauri::WebviewWindow, state: State<'_, WindowState>) {
-    if !state.cards_shown_done.swap(true, Ordering::SeqCst) {
+#[derive(Clone, Copy)]
+enum NoticeKind {
+    Warning,
+    Error,
+}
+
+#[cfg(target_os = "windows")]
+fn show_native_box(title: &str, body: &str, kind: NoticeKind) {
+    use std::ptr;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+    };
+
+    let wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_body: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
+    let icon = match kind {
+        NoticeKind::Warning => MB_ICONWARNING,
+        NoticeKind::Error => MB_ICONERROR,
+    };
+    unsafe {
+        // Passing NULL owner keeps the dialog independent so it never freezes the app window.
+        let _ = MessageBoxW(
+            ptr::null_mut(),
+            wide_body.as_ptr(),
+            wide_title.as_ptr(),
+            MB_OK | icon | MB_SETFOREGROUND,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_native_box(title: &str, body: &str, _kind: NoticeKind) {
+    eprintln!("{title}: {body}");
+}
+
+/// Blocking native error dialog shown when startup fails before the app window can open.
+pub fn show_startup_error_box(reason: &str) {
+    show_native_box(
+        text::STARTUP_FAILED_TITLE,
+        &text::startup_failed_body(reason),
+        NoticeKind::Error,
+    );
+}
+
+/// Shows the corrupt-config notice at most once, on a background thread so it never blocks the app window.
+fn maybe_show_corrupt_notice(app: &AppHandle) {
+    let Some(store) = app.try_state::<ConfigStore>() else {
+        return;
+    };
+    let Some(backup) = store.take_corrupt_backup() else {
+        return;
+    };
+    show_corrupt_notice_async(backup);
+}
+
+fn show_corrupt_notice_async(backup: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("corrupt-config-notice".to_string())
+        .spawn(move || {
+            show_native_box(
+                text::CORRUPT_CONFIG_TITLE,
+                &text::corrupt_config_body(&backup),
+                NoticeKind::Warning,
+            );
+        });
+}
+
+fn show_window_once(app: &AppHandle, window: &WebviewWindow) -> bool {
+    let state = app.state::<WindowState>();
+    let first_show = !state.shown.swap(true, Ordering::SeqCst);
+    if first_show {
         let _ = window.show();
         let _ = window.set_focus();
-        let elapsed = state.started.elapsed().as_millis();
-        eprintln!("startup: cards shown: {elapsed} ms");
+    }
+    maybe_show_corrupt_notice(app);
+    first_show
+}
+
+/// Builds the main window from tauri.conf.json with navigation/popup restrictions, DWM dark titlebar,
+/// and a 5-second fallback that guarantees the window becomes visible even if JavaScript never runs.
+pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
+    let win_cfg = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .ok_or_else(|| tauri::Error::WindowNotFound)?
+        .clone();
+
+    let win = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
+        .on_navigation(is_allowed_navigation)
+        .on_new_window(|_url, _features| NewWindowResponse::Deny)
+        .build()?;
+
+    dwm::style_titlebar(&win, true, (0x26, 0x26, 0x24), (0xF5, 0xF4, 0xEE));
+    app.state::<WindowState>().record_window_created();
+
+    let handle = app.handle().clone();
+    let _ = std::thread::Builder::new()
+        .name("window-show-fallback".to_string())
+        .spawn(move || {
+            std::thread::sleep(FALLBACK_SHOW_DELAY);
+            show_fallback_if_still_hidden(&handle);
+        });
+
+    Ok(win)
+}
+
+fn show_fallback_if_still_hidden(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    if show_window_once(app, &win) {
+        if let Some(log) = app.try_state::<TimingsLog>() {
+            log.write("window: shown by 5 s fallback (cards_shown did not arrive)");
+        }
+    }
+}
+
+/// Invoked by tauri-plugin-single-instance when a second launcher starts:
+/// restores if minimized, shows if hidden, and brings the existing window to the front.
+pub fn reveal_existing_window(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    if let Some(state) = app.try_state::<WindowState>() {
+        state.shown.store(true, Ordering::SeqCst);
+    }
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+
+    // tao caches WindowFlags::VISIBLE and skips ShowWindow when a window was hidden externally
+    // or before its async flag update lands. Calling Win32 directly guarantees the window appears.
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = win.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+        unsafe {
+            let h = hwnd.0 as _;
+            if IsIconic(h) != 0 {
+                let _ = ShowWindow(h, SW_RESTORE);
+            } else if IsWindowVisible(h) == 0 {
+                let _ = ShowWindow(h, SW_SHOW);
+            }
+            let _ = SetForegroundWindow(h);
+        }
+    }
+
+    maybe_show_corrupt_notice(app);
+}
+
+#[tauri::command]
+pub fn cards_shown(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, WindowState>,
+    accounts: State<'_, AccountsState>,
+    log: State<'_, TimingsLog>,
+) {
+    if !state.cards_shown_done.swap(true, Ordering::SeqCst) {
+        let _ = show_window_once(&app, &window);
+        let cards_ms = state.started.elapsed().as_millis();
+        let config_ms = state.config_ms();
+        let window_ms = state.window_ms();
+        let (first_state_ms, name_ms) = accounts.first_state_timing();
+        log.write(format!(
+            "startup: cards shown: {cards_ms} ms after the launcher started \
+(config {config_ms} ms, window {window_ms} ms, first state {first_state_ms} ms: \
+waited for the Windows name {name_ms} ms)"
+        ));
         accounts::refresh_windows_name_in_background(app);
     }
 }
@@ -92,5 +301,34 @@ mod tests {
         assert_eq!(release_page_url(RELEASES_URL, "1.0.5-beta"), RELEASES_URL);
         assert_eq!(release_page_url(RELEASES_URL, "../evil"), RELEASES_URL);
         assert_eq!(release_page_url(RELEASES_URL, ""), RELEASES_URL);
+    }
+
+    #[test]
+    fn allowed_navigation_permits_only_the_bundled_index_page() {
+        assert!(is_allowed_navigation(
+            &Url::parse("http://tauri.localhost/renderer/index.html").unwrap()
+        ));
+        assert!(is_allowed_navigation(
+            &Url::parse("tauri://localhost/renderer/index.html").unwrap()
+        ));
+
+        for blocked in [
+            "https://example.com/",
+            "http://example.com/renderer/index.html",
+            "https://tauri.localhost/renderer/index.html",
+            "http://tauri.localhost:8080/renderer/index.html",
+            "http://tauri.localhost/",
+            "http://tauri.localhost/renderer/other.html",
+            "file:///C:/Windows/win.ini",
+            "about:blank",
+            "data:text/html,<h1>hi</h1>",
+            "javascript:alert(1)",
+        ] {
+            let url = Url::parse(blocked).expect("valid test URL");
+            assert!(
+                !is_allowed_navigation(&url),
+                "navigation to {blocked} must be blocked"
+            );
+        }
     }
 }

@@ -1,13 +1,15 @@
 // Account state, Windows display name lookup, running accounts, launch and card editing commands.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::{Account, ActionError, ActionResult, LauncherState};
+use crate::claude::lookup::ClaudeSource;
 use crate::claude::{self, ClaudeLookup, ClaudeProcess, ProcessQueryError};
+use crate::log::TimingsLog;
 use crate::store::{self, ConfigStore, LauncherConfig};
 
 struct WindowsNameState {
@@ -17,10 +19,13 @@ struct WindowsNameState {
 }
 
 pub struct AccountsState {
+    started: Instant,
     photos: Mutex<HashMap<String, String>>,
     windows_name: Mutex<WindowsNameState>,
     last_running: Mutex<Vec<String>>,
     opening: Arc<AtomicBool>,
+    first_state_timing: OnceLock<(u128, u128)>,
+    first_process_query: AtomicBool,
 }
 
 struct OpeningGuard {
@@ -54,10 +59,11 @@ impl Drop for OpeningGuard {
 }
 
 impl AccountsState {
-    pub fn new(cfg: &LauncherConfig, photos_dir: &std::path::Path) -> Self {
+    pub fn new(cfg: &LauncherConfig, photos_dir: &std::path::Path, started: Instant) -> Self {
         let photos = store::load_all_photos(photos_dir, &cfg.accounts);
         let cached = cfg.windows_name.clone();
         Self {
+            started,
             photos: Mutex::new(photos),
             windows_name: Mutex::new(WindowsNameState {
                 stale: cached.is_some(),
@@ -65,11 +71,29 @@ impl AccountsState {
             }),
             last_running: Mutex::new(Vec::new()),
             opening: Arc::new(AtomicBool::new(false)),
+            first_state_timing: OnceLock::new(),
+            first_process_query: AtomicBool::new(false),
         }
     }
 
+    pub fn last_running(&self) -> Vec<String> {
+        self.last_running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn first_state_timing(&self) -> (u128, u128) {
+        *self.first_state_timing.get().unwrap_or(&(0, 0))
+    }
+
     /// Resolves currently running account ids. On query failure, keeps and returns the last good list.
-    fn resolve_running<F>(&self, accounts: &[Account], query: F) -> Vec<String>
+    fn resolve_running<F>(
+        &self,
+        accounts: &[Account],
+        log: Option<&TimingsLog>,
+        query: F,
+    ) -> Vec<String>
     where
         F: FnOnce() -> Result<Vec<ClaudeProcess>, ProcessQueryError>,
     {
@@ -82,6 +106,9 @@ impl AccountsState {
             }
             Err(err) => {
                 eprintln!("Process query failed: {err}");
+                if let Some(timings) = log {
+                    timings.write(format!("process query failed: {err}"));
+                }
                 self.last_running
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -111,7 +138,7 @@ impl AccountsState {
         fresh
     }
 
-    fn cached_windows_name(&self) -> Option<String> {
+    pub fn cached_windows_name(&self) -> Option<String> {
         self.windows_name
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -250,7 +277,14 @@ pub fn refresh_windows_name_in_background(app: AppHandle) {
     let Some(before) = before else { return };
 
     tauri::async_runtime::spawn_blocking(move || {
+        let t0 = Instant::now();
         let fresh = windows_display_name();
+        let elapsed = t0.elapsed().as_millis();
+        if let Some(log) = app.try_state::<TimingsLog>() {
+            log.write(format!(
+                "startup: background refresh of the cached Windows name: {elapsed} ms"
+            ));
+        }
         if fresh == before {
             return;
         }
@@ -307,6 +341,49 @@ fn apply_set_photo(
     }
 }
 
+fn log_claude_lookup(log: &TimingsLog, found: &ClaudeLookup, elapsed_ms: u128) {
+    if matches!(
+        found,
+        ClaudeLookup::Found {
+            source: ClaudeSource::Cache,
+            ..
+        }
+    ) {
+        return;
+    }
+    let how = match found {
+        ClaudeLookup::Found {
+            source: ClaudeSource::Lookup,
+            ..
+        } => "lookup".to_string(),
+        ClaudeLookup::Found {
+            source: ClaudeSource::OldInstall,
+            ..
+        } => "oldInstall".to_string(),
+        ClaudeLookup::Found {
+            source: ClaudeSource::Cache,
+            ..
+        } => unreachable!(),
+        ClaudeLookup::NotInstalled => "not installed".to_string(),
+        ClaudeLookup::Failed { reason } => format!("failed ({reason})"),
+    };
+    log.write(format!("find Claude.exe: {how}: {elapsed_ms} ms"));
+}
+
+/// Finds Claude.exe (cached when still on disk, else Appx lookup) and logs any non-cached lookup.
+pub fn find_claude_logged(store: &ConfigStore, log: &TimingsLog) -> ClaudeLookup {
+    let cfg = store.current();
+    let t0 = Instant::now();
+    let found = claude::find_claude_live(cfg.claude_app.as_ref(), |app| {
+        store
+            .update(|c| store::set_claude_app(c, app.clone()))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+    log_claude_lookup(log, &found, t0.elapsed().as_millis());
+    found
+}
+
 #[tauri::command(async)]
 pub fn get_state(
     app: AppHandle,
@@ -314,7 +391,12 @@ pub fn get_state(
     accounts: State<'_, AccountsState>,
 ) -> LauncherState {
     let cfg = store.current();
+    let name_t0 = Instant::now();
     let _ = accounts.current_or_lookup_windows_name(&store);
+    let name_ms = name_t0.elapsed().as_millis();
+    let _ = accounts
+        .first_state_timing
+        .set((accounts.started.elapsed().as_millis(), name_ms));
     build_state(&app, &store, &accounts, &cfg)
 }
 
@@ -446,10 +528,21 @@ where
 pub fn running_accounts(
     store: State<'_, ConfigStore>,
     accounts: State<'_, AccountsState>,
+    log: State<'_, TimingsLog>,
 ) -> Vec<String> {
     let cfg = store.current();
     let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
-    accounts.resolve_running(&cfg.accounts, || claude::query_claude_processes(known_exe))
+    let t0 = Instant::now();
+    let ids = accounts.resolve_running(&cfg.accounts, Some(&log), || {
+        claude::query_claude_processes(known_exe)
+    });
+    if !accounts.first_process_query.swap(true, Ordering::SeqCst) {
+        log.write(format!(
+            "startup: process query: {} ms",
+            t0.elapsed().as_millis()
+        ));
+    }
+    ids
 }
 
 #[tauri::command(async)]
@@ -457,6 +550,7 @@ pub fn open_account(
     app: AppHandle,
     store: State<'_, ConfigStore>,
     accounts: State<'_, AccountsState>,
+    log: State<'_, TimingsLog>,
     id: String,
 ) -> ActionResult {
     let cfg = store.current();
@@ -464,14 +558,7 @@ pub fn open_account(
         &accounts,
         &cfg,
         &id,
-        || {
-            claude::find_claude_live(cfg.claude_app.as_ref(), |found| {
-                store
-                    .update(|c| store::set_claude_app(c, found.clone()))
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
-            })
-        },
+        || find_claude_logged(&store, &log),
         |dir| {
             let user_profile = std::env::var("USERPROFILE").map_err(|_| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set")
@@ -578,7 +665,7 @@ mod tests {
         });
         fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
         let store = ConfigStore::load(dir.clone()).expect("load");
-        let accounts = AccountsState::new(&store.current(), store.photos_dir());
+        let accounts = AccountsState::new(&store.current(), store.photos_dir(), Instant::now());
 
         let result = apply_set_photo(&store, &accounts, "../escape", Some(png_data_url(128)));
         assert!(result.is_err(), "set_photo must reject ids containing ..");
@@ -593,7 +680,7 @@ mod tests {
     fn set_photo_saves_and_removes_and_preserves_memory_on_config_error() {
         let dir = temp_dir("photo-flow");
         let store = ConfigStore::load(dir.clone()).expect("load");
-        let accounts = AccountsState::new(&store.current(), store.photos_dir());
+        let accounts = AccountsState::new(&store.current(), store.photos_dir(), Instant::now());
         let data = png_data_url(256);
 
         let saved = apply_set_photo(&store, &accounts, "main", Some(data.clone())).expect("save");
@@ -640,9 +727,9 @@ mod tests {
         fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
         let store = ConfigStore::load(dir.clone()).expect("load");
         let cfg = store.current();
-        let accounts = AccountsState::new(&cfg, store.photos_dir());
+        let accounts = AccountsState::new(&cfg, store.photos_dir(), Instant::now());
 
-        let first = accounts.resolve_running(&cfg.accounts, || {
+        let first = accounts.resolve_running(&cfg.accounts, None, || {
             Ok(vec![ClaudeProcess {
                 pid: 42,
                 profile_dir: Some(r"C:\Users\John\ClaudeProfiles\work".to_string()),
@@ -652,13 +739,13 @@ mod tests {
         assert_eq!(first, vec!["work"]);
 
         // Query error keeps the last good list instead of inventing closed accounts.
-        let during_err = accounts.resolve_running(&cfg.accounts, || {
+        let during_err = accounts.resolve_running(&cfg.accounts, None, || {
             Err(ProcessQueryError::UnreadableCommandLine { pid: 42 })
         });
         assert_eq!(during_err, vec!["work"]);
 
         // A later clean empty result clears the running state.
-        let closed = accounts.resolve_running(&cfg.accounts, || Ok(Vec::new()));
+        let closed = accounts.resolve_running(&cfg.accounts, None, || Ok(Vec::new()));
         assert!(closed.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
@@ -682,7 +769,7 @@ mod tests {
         fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
         let store = ConfigStore::load(dir.clone()).expect("load");
         let cfg = store.current();
-        let accounts = Arc::new(AccountsState::new(&cfg, store.photos_dir()));
+        let accounts = Arc::new(AccountsState::new(&cfg, store.photos_dir(), Instant::now()));
 
         let found_exe = || ClaudeLookup::Found {
             app: CachedClaude {
@@ -845,6 +932,52 @@ mod tests {
         );
         assert!(!late_click.should_exit);
         assert_eq!(launches.load(Ordering::SeqCst), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn claude_lookup_logging_skips_cache_hits_and_logs_non_cache_outcomes() {
+        use crate::store::CachedClaude;
+
+        let dir = temp_dir("lookup-log");
+        let log = TimingsLog::new(dir.join("sign-in-timings.log"));
+        let app = CachedClaude {
+            exe: r"C:\Temp\WindowsApps\Claude_9.9.9.0_x64__teste\app\Claude.exe".to_string(),
+            family: None,
+        };
+
+        log_claude_lookup(
+            &log,
+            &ClaudeLookup::Found {
+                app: app.clone(),
+                source: ClaudeSource::Cache,
+            },
+            1,
+        );
+        log_claude_lookup(
+            &log,
+            &ClaudeLookup::Found {
+                app,
+                source: ClaudeSource::Lookup,
+            },
+            420,
+        );
+        log_claude_lookup(&log, &ClaudeLookup::NotInstalled, 310);
+        log_claude_lookup(
+            &log,
+            &ClaudeLookup::Failed {
+                reason: "timeout".to_string(),
+            },
+            15_000,
+        );
+
+        let content = log.read_text();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 3, "cache hit must not be logged: {content}");
+        assert!(lines[0].ends_with("  find Claude.exe: lookup: 420 ms"));
+        assert!(lines[1].ends_with("  find Claude.exe: not installed: 310 ms"));
+        assert!(lines[2].ends_with("  find Claude.exe: failed (timeout): 15000 ms"));
 
         let _ = fs::remove_dir_all(&dir);
     }

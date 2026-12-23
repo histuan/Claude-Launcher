@@ -304,6 +304,8 @@ mod tests {
                 "crate::memories",
                 "crate::diagnostics",
                 "crate::sign_in",
+                "crate::clipboard",
+                "crate::text",
             ] {
                 assert!(
                     !code.contains(forbidden),

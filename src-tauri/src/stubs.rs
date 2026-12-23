@@ -61,11 +61,6 @@ pub fn remove_account(
 }
 
 #[tauri::command]
-pub fn copy_diagnostics() -> bool {
-    false
-}
-
-#[tauri::command]
 pub fn update_later() {}
 
 #[tauri::command]

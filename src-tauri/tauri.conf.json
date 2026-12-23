@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Multi-Account Launcher for AI",
         "url": "renderer/index.html",
         "width": 900,
@@ -24,6 +25,8 @@
         "decorations": true,
         "visible": false,
         "dragDropEnabled": false,
+        "browserAcceleratorKeys": false,
+        "zoomHotkeysEnabled": false,
         "backgroundColor": "#262624"
       }
     ],
