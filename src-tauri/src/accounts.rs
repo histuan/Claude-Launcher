@@ -26,6 +26,7 @@ pub struct AccountsState {
     opening: Arc<AtomicBool>,
     first_state_timing: OnceLock<(u128, u128)>,
     first_process_query: AtomicBool,
+    process_query_failing: AtomicBool,
 }
 
 struct OpeningGuard {
@@ -73,6 +74,7 @@ impl AccountsState {
             opening: Arc::new(AtomicBool::new(false)),
             first_state_timing: OnceLock::new(),
             first_process_query: AtomicBool::new(false),
+            process_query_failing: AtomicBool::new(false),
         }
     }
 
@@ -99,6 +101,7 @@ impl AccountsState {
     {
         match query() {
             Ok(procs) => {
+                self.process_query_failing.store(false, Ordering::SeqCst);
                 let ids = claude::running_account_ids(accounts, &procs);
                 let mut guard = self.last_running.lock().unwrap_or_else(|e| e.into_inner());
                 *guard = ids.clone();
@@ -106,7 +109,10 @@ impl AccountsState {
             }
             Err(err) => {
                 eprintln!("Process query failed: {err}");
-                if let Some(timings) = log {
+                // The window asks every few seconds: log only the first failure in a row, or a lasting one
+                // would push every other line out of the 64 KB log.
+                let already_failing = self.process_query_failing.swap(true, Ordering::SeqCst);
+                if let (false, Some(timings)) = (already_failing, log) {
                     timings.write(format!("process query failed: {err}"));
                 }
                 self.last_running
@@ -932,6 +938,27 @@ mod tests {
         );
         assert!(!late_click.should_exit);
         assert_eq!(launches.load(Ordering::SeqCst), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lasting_process_query_failure_is_logged_once_until_it_works_again() {
+        let dir = temp_dir("query-fail-log");
+        let store = ConfigStore::load(dir.clone()).expect("load");
+        let cfg = store.current();
+        let accounts = AccountsState::new(&cfg, store.photos_dir(), Instant::now());
+        let log = TimingsLog::new(dir.join("sign-in-timings.log"));
+        let fail = || Err(ProcessQueryError::UnreadableCommandLine { pid: 42 });
+
+        for _ in 0..5 {
+            accounts.resolve_running(&cfg.accounts, Some(&log), fail);
+        }
+        assert_eq!(log.read_text().lines().count(), 1);
+
+        accounts.resolve_running(&cfg.accounts, Some(&log), || Ok(Vec::new()));
+        accounts.resolve_running(&cfg.accounts, Some(&log), fail);
+        assert_eq!(log.read_text().lines().count(), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

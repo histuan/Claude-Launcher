@@ -68,6 +68,21 @@ silent install and restart, while the launcher itself is **not running**. So the
 that lives through the install: the installer's own page (option A in `docs/ideas/update-progress.md`). A bar inside
 the launcher window would cover only the download.
 
+## Tauri build, step 4 of #83 (2026-12-22 and 2026-12-23)
+
+Release binary, 20 starts each, temporary folders and the stand-in Claude (`scripts/tauri-startup.ps1`). Medians, p90 in
+brackets, in ms.
+
+| Measurement | Electron 1.0.0 | Tauri, PC busy (12-22) | Tauri, PC idle (12-23) |
+|---|---|---|---|
+| Start → "cards shown" line seen in the log (outside clock) | 418 (510) | 626 (716) | **486 (530)** |
+| Start → cards shown (the launcher's own clock) | 342 (391) | 577 (672) | 455 (490) |
+| Process query after the cards | 908 (1139) | 15 (20) | 13 |
+
+Compare the outside clock: the two launchers start their own clocks at different moments. The Electron column is the
+installed 1.0.0 with its real config, polled every 25 ms (15 ms for Tauri), so the ~70 ms gap is approximate.
+Creating the WebView2 window takes ~350 ms of the Tauri start.
+
 ## Research questions (`docs/ideas/performance-and-size.md`, "Deep study")
 
 Code facts come from reading Claude's own `app.asar` and `ion-dist.asar` in place (read-only, nothing copied or

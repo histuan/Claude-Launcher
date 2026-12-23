@@ -315,7 +315,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
     const lockedApp = spawnRawTauriApp(env, { allowConfigOnlyWithoutFakeClaude: true });
     try {
       const dialog = await waitForNativeDialog(lockedApp.pid, 10_000);
-      expect(dialog.title).toBe('Multi-Account Launcher for Claude');
+      expect(dialog.title).toBe('Multi-Account Launcher for AI');
       expect(dialog.body).toContain('Could not start the launcher.');
       expect(dialog.body.length).toBeGreaterThan('Could not start the launcher.'.length + 5);
       closeNativeDialog(dialog.hwnd);
@@ -336,7 +336,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
     });
     try {
       const dialog = await waitForNativeDialog(noAppDataApp.pid, 10_000);
-      expect(dialog.title).toBe('Multi-Account Launcher for Claude');
+      expect(dialog.title).toBe('Multi-Account Launcher for AI');
       expect(dialog.body).toContain('Could not start the launcher.');
       expect(dialog.body).toContain('APPDATA');
       closeNativeDialog(dialog.hwnd);

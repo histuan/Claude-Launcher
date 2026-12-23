@@ -27,6 +27,7 @@
         "dragDropEnabled": false,
         "browserAcceleratorKeys": false,
         "zoomHotkeysEnabled": false,
+        "generalAutofillEnabled": false,
         "backgroundColor": "#262624"
       }
     ],

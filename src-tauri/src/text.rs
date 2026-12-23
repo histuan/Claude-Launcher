@@ -1,8 +1,8 @@
 // Pre-UI user-facing texts shown in native Windows dialogs before the webview is ready.
-// Kept in one place, in English, matching src/renderer/strings.ts.
+// Kept in one place, in English. APP_NAME matches the window title in tauri.conf.json (the name from 1.1.0 on).
 use std::path::Path;
 
-pub const APP_NAME: &str = "Multi-Account Launcher for Claude";
+pub const APP_NAME: &str = "Multi-Account Launcher for AI";
 pub const CORRUPT_CONFIG_TITLE: &str = "Your cards could not be read";
 pub const STARTUP_FAILED_TITLE: &str = APP_NAME;
 
