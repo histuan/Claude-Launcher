@@ -63,6 +63,14 @@ fn read_behavior(profile_dir: &Path) -> Behavior {
     }
 }
 
+/// Program this stand-in opens at start (`open=<exe>` in the behavior file), like Claude opening a link in the browser.
+fn read_program_to_open(profile_dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(profile_dir.join(BEHAVIOR_FILE)).ok()?;
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("open="))
+        .map(PathBuf::from)
+}
+
 fn append_log(profile_dir: &Path, line: &str) {
     if let Ok(mut file) = OpenOptions::new()
         .create(true)
@@ -266,6 +274,15 @@ mod win_impl {
         append_log(profile_dir, &format!("start pid={my_pid}"));
 
         let mut renderer_child = spawn_renderer_child(profile_dir);
+        if let Some(program) = read_program_to_open(profile_dir) {
+            let data = program.with_file_name("data");
+            let _ = Command::new(&program)
+                .arg(format!("--user-data-dir={}", data.display()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
 
         let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
         let class_name = to_wide("FakeClaudeMainWindow");

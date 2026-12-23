@@ -8,6 +8,7 @@
 //   NtQuerySystemInformation(SystemProcessInformation) without calling OpenProcess.
 // - Process termination verifies exe path, command line, creation time and parent PID while
 //   holding the process handle open, kills mains first then descendants, and waits on the handles.
+// - A program with its own window that was opened from Claude (a browser, an editor) is left running.
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
@@ -51,6 +52,8 @@ pub struct ProcessNode {
     pub command_line: Option<String>,
     /// True when a candidate Claude process in this session failed to open or inspect.
     pub unreadable_candidate: bool,
+    /// True when the process has a visible window of its own (filled only for close/remove).
+    pub has_window: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +241,8 @@ pub fn running_account_ids(accounts: &[Account], processes: &[ClaudeProcess]) ->
 ///   and every other Claude Desktop main process (along with its descendants).
 /// - Includes descendants in BFS order only when born on or after their parent (`child.created_at >= parent.created_at`,
 ///   rejecting any older process caused by PID reuse while allowing Windows's 15.6 ms system-clock tick).
+/// - Leaves out any other program that has a visible window, with its descendants: a link clicked in Claude can start
+///   the browser as Claude's child, and closing the account must not close the person's tabs.
 pub fn select_processes_to_close(
     processes: &[ProcessNode],
     profile_dir: Option<&str>,
@@ -354,6 +359,13 @@ pub fn select_processes_to_close(
             if protected.contains(&child.pid) || other_profile_mains.contains(&child.pid) {
                 continue;
             }
+            let is_claude = child
+                .exe
+                .as_deref()
+                .is_some_and(|exe| is_desktop_exe(exe, known_exe));
+            if child.has_window && !is_claude {
+                continue;
+            }
             if parent.created_at == 0
                 || child.created_at == 0
                 || child.created_at < parent.created_at
@@ -446,7 +458,7 @@ mod win {
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, FILETIME,
-        HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, STILL_ACTIVE, WAIT_OBJECT_0,
+        HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT, STILL_ACTIVE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcessId, GetExitCodeProcess, GetProcessTimes, OpenProcess,
@@ -454,8 +466,8 @@ mod win {
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, EnumWindows, GetWindow, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GW_OWNER, SW_RESTORE,
+        AllowSetForegroundWindow, EnumWindows, GetWindow, GetWindowRect, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GW_OWNER, SW_RESTORE,
     };
 
     use super::{
@@ -856,6 +868,34 @@ mod win {
         ctx.found
     }
 
+    unsafe extern "system" fn collect_windowed_pid_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let pids = &mut *(lparam as *mut HashSet<u32>);
+        let mut rect: RECT = std::mem::zeroed();
+        // Some background helpers keep a "visible" 0x0 window: that is not a window the person sees.
+        if IsWindowVisible(hwnd) != 0
+            && GetWindow(hwnd, GW_OWNER).is_null()
+            && GetWindowRect(hwnd, &mut rect) != 0
+            && rect.right > rect.left
+            && rect.bottom > rect.top
+        {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            pids.insert(pid);
+        }
+        1
+    }
+
+    fn pids_with_visible_window() -> HashSet<u32> {
+        let mut pids: HashSet<u32> = HashSet::new();
+        unsafe {
+            EnumWindows(
+                Some(collect_windowed_pid_cb),
+                &mut pids as *mut HashSet<u32> as LPARAM,
+            );
+        }
+        pids
+    }
+
     fn build_session_snapshot(
         known_exe: Option<&str>,
         strict: bool,
@@ -882,6 +922,7 @@ mod win {
                     exe: None,
                     command_line: None,
                     unreadable_candidate: false,
+                    has_window: false,
                 });
                 continue;
             }
@@ -903,6 +944,7 @@ mod win {
                         exe: None,
                         command_line: None,
                         unreadable_candidate: true,
+                        has_window: false,
                     });
                 }
                 continue;
@@ -923,6 +965,7 @@ mod win {
                         exe: None,
                         command_line: None,
                         unreadable_candidate: true,
+                        has_window: false,
                     });
                 }
                 continue;
@@ -949,6 +992,7 @@ mod win {
                         exe: None,
                         command_line: None,
                         unreadable_candidate: true,
+                        has_window: false,
                     });
                 }
                 continue;
@@ -966,6 +1010,7 @@ mod win {
                             exe: Some(exe_path),
                             command_line: Some(cmd),
                             unreadable_candidate: false,
+                            has_window: false,
                         });
                     }
                     CmdLineRead::ProcessExited => {}
@@ -979,6 +1024,7 @@ mod win {
                             exe: Some(exe_path),
                             command_line: None,
                             unreadable_candidate: false,
+                            has_window: false,
                         });
                     }
                 }
@@ -992,7 +1038,15 @@ mod win {
                     exe: Some(exe_path),
                     command_line: None,
                     unreadable_candidate: false,
+                    has_window: false,
                 });
+            }
+        }
+
+        if strict {
+            let windowed = pids_with_visible_window();
+            for node in &mut nodes {
+                node.has_window = windowed.contains(&node.pid);
             }
         }
 
@@ -1201,7 +1255,7 @@ mod win {
 
     /// Closes only the Claude Desktop main processes of `profile_dir` and their verified descendants,
     /// waiting on the open handles up to `timeout`.
-    /// Returns `Ok(true)` only when every verified target exited and a strict re-check confirms none remain.
+    /// Returns `Ok(true)` only when a strict re-check finds no main process of that profile.
     pub fn close_profile_with_timeout(
         profile_dir: Option<&str>,
         known_exe: Option<&str>,
@@ -1228,14 +1282,16 @@ mod win {
             // so holding handles prevents PID reuse and ensures grandchildren are not orphaned first.
             let mut verified_mains: Vec<OwnedHandle> = Vec::new();
             let mut verified_children: Vec<OwnedHandle> = Vec::new();
-            let mut unclosable_live = false;
+            // A helper that cannot be ended (e.g. started as administrator) does not keep the account open;
+            // if it still holds a file, Remove stops at the folder.
+            let mut unclosable_main = false;
 
             for mut target in plan.targets {
                 match inspect_target_identity(&mut target) {
                     InspectOutcome::Ready => {}
                     InspectOutcome::Exited | InspectOutcome::Changed => continue,
                     InspectOutcome::Unreadable => {
-                        unclosable_live = true;
+                        unclosable_main |= target.is_main;
                         continue;
                     }
                 }
@@ -1249,20 +1305,16 @@ mod win {
                     }
                     OpenTerminateOutcome::AlreadyExited | OpenTerminateOutcome::Changed => {}
                     OpenTerminateOutcome::Denied => {
-                        unclosable_live = true;
+                        unclosable_main |= target.is_main;
                     }
                 }
             }
 
             // Terminate mains first, then descendants.
-            let mut terminate_failed = false;
             for h in verified_mains.iter().chain(verified_children.iter()) {
-                if is_process_exited(h.0) {
-                    continue;
-                }
-                let ok = unsafe { TerminateProcess(h.0, 1) };
-                if ok == 0 && !is_process_exited(h.0) {
-                    terminate_failed = true;
+                if !is_process_exited(h.0) {
+                    // A refusal shows up below: the wait times out and the strict check decides.
+                    unsafe { TerminateProcess(h.0, 1) };
                 }
             }
 
@@ -1270,12 +1322,12 @@ mod win {
             all_handles.extend(verified_children);
 
             if !all_handles.is_empty() && !wait_for_handles(&all_handles, deadline) {
-                return Ok(false);
+                return Ok(!is_profile_running_strict(profile_dir, known_exe)?);
             }
             let terminated_any = !all_handles.is_empty();
             drop(all_handles);
 
-            if unclosable_live || terminate_failed {
+            if unclosable_main {
                 return Ok(false);
             }
 
@@ -1414,6 +1466,7 @@ mod tests {
             exe: exe.map(str::to_string),
             command_line: cmd.map(str::to_string),
             unreadable_candidate: false,
+            has_window: false,
         }
     }
 
@@ -1902,6 +1955,39 @@ mod tests {
     }
 
     #[test]
+    fn select_close_leaves_windowed_programs_opened_from_claude_alone() {
+        let work = format!("\"{APP}\" --user-data-dir={WORK}");
+        let windowed = |n: ProcessNode| ProcessNode {
+            has_window: true,
+            ..n
+        };
+        let procs = vec![
+            windowed(node(200, 10, 1, 1000, "Claude.exe", Some(APP), Some(&work))),
+            // A second window process of Claude itself is still Claude.
+            windowed(node(
+                201,
+                200,
+                1,
+                1010,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("{work} --type=renderer")),
+            )),
+            // Browser started by a clicked link: it and its own children stay.
+            windowed(node(210, 200, 1, 1100, "chrome.exe", None, None)),
+            node(211, 210, 1, 1110, "chrome.exe", None, None),
+            // MCP server without a window: closed with the account.
+            node(220, 200, 1, 1200, "node.exe", None, None),
+            node(900, 50, 1, 2000, "multi-account-launcher.exe", None, None),
+        ];
+        let plan = select_processes_to_close(&procs, Some(WORK), None, 900, 1).expect("ok");
+        assert_eq!(
+            plan.targets.iter().map(|t| t.pid).collect::<Vec<_>>(),
+            vec![200, 201, 220]
+        );
+    }
+
+    #[test]
     fn select_close_errors_on_unreadable_claude_in_same_session_but_ignores_other_sessions() {
         // Unreadable claude.exe in ANOTHER Windows session (session 2 != our session 1) must be ignored.
         let other_session_unreadable = ProcessNode {
@@ -1913,6 +1999,7 @@ mod tests {
             exe: None,
             command_line: None,
             unreadable_candidate: true,
+            has_window: false,
         };
         let work_main = node(
             200,

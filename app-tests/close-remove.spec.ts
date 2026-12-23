@@ -1,7 +1,7 @@
 // End-to-end tests for Step 5a (#83): Close this account, Remove and Close and remove in the real Tauri app.
 // Safety rule: never clicks or asserts Main on a developer PC (real Claude Desktop may be open); Main runs only in CI.
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { LauncherApi } from '../src/core/api.js';
@@ -206,6 +206,49 @@ test.describe('Real Tauri app: Close this account and Remove (Step 5a)', () => {
         expect(log).not.toContain(forbidden);
       }
       expect(errors).toEqual([]);
+    } finally {
+      await app.close();
+      killFakeProcesses(env.root);
+      await waitForFakeProcessesGone(env.root);
+      assertNothingChangedOutside(outside, env);
+      env.cleanup();
+    }
+  });
+
+  test('closing an account leaves alone a program with its own window that was opened from Claude', async () => {
+    const outside = captureOutsideSnapshots();
+    const env = createIsolatedEnv('app-close-browser-');
+    const workDir = path.join(env.profilesDir, 'work');
+    setupAccountsConfig(env, [{ id: 'work', label: 'Work', profileDir: workDir }]);
+
+    // A windowed program outside Claude's folder, started by the stand-in Claude itself (its child process).
+    const browserExe = path.join(env.root, 'Browser', 'fake-browser.exe');
+    mkdirSync(path.dirname(browserExe), { recursive: true });
+    copyFileSync(env.fakeClaudeExe, browserExe);
+    mkdirSync(workDir, { recursive: true });
+    writeFileSync(path.join(workDir, 'fake-claude.behavior'), `mode=normal\nopen=${browserExe}\n`, 'utf8');
+    const browserProcs = (): FakeProcessInfo[] => listProcessesInDir(env.root)
+      .filter((p) => path.basename(p.exe).toLowerCase() === 'fake-browser.exe');
+
+    spawnFakeDirect(env.fakeClaudeExe, [`--user-data-dir=${workDir}`], env);
+    await waitUntil(() => {
+      const w = procsForProfile(listProcessesInDir(env.root), workDir);
+      const b = browserProcs();
+      return w.mains.length === 1 && w.mcps.length === 1 && b.length === 2 && b.some((p) => p.hasWindow);
+    }, 'work, its MCP grandchild and the program it opened are running');
+    const browserPids = browserProcs().map((p) => p.pid).sort();
+
+    const app = await launchTauriApp(env);
+    try {
+      const res = await app.page.evaluate(
+        () => (window as unknown as { launcher: LauncherApi }).launcher.closeAccount('work'),
+      );
+      expect(res.error).toBeNull();
+      const after = procsForProfile(listProcessesInDir(env.root), workDir);
+      expect(after.mains).toHaveLength(0);
+      expect(after.renderers).toHaveLength(0);
+      expect(after.mcps).toHaveLength(0);
+      expect(browserProcs().map((p) => p.pid).sort()).toEqual(browserPids);
     } finally {
       await app.close();
       killFakeProcesses(env.root);

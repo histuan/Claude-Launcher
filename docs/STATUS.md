@@ -23,7 +23,8 @@ Step 5a moved `close_account` and `remove_account` out of `stubs.rs` into `accou
 sharing the action lock with `open_account` and logging id, outcome and duration), replaced `taskkill /T /F` with
 Windows API process-tree closing in `claude/processes.rs` (session filtering via `NtQuerySystemInformation`, strict
 errors on unreadable same-session `claude.exe`, pure target selection protecting the launcher, its ancestors and other
-profiles, handle-open verification and handle waits up to 10 s), added junction-safe, read-only and long-path folder
+profiles, handle-open verification and handle waits up to 10 s; programs with their own window that were opened from
+Claude, like the browser, stay open), added junction-safe, read-only and long-path folder
 deletion in `claude/mod.rs` plus `remove_account` in `store.rs`, added the `fake-mcp-server` grandchild binary in
 `tools/fake-claude/`, and verified everything in `app-tests/close-remove.spec.ts`.
 Until step 10, the Tauri build writes

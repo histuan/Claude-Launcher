@@ -535,7 +535,7 @@ if ($App) {
           try {
             $env:TAURI_APP_EXE = $appExe
             if (Test-Path -LiteralPath $fakeExe) { $env:FAKE_CLAUDE_EXE = $fakeExe }
-            $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 420
+            $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 720
           } finally {
             $env:FAKE_CLAUDE_EXE = $prevFakeExe
           }
