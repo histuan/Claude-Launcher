@@ -21,6 +21,8 @@ test('Tauri bridge module graph (out/src/renderer/tauriBridge.js) has zero Node 
   const { visited, violations } = walkModuleGraph(entry);
   assert.ok(visited.length >= 3, `expected to walk the Tauri bridge graph, only visited ${visited.length} files`);
   assert.ok(visited.some((f) => f.endsWith(path.join('core', 'changelog.js'))), 'expected core/changelog.js in graph');
+  assert.ok(visited.some((f) => f.endsWith(path.join('core', 'diagnostics.js'))), 'expected core/diagnostics.js in graph');
+  assert.ok(visited.some((f) => f.endsWith(path.join('core', 'signIn.js'))), 'expected core/signIn.js in graph');
   assert.ok(visited.some((f) => f.endsWith(path.join('core', 'version.js'))), 'expected core/version.js in graph');
   assert.deepEqual(violations, []);
 });

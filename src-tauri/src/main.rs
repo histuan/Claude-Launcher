@@ -3,43 +3,71 @@
 mod accounts;
 mod api;
 mod claude;
+mod clipboard;
+mod diagnostics;
 mod dwm;
+mod log;
 mod store;
 mod stubs;
+mod text;
 mod updates;
 mod window;
 
-use tauri::Manager;
+use std::time::Instant;
+
+use tauri::{Manager, RunEvent};
+
+fn startup_error_reason(err: &tauri::Error) -> String {
+    match err {
+        tauri::Error::Setup(inner) => inner.to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Result<(), String> {
+    let data_dir = store::data_dir().map_err(|e| e.to_string())?;
+    let config_store = store::ConfigStore::load(data_dir).map_err(|e| e.to_string())?;
+    let timings_log = log::TimingsLog::new(config_store.data_dir().join("sign-in-timings.log"));
+    app.state::<window::WindowState>().record_config_loaded();
+
+    let version = app.package_info().version.to_string();
+    updates::record_fresh_install_version(&config_store, &version, updated_flag);
+    let accounts_state =
+        accounts::AccountsState::new(&config_store.current(), config_store.photos_dir(), started);
+
+    app.manage(config_store);
+    app.manage(timings_log);
+    app.manage(accounts_state);
+
+    window::create_main_window(app).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn fail_startup(reason: &str) -> ! {
+    eprintln!("Multi-Account Launcher failed to start: {reason}");
+    window::show_startup_error_box(reason);
+    std::process::exit(1);
+}
 
 fn main() {
+    let started = Instant::now();
     let updates_state = updates::UpdatesState::from_args();
     let updated_flag = updates_state.updated;
 
-    let result = tauri::Builder::default()
+    let built = tauri::Builder::default()
         // single-instance MUST be registered first, before reading config or markers.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
-            }
+            window::reveal_existing_window(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(updates_state)
-        .manage(window::WindowState::new())
+        .manage(window::WindowState::new(started))
         .setup(move |app| {
-            let data_dir = store::data_dir()?;
-            let config_store = store::ConfigStore::load(data_dir)?;
-            let version = app.package_info().version.to_string();
-            updates::record_fresh_install_version(&config_store, &version, updated_flag);
-            let accounts_state =
-                accounts::AccountsState::new(&config_store.current(), config_store.photos_dir());
-
-            app.manage(config_store);
-            app.manage(accounts_state);
-
-            if let Some(win) = app.get_webview_window("main") {
-                dwm::style_titlebar(&win, true, (0x26, 0x26, 0x24), (0xF5, 0xF4, 0xEE));
+            // Tauri panics if setup() returns Err inside the Windows Ready handler; handle startup
+            // failures here so the user always sees a native error dialog and gets exit code 1.
+            if let Err(reason) = init_app(app, started, updated_flag) {
+                app.cleanup_before_exit();
+                fail_startup(&reason);
             }
             Ok(())
         })
@@ -51,6 +79,8 @@ fn main() {
             accounts::set_photo,
             accounts::open_account,
             accounts::running_accounts,
+            diagnostics::get_diagnostics_context,
+            diagnostics::write_diagnostics_clipboard,
             updates::get_changelog_context,
             updates::whats_new_seen,
             window::cards_shown,
@@ -63,7 +93,6 @@ fn main() {
             stubs::finish_sign_in,
             stubs::wait_longer_sign_in,
             stubs::remove_account,
-            stubs::copy_diagnostics,
             stubs::update_later,
             stubs::update_show,
             stubs::update_install,
@@ -78,10 +107,21 @@ fn main() {
             stubs::memories_finish,
             stubs::memories_cancel,
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
 
-    if let Err(err) = result {
-        eprintln!("Multi-Account Launcher failed to start: {err}");
-        std::process::exit(1);
+    match built {
+        Ok(app) => {
+            app.run(|app_handle, event| {
+                if matches!(event, RunEvent::Exit) {
+                    if let Some(timings) = app_handle.try_state::<log::TimingsLog>() {
+                        timings.flush();
+                    }
+                }
+            });
+        }
+        Err(err) => {
+            let reason = startup_error_reason(&err);
+            fail_startup(&reason);
+        }
     }
 }
