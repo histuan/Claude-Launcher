@@ -6,9 +6,9 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { LauncherApi } from '../src/core/api.js';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, killFakeProcesses,
-  launchTauriApp, listProcessesInDir, waitForFakeProcessesGone, writeFakeClaudeConfig,
-  type IsolatedEnv,
+  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, isFakeClaudeMain,
+  killFakeProcesses, launchTauriApp, listProcessesInDir, waitForFakeProcessesGone,
+  writeFakeClaudeConfig, type IsolatedEnv,
 } from './launcher.js';
 
 interface ExtraAccount {
@@ -119,7 +119,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       expect(exitCode).toBe(0);
 
       const procs = listProcessesInDir(env.root);
-      const mains = procs.filter((p) => !p.commandLine.includes('--type='));
+      const mains = procs.filter(isFakeClaudeMain);
       const children = procs.filter((p) => p.commandLine.includes('--type='));
       expect(mains).toHaveLength(1);
       expect(mains[0]!.hasWindow).toBe(true);
@@ -157,7 +157,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
 
       expect(exitCode).toBe(0);
       expect(elapsed).toBeGreaterThanOrEqual(1_000);
-      const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
+      const mains = listProcessesInDir(env.root).filter(isFakeClaudeMain);
       expect(mains).toHaveLength(1);
       expect(mains[0]!.hasWindow).toBe(true);
 
@@ -190,7 +190,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
 
       expect(exitCode).toBe(0);
       expect(elapsed).toBeGreaterThanOrEqual(2_800);
-      const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
+      const mains = listProcessesInDir(env.root).filter(isFakeClaudeMain);
       expect(mains).toHaveLength(1);
       expect(mains[0]!.hasWindow).toBe(true);
 
@@ -284,7 +284,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     const spacePid = spawnFakeDirect(env.fakeClaudeExe, [`--user-data-dir=${spaceDir}`], env);
 
     await waitUntil(() => {
-      const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
+      const mains = listProcessesInDir(env.root).filter(isFakeClaudeMain);
       return mains.length === 2 && mains.every((p) => p.hasWindow);
     }, 'both fake Claude instances running with visible windows');
 
@@ -398,7 +398,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
       const exitCode = await app.waitForExit(15_000);
       expect(exitCode).toBe(0);
 
-      const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
+      const mains = listProcessesInDir(env.root).filter(isFakeClaudeMain);
       expect(mains).toHaveLength(1);
 
       const log = readLaunchLog(workDir);
@@ -422,7 +422,7 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     spawnFakeDirect(env.fakeClaudeExe, [], env);
 
     await waitUntil(() => {
-      const mains = listProcessesInDir(env.root).filter((p) => !p.commandLine.includes('--type='));
+      const mains = listProcessesInDir(env.root).filter(isFakeClaudeMain);
       return mains.length === 1 && mains[0]!.hasWindow;
     }, 'fake Main running with visible window');
 
