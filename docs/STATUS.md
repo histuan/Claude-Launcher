@@ -19,6 +19,14 @@ text editing and `.zip` drop), native Windows `MessageBoxW` notices (`text.rs`, 
 exit-code-1 startup error dialog without overwriting locked config), ordered 64 KB `sign-in-timings.log` (`log.rs`),
 Win32 clipboard (`clipboard.rs`), and **Copy diagnostics** (`diagnostics.rs` + `buildDiagnostics` in `tauriBridge.ts`),
 verified in `app-tests/window.spec.ts` and a 20-run release startup measurement (`docs/perf/2026-12-22-tauri-startup.csv`).
+Step 5a moved `close_account` and `remove_account` out of `stubs.rs` into `accounts.rs` (`async` via `spawn_blocking`,
+sharing the action lock with `open_account` and logging id, outcome and duration), replaced `taskkill /T /F` with
+Windows API process-tree closing in `claude/processes.rs` (session filtering via `NtQuerySystemInformation`, strict
+errors on unreadable same-session `claude.exe`, pure target selection protecting the launcher, its ancestors and other
+profiles, handle-open verification and handle waits up to 10 s; programs with their own window that were opened from
+Claude, like the browser, stay open), added junction-safe, read-only and long-path folder
+deletion in `claude/mod.rs` plus `remove_account` in `store.rs`, added the `fake-mcp-server` grandchild binary in
+`tools/fake-claude/`, and verified everything in `app-tests/close-remove.spec.ts`.
 Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
@@ -102,6 +110,17 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Tauri close and remove accounts (step 5a of #83)
+
+All real-app tests run on isolated temporary folders with the stand-in `Claude.exe` and `fake-mcp-server.exe` binaries
+(never touching real profiles or real Claude Desktop; Main close runs only when `CI=true`).
+
+1. Run `powershell -ExecutionPolicy Bypass -File tools/check.ps1 -Shots -App` and confirm `== typecheck`, `== test`,
+   `== rust`, `== shots` and `== app` all finish with `PASSED` and zero leftover `Claude.exe` or `fake-mcp-server.exe`
+   processes.
+2. Confirm `ui-tests/snapshots/` stays unchanged and `%APPDATA%\claude-launcher\config.json` keeps its original
+   modification timestamp.
 
 ### Tauri window, native notices, timings log and Copy diagnostics (step 4 of #83)
 

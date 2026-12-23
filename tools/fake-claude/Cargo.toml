@@ -8,6 +8,10 @@ publish = false
 name = "Claude"
 path = "src/main.rs"
 
+[[bin]]
+name = "fake-mcp-server"
+path = "src/mcp_holder.rs"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

@@ -236,6 +236,22 @@ export function resolveFakeClaudeSourceExe(): string {
   return found;
 }
 
+export function resolveFakeMcpSourceExe(): string {
+  const claudeExe = resolveFakeClaudeSourceExe();
+  const sibling = path.join(path.dirname(claudeExe), 'fake-mcp-server.exe');
+  if (!existsSync(sibling)) {
+    throw new Error(
+      `Compiled fake MCP grandchild binary not found at: ${sibling}\n`
+      + 'Build with `cargo build --manifest-path tools/fake-claude/Cargo.toml` first.',
+    );
+  }
+  return sibling;
+}
+
+export function isFakeClaudeMain(proc: FakeProcessInfo): boolean {
+  return path.basename(proc.exe).toLowerCase() === 'claude.exe' && !proc.commandLine.includes('--type=');
+}
+
 export function writeFakeClaudeConfig(
   env: IsolatedEnv,
   overrides: Record<string, unknown> = {},
@@ -273,6 +289,7 @@ export function createIsolatedEnv(prefix = 'launcher-app-'): IsolatedEnv {
   }
   const fakeClaudeExe = path.join(fakeAppDir, 'Claude.exe');
   copyFileSync(resolveFakeClaudeSourceExe(), fakeClaudeExe);
+  copyFileSync(resolveFakeMcpSourceExe(), path.join(fakeAppDir, 'fake-mcp-server.exe'));
 
   const dataDir = path.join(appdata, DEV_DATA_DIR_NAME);
   return {

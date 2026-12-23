@@ -63,6 +63,14 @@ fn read_behavior(profile_dir: &Path) -> Behavior {
     }
 }
 
+/// Program this stand-in opens at start (`open=<exe>` in the behavior file), like Claude opening a link in the browser.
+fn read_program_to_open(profile_dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(profile_dir.join(BEHAVIOR_FILE)).ok()?;
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("open="))
+        .map(PathBuf::from)
+}
+
 fn append_log(profile_dir: &Path, line: &str) {
     if let Ok(mut file) = OpenOptions::new()
         .create(true)
@@ -161,11 +169,30 @@ mod win_impl {
         }
     }
 
-    pub fn run_type_child() {
+    fn spawn_mcp_grandchild(profile_dir: &Path) -> Option<Child> {
+        let exe = env::current_exe().ok()?;
+        let mcp_exe = exe.with_file_name("fake-mcp-server.exe");
+        if !mcp_exe.is_file() {
+            return None;
+        }
+        let lock_file = profile_dir.join("mcp-lock.dat");
+        Command::new(mcp_exe)
+            .arg(format!("--lock-file={}", lock_file.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .ok()
+    }
+
+    pub fn run_type_child(args: &[String]) {
         let parent_pid = env::var("FAKE_CLAUDE_PARENT_PID")
             .ok()
             .and_then(|v| v.parse::<u32>().ok());
         if let Some(ppid) = parent_pid {
+            let profile_dir = resolve_profile_dir(args);
+            let _mcp = spawn_mcp_grandchild(&profile_dir);
             let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, ppid) };
             if !handle.is_null() {
                 let _guard = OwnedHandle(handle);
@@ -247,6 +274,15 @@ mod win_impl {
         append_log(profile_dir, &format!("start pid={my_pid}"));
 
         let mut renderer_child = spawn_renderer_child(profile_dir);
+        if let Some(program) = read_program_to_open(profile_dir) {
+            let data = program.with_file_name("data");
+            let _ = Command::new(&program)
+                .arg(format!("--user-data-dir={}", data.display()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
 
         let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
         let class_name = to_wide("FakeClaudeMainWindow");
@@ -386,7 +422,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.iter().skip(1).any(|a| a.starts_with("--type=")) {
         #[cfg(target_os = "windows")]
-        win_impl::run_type_child();
+        win_impl::run_type_child(&args);
         return;
     }
 
