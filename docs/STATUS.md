@@ -12,7 +12,14 @@ sample data with real config and photo storage in Rust (`src-tauri/src/store.rs`
 added lone UTF-16 surrogate recovery in `store.rs`, the `src-tauri/src/claude/` module (cached MSIX lookup via
 `%SystemRoot%` PowerShell, Windows API process and window detection, detached launch with 3 s relaunch and 8 s window
 wait, foreground focus), real `running_accounts` and `open_account` commands in `accounts.rs`, and the test-only stand-in
-`tools/fake-claude/` crate with end-to-end tests in `app-tests/claude.spec.ts`. Until step 10, the Tauri build writes
+`tools/fake-claude/` crate with end-to-end tests in `app-tests/claude.spec.ts`. Step 4 added window hardening (5 s
+fallback visibility if JS fails, single-instance restore from minimized or hidden, navigation/popup denial, WebView2
+accelerator/zoom settings plus bridge guards for context menu, reload/print/find hotkeys and Ctrl+wheel while keeping
+text editing and `.zip` drop), native Windows `MessageBoxW` notices (`text.rs`, non-blocking corrupt-config warning and
+exit-code-1 startup error dialog without overwriting locked config), ordered 64 KB `sign-in-timings.log` (`log.rs`),
+Win32 clipboard (`clipboard.rs`), and **Copy diagnostics** (`diagnostics.rs` + `buildDiagnostics` in `tauriBridge.ts`),
+verified in `app-tests/window.spec.ts` and a 20-run release startup measurement (`docs/perf/2026-12-22-tauri-startup.csv`).
+Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
@@ -95,6 +102,19 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Tauri window, native notices, timings log and Copy diagnostics (step 4 of #83)
+
+All real-app tests run on isolated temporary folders with the stand-in Claude binary and back up and restore plain-text
+clipboard contents (skipping the clipboard check locally if the clipboard holds non-text data).
+
+1. Run `powershell -ExecutionPolicy Bypass -File tools/check.ps1 -Shots -App` and confirm `== typecheck`, `== test`,
+   `== rust`, `== shots` and `== app` all finish with `PASSED` and no leftover processes.
+2. Confirm `ui-tests/snapshots/` stays unchanged and `%APPDATA%\claude-launcher\config.json` keeps its original
+   modification timestamp.
+3. Optional startup measurement on a release binary (without installing any setup):
+   `cargo build --release --manifest-path src-tauri/Cargo.toml`, then
+   `powershell -ExecutionPolicy Bypass -File docs/perf/scripts/tauri-startup.ps1 -Runs 20 -Out docs/perf/2026-12-22-tauri-startup.csv`.
 
 ### Tauri Claude lookup, running accounts, launch and fake Claude (step 3b of #83)
 

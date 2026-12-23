@@ -76,6 +76,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
   WebView2 150+ ignores `WEBVIEW2_*` env vars and requires scoped HKLM policies.
 - Never click or assert the Main account state in local PC app tests (an open real Claude Desktop counts as Main
   running); every app test points `claudeApp` to the fake Claude binary and Main scenarios run only when `CI=true`.
+- Tests must never terminate processes by a saved PID alone or with `taskkill /T` (Windows reuses PIDs and `/T` follows
+  parent PIDs); use `killFakeProcesses`, which checks that each process executable lives inside the test folder.
 
 ## GitHub process
 
@@ -119,7 +121,7 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`
-- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/`, `accounts.rs`, `updates.rs`, `window.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/`, `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
 - Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/fake-claude/`, `tools/check.ps1`
 
 ## Rules that must never be broken
