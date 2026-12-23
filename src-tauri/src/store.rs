@@ -531,6 +531,19 @@ pub fn set_claude_app(cfg: &LauncherConfig, app: CachedClaude) -> LauncherConfig
     next
 }
 
+/// Removes an extra account from config; never removes Main (`profile_dir: None`).
+pub fn remove_account(cfg: &LauncherConfig, id: &str) -> LauncherConfig {
+    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
+        return cfg.clone();
+    };
+    if is_main(&cfg.accounts[idx]) {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.accounts.remove(idx);
+    next
+}
+
 // ---------- Card photos (matches src/main/photos.ts) ----------
 
 /// `<id>.png` for a plain account id (`^[a-z0-9][a-z0-9-]*$`); None for anything that could be a path.
@@ -1371,5 +1384,27 @@ mod tests {
             !has_backup,
             "locked config must not produce a .corrupt-* backup"
         );
+    }
+
+    #[test]
+    fn remove_account_drops_extra_card_and_never_removes_main() {
+        let raw = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": null, "profileDir": null },
+                { "id": "work", "label": "Work", "profileDir": "C:\\Users\\John\\ClaudeProfiles\\work" },
+                { "id": "home", "label": "Home", "profileDir": "C:\\Users\\John\\ClaudeProfiles\\home" }
+            ]
+        });
+        let cfg = parse_config(&raw).expect("parse");
+
+        // Main is never removed.
+        assert_eq!(remove_account(&cfg, "main"), cfg);
+        // Unknown id leaves config unchanged.
+        assert_eq!(remove_account(&cfg, "nope"), cfg);
+        // Extra account is removed, keeping order of remaining cards.
+        let after = remove_account(&cfg, "work");
+        let ids: Vec<&str> = after.accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["main", "home"]);
     }
 }

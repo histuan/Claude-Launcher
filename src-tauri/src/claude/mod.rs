@@ -5,16 +5,19 @@ pub mod processes;
 
 use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "windows")]
+use std::os::windows::fs::MetadataExt;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 pub use lookup::{find_claude_live, lookup_error, ClaudeLookup};
 pub use processes::{
-    bring_to_front, query_claude_processes, query_claude_windows, running_account_ids, window_pid,
-    ClaudeProcess, ProcessQueryError,
+    bring_to_front, close_profile, is_profile_running_strict, query_claude_processes,
+    query_claude_windows, running_account_ids, window_pid, ClaudeProcess, ProcessQueryError,
 };
 
 pub const DEFAULT_WINDOW_TIMEOUT: Duration = Duration::from_secs(8);
@@ -171,6 +174,163 @@ pub fn create_profile_dir(dir: &str, user_profile: &str) -> io::Result<()> {
         ));
     }
     fs::create_dir_all(dir)
+}
+
+#[cfg(target_os = "windows")]
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+#[cfg(target_os = "windows")]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+const DELETE_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(200),
+    Duration::from_millis(300),
+    Duration::from_millis(400),
+];
+
+/// Converts an absolute normalized Windows path to an extended-length (`\\?\`) path so
+/// directories and files deeper than 260 characters (MAX_PATH) can still be deleted.
+fn to_extended_length_path(dir: &str) -> PathBuf {
+    let norm = win32_normalize(dir);
+    let trimmed = norm.trim_end_matches('\\');
+    if trimmed.starts_with(r"\\?\") {
+        return PathBuf::from(trimmed);
+    }
+    if let Some(unc) = trimmed.strip_prefix(r"\\") {
+        return PathBuf::from(format!(r"\\?\UNC\{unc}"));
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        return PathBuf::from(format!(r"\\?\{trimmed}"));
+    }
+    PathBuf::from(trimmed)
+}
+
+#[cfg(target_os = "windows")]
+fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
+#[cfg(target_os = "windows")]
+fn is_dir_entry(meta: &fs::Metadata) -> bool {
+    (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_dir_entry(meta: &fs::Metadata) -> bool {
+    meta.is_dir()
+}
+
+#[cfg(target_os = "windows")]
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        fs::set_permissions(path, perms)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn clear_readonly(_path: &Path, _meta: &fs::Metadata) -> io::Result<()> {
+    Ok(())
+}
+
+/// Recursively deletes `path` without ever descending into junctions or symbolic links,
+/// clearing read-only attributes on regular files and real directories.
+fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+
+    if is_reparse_point(&meta) {
+        // Delete ONLY the link/junction itself; never traverse or modify attributes of the target.
+        let res = if is_dir_entry(&meta) {
+            fs::remove_dir(path)
+        } else {
+            fs::remove_file(path)
+        };
+        return match res {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        };
+    }
+
+    if is_dir_entry(&meta) {
+        let entries = match fs::read_dir(path) {
+            Ok(rd) => rd,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err),
+        };
+        for entry in entries {
+            let entry = entry?;
+            remove_tree_no_follow(&entry.path())?;
+        }
+        clear_readonly(path, &meta)?;
+        return match fs::remove_dir(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        };
+    }
+
+    clear_readonly(path, &meta)?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn is_retryable_delete_error(err: &io::Error) -> bool {
+    if matches!(
+        err.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::DirectoryNotEmpty
+    ) {
+        return true;
+    }
+    // Windows: ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32),
+    // ERROR_LOCK_VIOLATION (33), ERROR_DIR_NOT_EMPTY (145).
+    matches!(err.raw_os_error(), Some(5 | 32 | 33 | 145))
+}
+
+/// Deletes an extra account's profile folder only when it is a direct child of `%USERPROFILE%\ClaudeProfiles`.
+/// Never follows junctions/symlinks inside the profile (deletes only the link), supports `ClaudeProfiles`
+/// itself being a junction to another drive, deletes read-only items and paths > 260 chars, and retries
+/// briefly on transient locks.
+pub fn delete_profile_dir(dir: &str, user_profile: &str) -> io::Result<()> {
+    if !is_launcher_profile_dir(dir, user_profile) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("Refusing to delete a folder outside ClaudeProfiles: {dir}"),
+        ));
+    }
+
+    let target = if cfg!(target_os = "windows") {
+        to_extended_length_path(dir)
+    } else {
+        PathBuf::from(dir)
+    };
+
+    for (attempt, delay) in DELETE_RETRY_DELAYS.iter().enumerate() {
+        match remove_tree_no_follow(&target) {
+            Ok(()) => return Ok(()),
+            Err(err) if is_retryable_delete_error(&err) => {
+                let _ = attempt;
+                std::thread::sleep(*delay);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    remove_tree_no_follow(&target)
 }
 
 /// Starts Claude detached from the launcher, with no console window and stdio ignored.
@@ -374,6 +534,215 @@ mod tests {
             "folder outside ClaudeProfiles must be refused"
         );
         assert!(!outside.exists(), "outside folder must never be created");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_profile_dir_refuses_outside_paths_and_accepts_missing_child() {
+        let root = temp_dir("delete-guard");
+        let user_profile = root.to_string_lossy().into_owned();
+        let profiles = root.join("ClaudeProfiles");
+        let work = profiles.join("work");
+        let nested = work.join("sub");
+        let outside = root.join("Elsewhere").join("work");
+        fs::create_dir_all(&nested).expect("create nested");
+        fs::create_dir_all(&outside).expect("create outside");
+        fs::write(outside.join("keep.txt"), "safe").expect("write outside");
+        fs::write(nested.join("keep.txt"), "safe").expect("write nested");
+
+        for bad in [
+            outside.to_string_lossy().into_owned(),
+            profiles.to_string_lossy().into_owned(),
+            format!("{}\\..\\Elsewhere\\work", profiles.display()),
+            nested.to_string_lossy().into_owned(),
+        ] {
+            let err = delete_profile_dir(&bad, &user_profile);
+            assert!(
+                err.as_ref()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied),
+                "path outside direct child must be refused with PermissionDenied: {bad} -> {err:?}"
+            );
+        }
+        assert!(outside.join("keep.txt").exists());
+        assert!(nested.join("keep.txt").exists());
+
+        // Missing direct child succeeds cleanly (idempotent).
+        let missing = profiles.join("missing");
+        delete_profile_dir(&missing.to_string_lossy(), &user_profile)
+            .expect("missing profile child should succeed");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_profile_dir_removes_readonly_files_and_paths_over_260_chars() {
+        let root = temp_dir("delete-long-ro");
+        let user_profile = root.to_string_lossy().into_owned();
+        let work = root.join("ClaudeProfiles").join("work");
+        let ro_dir = work.join("ro-folder");
+        fs::create_dir_all(&ro_dir).expect("create ro dir");
+        let ro_file = ro_dir.join("readonly.txt");
+        fs::write(&ro_file, "locked-attr").expect("write ro file");
+
+        let mut f_perms = fs::metadata(&ro_file).unwrap().permissions();
+        f_perms.set_readonly(true);
+        fs::set_permissions(&ro_file, f_perms).expect("set file readonly");
+
+        let mut d_perms = fs::metadata(&ro_dir).unwrap().permissions();
+        d_perms.set_readonly(true);
+        fs::set_permissions(&ro_dir, d_perms).expect("set dir readonly");
+
+        // Build a nested path well past MAX_PATH (260 chars).
+        let mut deep = if cfg!(target_os = "windows") {
+            to_extended_length_path(&work.to_string_lossy())
+        } else {
+            work.clone()
+        };
+        for i in 0..8 {
+            deep = deep.join(format!("segment_{i}_0123456789_0123456789_0123456789"));
+        }
+        let deep_file = deep.join("deep-readonly-file.txt");
+        assert!(
+            deep_file.to_string_lossy().len() > 300,
+            "expected > 300 chars, got {}",
+            deep_file.to_string_lossy().len()
+        );
+        fs::create_dir_all(&deep).expect("create deep dir");
+        fs::write(&deep_file, "deep content").expect("write deep file");
+        let mut df_perms = fs::metadata(&deep_file).unwrap().permissions();
+        df_perms.set_readonly(true);
+        fs::set_permissions(&deep_file, df_perms).expect("set deep file readonly");
+
+        delete_profile_dir(&work.to_string_lossy(), &user_profile)
+            .expect("delete_profile_dir must delete readonly files and >260 char paths");
+        assert!(!work.exists(), "work folder must be gone");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn delete_profile_dir_never_follows_junctions_and_supports_junction_claude_profiles_root() {
+        fn make_junction(link: &Path, target: &Path) {
+            let out = Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdin(Stdio::null())
+                .output()
+                .expect("spawn mklink /J");
+            assert!(
+                out.status.success(),
+                "mklink /J failed for {:?} (code {:?})\nstdout: {}\nstderr: {}",
+                link,
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        let root = temp_dir("delete-junction");
+        let user_profile = root.to_string_lossy().into_owned();
+        let profiles = root.join("ClaudeProfiles");
+
+        // Case 1: junction INSIDE a profile must be removed without touching its target.
+        let work = profiles.join("work");
+        let sub = work.join("sub");
+        let ext_target = root.join("ExternalKeep");
+        fs::create_dir_all(&sub).expect("create sub");
+        fs::create_dir_all(&ext_target).expect("create ext target");
+        let keep_file = ext_target.join("keep.txt");
+        fs::write(&keep_file, "do-not-delete").expect("write keep file");
+        make_junction(&sub.join("link-out"), &ext_target);
+
+        delete_profile_dir(&work.to_string_lossy(), &user_profile)
+            .expect("delete profile with inner junction");
+        assert!(!work.exists(), "work profile must be removed");
+        assert!(
+            keep_file.exists(),
+            "junction target contents MUST NEVER be deleted"
+        );
+        assert_eq!(fs::read_to_string(&keep_file).unwrap(), "do-not-delete");
+
+        // Case 2: profile folder ITSELF is a junction -> remove only the junction, keep target.
+        let ext_target2 = root.join("ExternalKeep2");
+        fs::create_dir_all(&ext_target2).expect("create ext target 2");
+        let keep_file2 = ext_target2.join("keep2.txt");
+        fs::write(&keep_file2, "still-safe").expect("write keep2");
+        let link_card = profiles.join("link-card");
+        make_junction(&link_card, &ext_target2);
+
+        delete_profile_dir(&link_card.to_string_lossy(), &user_profile)
+            .expect("delete profile that is itself a junction");
+        assert!(!link_card.exists(), "junction itself must be removed");
+        assert!(
+            keep_file2.exists(),
+            "direct junction target contents MUST NEVER be deleted"
+        );
+
+        // Case 3: ClaudeProfiles ITSELF is a junction pointing to another folder/drive.
+        let root2 = temp_dir("delete-junction-root");
+        let other_drive_profiles = root2.join("OtherDisk").join("Profiles");
+        let redirected_work = other_drive_profiles.join("work");
+        let redirected_home = other_drive_profiles.join("home");
+        fs::create_dir_all(&redirected_work).expect("create redirected work");
+        fs::create_dir_all(&redirected_home).expect("create redirected home");
+        fs::write(redirected_work.join("data.txt"), "bye").expect("write work data");
+        fs::write(redirected_home.join("stay.txt"), "stay").expect("write home data");
+
+        let user_profile2 = root2.join("UserHome");
+        fs::create_dir_all(&user_profile2).expect("create user home");
+        let profiles_junction = user_profile2.join("ClaudeProfiles");
+        make_junction(&profiles_junction, &other_drive_profiles);
+
+        let via_junction = profiles_junction.join("work");
+        delete_profile_dir(
+            &via_junction.to_string_lossy(),
+            &user_profile2.to_string_lossy(),
+        )
+        .expect("delete through junction ClaudeProfiles root must succeed");
+        assert!(!redirected_work.exists(), "redirected work must be deleted");
+        assert!(
+            profiles_junction.exists(),
+            "ClaudeProfiles junction must remain intact"
+        );
+        assert!(
+            redirected_home.join("stay.txt").exists(),
+            "sibling profile must remain intact"
+        );
+
+        let _ = fs::remove_dir(&profiles_junction);
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&root2);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn delete_profile_dir_errors_when_file_is_locked_exclusively() {
+        use std::fs::OpenOptions;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = temp_dir("delete-locked");
+        let user_profile = root.to_string_lossy().into_owned();
+        let work = root.join("ClaudeProfiles").join("work");
+        fs::create_dir_all(&work).expect("create work");
+        let locked_file = work.join("locked.dat");
+        fs::write(&locked_file, "held").expect("write locked file");
+
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&locked_file)
+            .expect("lock file exclusively");
+
+        let res = delete_profile_dir(&work.to_string_lossy(), &user_profile);
+        assert!(
+            res.is_err(),
+            "locked file must cause delete_profile_dir to fail"
+        );
+        drop(lock);
 
         let _ = fs::remove_dir_all(&root);
     }
