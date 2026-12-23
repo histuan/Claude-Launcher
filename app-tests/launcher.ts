@@ -36,6 +36,34 @@ export interface RunningApp {
   close(): Promise<void>;
 }
 
+export interface RawApp {
+  pid: number;
+  stdout: () => string;
+  stderr: () => string;
+  isAlive: () => boolean;
+  waitForExit: (timeoutMs?: number) => Promise<number | null>;
+  close(): Promise<void>;
+}
+
+export interface MainWindowInfo {
+  hwnd: string;
+  visible: boolean;
+  minimized: boolean;
+  foreground: boolean;
+  title: string;
+}
+
+export interface NativeDialogInfo {
+  hwnd: string;
+  title: string;
+  body: string;
+}
+
+export type ClipboardSnapshot =
+  | { kind: 'empty' }
+  | { kind: 'text'; text: string }
+  | { kind: 'nonText'; formats: string[] };
+
 export interface FakeProcessInfo {
   pid: number;
   exe: string;
@@ -438,6 +466,8 @@ async function waitForPage(browser: Browser, timeoutMs = 15_000): Promise<Page> 
 export interface LaunchOptions {
   args?: string[];
   username?: string;
+  extraBrowserArgs?: string[];
+  envOverrides?: Record<string, string | undefined>;
   /**
    * Explicit opt-out ONLY for config-only tests (missing/corrupt/legacy fixture) that never click any account card.
    * All other tests must point config.json `claudeApp` to `env.fakeClaudeExe`.
@@ -452,11 +482,13 @@ function useHklmPolicyForElevatedCi(): boolean {
   return process.env.CI === 'true' && process.env.TAURI_APP_USE_HKLM_POLICY === '1';
 }
 
-function setElevatedCiWebView2Policy(exeName: string, port: number, webviewData: string): () => void {
-  execFileSync('reg', ['add', HKLM_WV2_ARGS_KEY, '/v', exeName, '/t', 'REG_SZ', '/d', `--remote-debugging-port=${port}`, '/f', '/reg:64'], {
-    stdio: 'ignore',
-    windowsHide: true,
-  });
+function setElevatedCiWebView2Policy(exeName: string, browserArgs: string | null, webviewData: string): () => void {
+  if (browserArgs) {
+    execFileSync('reg', ['add', HKLM_WV2_ARGS_KEY, '/v', exeName, '/t', 'REG_SZ', '/d', browserArgs, '/f', '/reg:64'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+  }
   execFileSync('reg', ['add', HKLM_WV2_UDF_KEY, '/v', exeName, '/t', 'REG_SZ', '/d', webviewData, '/f', '/reg:64'], {
     stdio: 'ignore',
     windowsHide: true,
@@ -478,16 +510,11 @@ function setElevatedCiWebView2Policy(exeName: string, port: number, webviewData:
   };
 }
 
-export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = {}): Promise<RunningApp> {
-  if (!options.allowConfigOnlyWithoutFakeClaude) {
-    assertConfigPointsToFakeClaude(env);
-  }
-
-  const exe = resolveAppExe();
-  const port = await getFreePort();
-  const clearPolicy = useHklmPolicyForElevatedCi()
-    ? setElevatedCiWebView2Policy(path.basename(exe), port, env.webviewData)
-    : () => {};
+function buildChildEnv(
+  env: IsolatedEnv,
+  options: LaunchOptions,
+  browserArgs: string | null,
+): NodeJS.ProcessEnv {
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     APPDATA: env.appdata,
@@ -495,8 +522,36 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
     USERPROFILE: env.userProfile,
     USERNAME: options.username ?? 'JohnDoe',
     WEBVIEW2_USER_DATA_FOLDER: env.webviewData,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   };
+  if (browserArgs) {
+    childEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = browserArgs;
+  } else {
+    delete childEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+  }
+  if (options.envOverrides) {
+    for (const [key, value] of Object.entries(options.envOverrides)) {
+      if (value === undefined) {
+        delete childEnv[key];
+      } else {
+        childEnv[key] = value;
+      }
+    }
+  }
+  return childEnv;
+}
+
+export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = {}): Promise<RunningApp> {
+  if (!options.allowConfigOnlyWithoutFakeClaude) {
+    assertConfigPointsToFakeClaude(env);
+  }
+
+  const exe = resolveAppExe();
+  const port = await getFreePort();
+  const browserArgs = [`--remote-debugging-port=${port}`, ...(options.extraBrowserArgs ?? [])].join(' ');
+  const clearPolicy = useHklmPolicyForElevatedCi()
+    ? setElevatedCiWebView2Policy(path.basename(exe), browserArgs, env.webviewData)
+    : () => {};
+  const childEnv = buildChildEnv(env, options, browserArgs);
 
   let out = '';
   let err = '';
@@ -595,4 +650,455 @@ export function spawnSecondInstance(
       resolve({ exitCode: code, stdout: out, stderr: err });
     });
   });
+}
+
+/**
+ * Spawns the Tauri binary directly without CDP attachment (for JS-disabled fallback and startup error tests).
+ */
+export function spawnRawTauriApp(env: IsolatedEnv, options: LaunchOptions = {}): RawApp {
+  if (!options.allowConfigOnlyWithoutFakeClaude) {
+    assertConfigPointsToFakeClaude(env);
+  }
+
+  const exe = resolveAppExe();
+  const browserArgs = options.extraBrowserArgs?.length ? options.extraBrowserArgs.join(' ') : null;
+  const clearPolicy = useHklmPolicyForElevatedCi()
+    ? setElevatedCiWebView2Policy(path.basename(exe), browserArgs, env.webviewData)
+    : () => {};
+  const childEnv = buildChildEnv(env, options, browserArgs);
+
+  let out = '';
+  let err = '';
+  const child = spawn(exe, options.args ?? [], {
+    env: childEnv,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout?.on('data', (chunk: Buffer) => { out += chunk.toString('utf8'); });
+  child.stderr?.on('data', (chunk: Buffer) => { err += chunk.toString('utf8'); });
+
+  const pid = child.pid;
+  if (!pid) {
+    clearPolicy();
+    throw new Error('Failed to spawn Tauri process (no PID)');
+  }
+
+  let closed = false;
+  return {
+    pid,
+    stdout: () => out,
+    stderr: () => err,
+    isAlive: () => child.exitCode === null && child.signalCode === null,
+    waitForExit: (timeoutMs = 15_000) => waitForExit(child, timeoutMs),
+    async close() {
+      if (closed) return;
+      closed = true;
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill();
+        await waitForExit(child);
+      }
+      clearPolicy();
+    },
+  };
+}
+
+const WIN32_WINDOW_HELPER = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class LauncherWin32 {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtrW(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+  public const uint GW_OWNER = 4;
+  public const int GWL_EXSTYLE = -20;
+  public const long WS_EX_TOOLWINDOW = 0x00000080L;
+  public const uint WM_CLOSE = 0x0010;
+
+  public static string GetText(IntPtr hWnd) {
+    var sb = new StringBuilder(2048);
+    int len = GetWindowTextW(hWnd, sb, sb.Capacity);
+    return len > 0 ? sb.ToString(0, len) : "";
+  }
+
+  public static string GetClass(IntPtr hWnd) {
+    var sb = new StringBuilder(256);
+    int len = GetClassNameW(hWnd, sb, sb.Capacity);
+    return len > 0 ? sb.ToString(0, len) : "";
+  }
+
+  public static List<IntPtr> FindTopLevel(uint targetPid) {
+    var list = new List<IntPtr>();
+    EnumWindows((hwnd, _) => {
+      uint pid;
+      GetWindowThreadProcessId(hwnd, out pid);
+      if (pid == targetPid) list.Add(hwnd);
+      return true;
+    }, IntPtr.Zero);
+    return list;
+  }
+
+  public static List<string> ChildStaticTexts(IntPtr parent) {
+    var texts = new List<string>();
+    EnumChildWindows(parent, (child, _) => {
+      if (GetClass(child).Equals("Static", StringComparison.OrdinalIgnoreCase)) {
+        string t = GetText(child);
+        if (!string.IsNullOrEmpty(t)) texts.Add(t);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return texts;
+  }
+
+  public static IntPtr FindChildByClass(IntPtr parent, string className) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(parent, (child, _) => {
+      if (GetClass(child).Equals(className, StringComparison.OrdinalIgnoreCase)) {
+        found = child;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+`;
+
+/** Inspects the launcher's own main top-level window (ignoring the single-instance WS_EX_TOOLWINDOW and #32770 dialogs). */
+export function getMainWindowInfo(pid: number): MainWindowInfo | null {
+  const script = [
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8;',
+    WIN32_WINDOW_HELPER,
+    `$fg = [LauncherWin32]::GetForegroundWindow();`,
+    `$found = $null;`,
+    `foreach ($h in [LauncherWin32]::FindTopLevel([uint32]${pid})) {`,
+    `  if ([LauncherWin32]::GetWindow($h, [LauncherWin32]::GW_OWNER) -ne [IntPtr]::Zero) { continue }`,
+    `  $ex = [LauncherWin32]::GetWindowLongPtrW($h, [LauncherWin32]::GWL_EXSTYLE).ToInt64();`,
+    `  if (($ex -band [LauncherWin32]::WS_EX_TOOLWINDOW) -ne 0) { continue }`,
+    `  $cls = [LauncherWin32]::GetClass($h);`,
+    `  if ($cls -eq '#32770') { continue }`,
+    `  $title = [LauncherWin32]::GetText($h);`,
+    `  if ($title -notlike '*Multi-Account Launcher*') { continue }`,
+    `  $found = [pscustomobject]@{`,
+    `    hwnd = [string]$h.ToInt64();`,
+    `    visible = [LauncherWin32]::IsWindowVisible($h);`,
+    `    minimized = [LauncherWin32]::IsIconic($h);`,
+    `    foreground = ($h -eq $fg);`,
+    `    title = $title`,
+    `  };`,
+    `  break`,
+    `}`,
+    `if ($null -ne $found) { ConvertTo-Json -Compress -InputObject $found }`,
+  ].join('\n');
+  const out = runPowerShellSync(script).trim();
+  if (!out) return null;
+  return JSON.parse(out) as MainWindowInfo;
+}
+
+/** Sends a Win32 window state command strictly to the launcher's main window handle (found by PID). */
+export function sendMainWindowAction(pid: number, action: 'minimize' | 'hide' | 'close'): boolean {
+  const info = getMainWindowInfo(pid);
+  if (!info) return false;
+  const op = action === 'minimize'
+    ? `[void][LauncherWin32]::ShowWindow($h, 6)`
+    : action === 'hide'
+      ? `[void][LauncherWin32]::ShowWindow($h, 0)`
+      : `[void][LauncherWin32]::PostMessageW($h, [LauncherWin32]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)`;
+  const script = [
+    WIN32_WINDOW_HELPER,
+    `$h = [IntPtr][Int64]${info.hwnd};`,
+    op,
+  ].join('\n');
+  runPowerShellSync(script);
+  return true;
+}
+
+/**
+ * Posts a real Win32 WM_KEYDOWN + WM_KEYUP strictly to the WebView2 Chrome_RenderWidgetHostHWND
+ * child inside `pid`'s main window (so WebView2's native browser-accelerator hook processes it,
+ * unlike CDP keyboard events which bypass Win32 accelerator handling).
+ */
+export function postKeyToWebView(pid: number, vkCode: number, scanCode: number): boolean {
+  const info = getMainWindowInfo(pid);
+  if (!info) return false;
+  const downLParam = (1 | (scanCode << 16)) >>> 0;
+  const upLParam = (1 | (scanCode << 16) | (1 << 30) | (1 << 31)) >>> 0;
+  const script = [
+    WIN32_WINDOW_HELPER,
+    `$main = [IntPtr][Int64]${info.hwnd};`,
+    `$target = [LauncherWin32]::FindChildByClass($main, 'Chrome_RenderWidgetHostHWND');`,
+    `if ($target -eq [IntPtr]::Zero) { 'NO_TARGET'; exit 0 }`,
+    `[void][LauncherWin32]::PostMessageW($target, 0x0100, [IntPtr]${vkCode}, [IntPtr][Int64]${downLParam});`,
+    `[void][LauncherWin32]::PostMessageW($target, 0x0101, [IntPtr]${vkCode}, [IntPtr][Int64]${upLParam});`,
+    `'SENT'`,
+  ].join('\n');
+  return runPowerShellSync(script).trim() === 'SENT';
+}
+
+/** Finds visible native Windows #32770 dialogs (MessageBoxW) owned strictly by `pid`. */
+export function findNativeDialogs(pid: number): NativeDialogInfo[] {
+  const script = [
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8;',
+    WIN32_WINDOW_HELPER,
+    `$dialogs = @();`,
+    `foreach ($h in [LauncherWin32]::FindTopLevel([uint32]${pid})) {`,
+    `  if (-not [LauncherWin32]::IsWindowVisible($h)) { continue }`,
+    `  if ([LauncherWin32]::GetClass($h) -ne '#32770') { continue }`,
+    `  $title = [LauncherWin32]::GetText($h);`,
+    `  $body = ([LauncherWin32]::ChildStaticTexts($h)) -join "\`n";`,
+    `  $dialogs += [pscustomobject]@{ hwnd = [string]$h.ToInt64(); title = $title; body = $body }`,
+    `}`,
+    `ConvertTo-Json -Compress -InputObject @($dialogs)`,
+  ].join('\n');
+  const out = runPowerShellSync(script).trim();
+  if (!out) return [];
+  const parsed: unknown = JSON.parse(out);
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  return items.filter((item): item is NativeDialogInfo =>
+    typeof item === 'object' && item !== null && typeof (item as NativeDialogInfo).hwnd === 'string');
+}
+
+export function closeNativeDialog(hwnd: string): void {
+  const script = [
+    WIN32_WINDOW_HELPER,
+    `$h = [IntPtr][Int64]${hwnd};`,
+    `[void][LauncherWin32]::PostMessageW($h, [LauncherWin32]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)`,
+  ].join('\n');
+  runPowerShellSync(script);
+}
+
+export async function waitForNativeDialog(
+  pid: number,
+  timeoutMs = 10_000,
+): Promise<NativeDialogInfo> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const dialogs = findNativeDialogs(pid);
+    if (dialogs.length > 0) return dialogs[0]!;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for native #32770 dialog owned by PID ${pid}`);
+}
+
+/** Lists any msedgewebview2.exe processes whose command line references this test's isolated WebView2 folder. */
+export function listWebView2ProcessesForDir(webviewDataDir: string): number[] {
+  const target = canonicalPath(webviewDataDir).toLowerCase();
+  const escaped = target.replace(/'/g, "''");
+  const script = [
+    `$dir = '${escaped}';`,
+    "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object {",
+    '  $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($dir)',
+    '} | Select-Object -ExpandProperty ProcessId',
+  ].join(' ');
+  const out = runPowerShellSync(script);
+  return out
+    .split(/\r?\n/)
+    .map((line) => Number.parseInt(line.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n > 0);
+}
+
+/** Holds an exclusive Windows file lock (share_mode = None) on `filePath` until `release()` is called. */
+export async function lockFileExclusively(filePath: string): Promise<{ release(): Promise<void> }> {
+  const escaped = path.resolve(filePath).replace(/'/g, "''");
+  const script = [
+    `$fs = [System.IO.File]::Open('${escaped}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None);`,
+    'try { [Console]::Out.WriteLine("LOCKED"); [Console]::Out.Flush(); [void][Console]::In.ReadLine() } finally { $fs.Dispose() }',
+  ].join(' ');
+  const child = spawn(
+    systemPowerShellExe(),
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+  );
+  await new Promise<void>((resolve, reject) => {
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => reject(new Error(`Timed out acquiring lock on ${filePath}: ${err}`)), 10_000);
+    child.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8');
+      if (out.includes('LOCKED')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.stderr?.on('data', (chunk: Buffer) => { err += chunk.toString('utf8'); });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      if (!out.includes('LOCKED')) reject(new Error(`Lock helper exited early (${code}): ${err}`));
+    });
+  });
+  return {
+    async release() {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.stdin?.end('\n');
+        const exited = await waitForExit(child, 5_000);
+        if (exited === null) {
+          child.kill();
+          await waitForExit(child, 3_000);
+        }
+      }
+    },
+  };
+}
+
+const WIN32_CLIPBOARD_HELPER = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class LauncherClip {
+  [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr hWndNewOwner);
+  [DllImport("user32.dll")] public static extern bool CloseClipboard();
+  [DllImport("user32.dll")] public static extern bool EmptyClipboard();
+  [DllImport("user32.dll")] public static extern uint EnumClipboardFormats(uint format);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClipboardFormatNameW(uint format, StringBuilder lpszFormatName, int cchMaxCount);
+  [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint uFormat);
+  [DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+  [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+  [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
+  [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr hMem);
+  [DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr hMem);
+
+  public const uint CF_TEXT = 1;
+  public const uint CF_OEMTEXT = 7;
+  public const uint CF_UNICODETEXT = 13;
+  public const uint CF_LOCALE = 16;
+  public const uint GMEM_MOVEABLE = 0x0002;
+
+  public static bool OpenRetry() {
+    for (int i = 0; i < 15; i++) {
+      if (OpenClipboard(IntPtr.Zero)) return true;
+      Thread.Sleep(20);
+    }
+    return false;
+  }
+
+  public static string FormatLabel(uint fmt) {
+    if (fmt <= 17) return "CF_" + fmt;
+    var sb = new StringBuilder(256);
+    int len = GetClipboardFormatNameW(fmt, sb, sb.Capacity);
+    return len > 0 ? sb.ToString(0, len) : "FMT_" + fmt;
+  }
+
+  public static bool IsSafePlainTextFormat(uint fmt, string label) {
+    if (fmt == CF_TEXT || fmt == CF_OEMTEXT || fmt == CF_UNICODETEXT || fmt == CF_LOCALE) return true;
+    return label == "ExcludeClipboardContentFromMonitorProcessing"
+      || label == "CanIncludeInClipboardHistory"
+      || label == "CanUploadToCloudClipboard"
+      || label == "Chromium internal source RFH token"
+      || label == "Chromium internal source URL";
+  }
+
+  public static string ReadUnicodeTextLocked() {
+    IntPtr h = GetClipboardData(CF_UNICODETEXT);
+    if (h == IntPtr.Zero) return null;
+    IntPtr ptr = GlobalLock(h);
+    if (ptr == IntPtr.Zero) return null;
+    try {
+      return Marshal.PtrToStringUni(ptr);
+    } finally {
+      GlobalUnlock(h);
+    }
+  }
+
+  public static void WriteUnicodeTextLocked(string text) {
+    EmptyClipboard();
+    byte[] bytes = Encoding.Unicode.GetBytes(text + "\\0");
+    IntPtr hMem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes.Length);
+    if (hMem == IntPtr.Zero) throw new InvalidOperationException("GlobalAlloc failed");
+    IntPtr ptr = GlobalLock(hMem);
+    if (ptr == IntPtr.Zero) { GlobalFree(hMem); throw new InvalidOperationException("GlobalLock failed"); }
+    try {
+      Marshal.Copy(bytes, 0, ptr, bytes.Length);
+    } finally {
+      GlobalUnlock(hMem);
+    }
+    if (SetClipboardData(CF_UNICODETEXT, hMem) == IntPtr.Zero) {
+      GlobalFree(hMem);
+      throw new InvalidOperationException("SetClipboardData failed");
+    }
+  }
+}
+"@
+`;
+
+/** Snapshots the Windows clipboard safely: distinguishes empty, plain text, and non-text content. */
+export function snapshotClipboard(): ClipboardSnapshot {
+  const script = [
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8;',
+    WIN32_CLIPBOARD_HELPER,
+    'if (-not [LauncherClip]::OpenRetry()) { throw "Could not open clipboard" }',
+    'try {',
+    '  $fmts = @(); $labels = @(); $hasUni = $false; $plainOnly = $true;',
+    '  $f = [LauncherClip]::EnumClipboardFormats(0);',
+    '  while ($f -ne 0) {',
+    '    $lbl = [LauncherClip]::FormatLabel($f);',
+    '    $fmts += $f; $labels += $lbl;',
+    '    if ($f -eq [LauncherClip]::CF_UNICODETEXT) { $hasUni = $true }',
+    '    if (-not [LauncherClip]::IsSafePlainTextFormat($f, $lbl)) { $plainOnly = $false }',
+    '    $f = [LauncherClip]::EnumClipboardFormats($f);',
+    '  }',
+    '  if ($fmts.Count -eq 0) {',
+    '    ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ kind = "empty" })',
+    '  } elseif ($hasUni -and $plainOnly) {',
+    '    $txt = [LauncherClip]::ReadUnicodeTextLocked();',
+    '    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($txt));',
+    '    ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ kind = "text"; b64 = $b64 })',
+    '  } else {',
+    '    ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ kind = "nonText"; formats = @($labels) })',
+    '  }',
+    '} finally { [void][LauncherClip]::CloseClipboard() }',
+  ].join('\n');
+  const parsed = JSON.parse(runPowerShellSync(script).trim()) as
+    | { kind: 'empty' }
+    | { kind: 'text'; b64: string }
+    | { kind: 'nonText'; formats: string[] };
+  if (parsed.kind === 'text') {
+    return { kind: 'text', text: Buffer.from(parsed.b64, 'base64').toString('utf8') };
+  }
+  return parsed;
+}
+
+export function readClipboardText(): string {
+  const script = [
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8;',
+    WIN32_CLIPBOARD_HELPER,
+    'if (-not [LauncherClip]::OpenRetry()) { throw "Could not open clipboard" }',
+    'try {',
+    '  $txt = [LauncherClip]::ReadUnicodeTextLocked();',
+    '  if ($null -eq $txt) { "" } else { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($txt)) }',
+    '} finally { [void][LauncherClip]::CloseClipboard() }',
+  ].join('\n');
+  const b64 = runPowerShellSync(script).trim();
+  return b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
+}
+
+export function restoreClipboard(snapshot: ClipboardSnapshot): void {
+  if (snapshot.kind === 'nonText') return;
+  const body = snapshot.kind === 'empty'
+    ? '[void][LauncherClip]::EmptyClipboard()'
+    : `$txt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(snapshot.text, 'utf8').toString('base64')}')); [LauncherClip]::WriteUnicodeTextLocked($txt)`;
+  const script = [
+    WIN32_CLIPBOARD_HELPER,
+    'if (-not [LauncherClip]::OpenRetry()) { throw "Could not open clipboard" }',
+    `try { ${body} } finally { [void][LauncherClip]::CloseClipboard() }`,
+  ].join('\n');
+  runPowerShellSync(script);
 }

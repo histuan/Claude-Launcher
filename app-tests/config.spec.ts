@@ -5,8 +5,8 @@ import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { parseConfig, type LauncherConfig } from '../src/core/config.js';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, FAKE_CLAUDE_FAMILY,
-  launchTauriApp, spawnSecondInstance, writeFakeClaudeConfig,
+  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, FAKE_CLAUDE_FAMILY,
+  launchTauriApp, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
 } from './launcher.js';
 
 function crc32(buf: Buffer): number {
@@ -283,7 +283,15 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       const files = readdirSync(env.dataDir);
       const backups = files.filter((f) => f.startsWith('config.json.corrupt-'));
       expect(backups).toHaveLength(1);
-      expect(readFileSync(path.join(env.dataDir, backups[0]!), 'utf8')).toBe('{ not valid json');
+      const backupPath = path.join(env.dataDir, backups[0]!);
+      expect(readFileSync(backupPath, 'utf8')).toBe('{ not valid json');
+
+      const notice = await waitForNativeDialog(app.pid, 10_000);
+      expect(notice.title).toBe('Your cards could not be read');
+      expect(notice.body).toContain('The file that lists your cards was damaged');
+      expect(notice.body).toContain('Your accounts are safe: each one is still in its own folder.');
+      expect(notice.body).toContain(backupPath);
+      closeNativeDialog(notice.hwnd);
 
       const verified = readAndVerifyConfigRoundTrip(env.configFile);
       expect(verified.accounts).toHaveLength(1);
