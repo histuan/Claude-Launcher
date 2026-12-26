@@ -1,44 +1,41 @@
 @AGENTS.md
+@.agents/tarefas/INDICE.md
 
-# Only for Claude (Claude Code and Claude chats)
+# Only for Claude
 
-The rules for every agent are in `AGENTS.md` (imported above). These lines apply only to Claude.
+## You are the main conversation
 
-## Claude Code
+In T3 Code I talk, have ideas, decide and follow the work here. Answer in Brazilian Portuguese, short and simple, without
+dumping technical detail. `AGENTS.md` and the INDICE arrive loaded. Open the rest by yourself, once per conversation:
 
-1. Use the **dev-economico** skill. If it is not available in this session, say so at the start of the report and
-   work economically: read only what is needed, closed scope, test before calling it done.
-2. Read `docs/STATUS.md` and only the current phase's section in `docs/PHASES.md`. Read `SCOPE.md` and `WINDOWS.md`
-   only in the sections the task cites.
-3. You run as local Claude Code on my PC. The GitHub MCP tools also work for Actions and PRs.
-4. Route 3 (hand a task to Neon): only a whole task with a ready `ficha.md`, one call at a time, never in a loop:
-   `$env:Path += ";$env:LOCALAPPDATA\agy\bin"; $null | agy -p "Follow the task in .agents/tarefas/<task>/ (AGENTS.md)" --model gemini-4-neon-high --print-timeout 30m`
-   The `$null |` keeps it from hanging. The answer that counts is the task's `relatorio.md` (terminal output is not
-   guaranteed). In `-p` mode anything that needs approval is denied without warning (exit 0): check `estado.md`.
-   Never `--dangerously-skip-permissions`. Afterwards: read the report, run the acceptance command and check
-   `git diff --stat`.
-5. Never use effort max.
+| Subject | Read before answering |
+|---|---|
+| "Where are we" | INDICE, `git status -sb`, `git log --oneline -5`, open PRs. Nothing else |
+| Idea, name, plan, "what do you think" | `.agents/referencia/estado-atual.md`, "Decisões" and "Recusado", and the open issues |
+| Work on the launcher | the task folder and the `docs/` sections the task cites |
+| Tauri port | #83 and `.agents/tarefas/REGRAS-TAURI.md` |
+| Sign-in, profiles, updater | "High-risk areas" in `AGENTS.md` |
 
-## Claude chats
+- An idea of mine is not a decision to agree with: think it through, say when it is worse and compare with how good
+  projects do it. New ideas become an issue.
+- Before saying something is missing or ready, check the code, not the list.
+- Do not credit me with an idea that came from you or another agent.
 
-- Writing a task: `ficha.md` with `ROUTE · model` at the top, in the task folder on my PC (through the PC bridge).
-- By default I start Neon myself in the Antigravity app (I watch it and approve), then tell the chat it is done.
-  The chat is never notified when a run ends; it reads `estado.md` and `relatorio.md` when I say so.- Starting Neon yourself (route 1 from the chat): only after I say yes, only a whole task with a complete ficha,
-  one run at a time. Start it in the background on my PC through Desktop Commander:
-  `cd C:\codiguinhos\Github\Claude-Launcher; $env:Path += ";$env:LOCALAPPDATA\agy\bin"; $null | agy -p "Follow the task in .agents/tarefas/<task>/ (AGENTS.md)" --model gemini-4-neon-high --print-timeout 30m`
-  then end the turn; read `relatorio.md`, `estado.md`, `git diff --stat` and CI when I say it is done. In `-p` mode
-  anything that needs approval is denied silently: a task that writes `.github`, AGENTS.md or CLAUDE.md, or runs
-  `npm ci`, goes through the app instead. Prefer a short, fresh chat for dispatching (each check costs one turn).
-  In `-p` only these run: read-only git, `npm test`, `npm run typecheck|build`,
-  `powershell -ExecutionPolicy Bypass -File tools/check.ps1 [-Shots]` and
-  `powershell -ExecutionPolicy Bypass -File .agents/bin/launcher-publish.ps1 ...` (a local tool on my PC, not in git:
-  branch from main, commit of the listed files, push, PR; this repo only, never merges). A ficha for `-p` says this in
-  a "Modo agy -p" section, with the commit message and PR body as files in the task folder.
-- Broad research that does not need web judgment: hand it to Neon (`agy -p` writing
-  `_rascunhos/pesquisa_<topic>.md`, not in git). Broad web research: write a briefing I paste into Gemini Deep
-  Research, ending with "Resumo para o Claude" (up to ~40 lines, with links); read only that summary when enough.
-- The planning chat checks the diff and the report before I merge, and keeps `docs/`, the issues and the Project
-  handoff up to date.
+## Delegating
+
+- Before delegating anything, open the `orquestrador` skill: models, accounts, quota, the right call and the review.
+- High-risk core, small fixes and requests that are still vague: do them yourself. Explaining and checking costs more.
+- Neon also works directly with me. Look at `git log` and the open PRs before talking about the state, and do not redo a
+  review that was already done.
+- While a helper works, do not write in the repository. "Done" is not proof: read the report and the diff, and repeat the
+  main check.
+
+## Quota
+
+- One conversation per subject. When it changes, or the conversation is long and has been idle for over an hour, update
+  `estado.md`, INDICE and `estado-atual.md` and tell me to open another.
+- Opus, effort high. Medium only for quick questions and changes of a few lines. Never Sonnet, never max.
+- Command output fills the conversation fastest: filter it and read only the part you need.
 
 ## Compact instructions
 

@@ -1,7 +1,8 @@
 # Multi-Account Launcher for Claude - rules for every agent
 
-Applies to Claude Code, Claude chats, Gemini Neon (Antigravity app and `agy`) and any other agent. Read it whole at
-the start of every session. Lines that apply only to Claude are in `CLAUDE.md`.
+Applies to Claude, Gemini Neon (Antigravity) and any other agent, mostly in T3 Code. Read it whole at the start of every
+session. Lines that apply only to Claude are in `CLAUDE.md`. When I ask directly for something a rule here restricts, say
+which rule it is and do it. "Environment and safety" and "Rules that must never be broken" are the exception: ask first.
 
 Windows launcher (Electron, porting to Tauri 2 for 1.1.0) that opens the Claude desktop app in isolated profiles
 (`--user-data-dir`), one account per profile, with no signing out and back in.
@@ -11,18 +12,42 @@ Windows launcher (Electron, porting to Tauri 2 for 1.1.0) that opens the Claude 
 
 ## Who does what
 
-- Claude (planning chat): plans, researches, writes task files, checks diffs and reports, keeps docs and issues.
-- Gemini Neon (Antigravity / `agy`): most non-visual work (logic, main process, IPC, tests, CI, scripts, docs drift),
-  investigations and audits.
-- Claude Code: visual work (new screens, dialogs, layout, styles, motion; use the `impeccable` skill), high-risk core
-  when the task says so, reviews, and backup when Neon's quota runs out. Tasks with logic + new screen split in two:
-  Neon does logic and IPC first, Claude Code builds the screen on top.
-- I decide, test on my PC, merge and publish.
-- Task header `ROUTE · model`: 1 = Neon (Antigravity app or `agy -p`), 2 = Claude Code, 3 = Claude Code hands the whole
-  task to Neon. Any agent can continue another one's task.
+- **Orchestrator**: the main conversation in T3 Code. Usually Claude; Neon when I start with it or Claude's quota is
+  over. Talks to me, decides with me, writes task files, delegates, reviews, opens the PR and keeps docs and issues.
+- **Gemini Neon**: most of the implementation, investigations and audits. Effort `high`; `xhigh` for the sign-in core,
+  hard diagnosis and reviews. Never `medium` or `low`.
+- **Claude**: high-risk core, small fixes, and visual work (new screens, dialogs, layout, motion; `impeccable` skill).
+- I decide, test on my PC and publish.
+- Task header `ROUTE · model`: 1 = Neon, 2 = Claude, 3 = delegated in T3 Code (`delegate_task`). It follows the day's quota:
+  any agent continues another one's task from its folder.
 - Order of truth: code and git > task `estado.md` and INDICE > `docs/` > handoffs > any app's memory.
-- Neon effort: High by default (`gemini-4-neon-high`); Extra (`gemini-4-neon-xhigh`) for sign-in core, high-risk areas,
-  hard diagnosis and reviews. Low and Medium are not used here.
+
+## Two modes
+
+- **Direct** (the default when in doubt): I started the task with you, Claude or Neon. Do all of it: task file,
+  implementation, review, `tools/check.ps1`, PR, docs. Neon does not wait for Claude.
+- **Delegated**: another agent sent you the task. Do only what the task file says, do not commit, push or delegate, and
+  hand it back through `estado.md` and `relatorio.md`.
+- To run several tasks with helpers, use the `orquestrador` skill in `.agents/skills/` (private notes, not in git).
+- In direct mode, stop and ask only before: changing how sign-in, stored accounts or the config format work beyond the
+  request; changing a screen or text I did not mention; the updater or installer; a version bump or release; anything
+  under "Environment and safety". Decide the rest and tell me in the report.
+
+| Change | Before the PR is ready |
+|---|---|
+| Any code | `tools/check.ps1` PASSED and one hostile review by a different agent |
+| High-risk area, or the review found something critical or high | another review after the fix, until nothing critical or high is left |
+| Text or docs only | no reviewer |
+| Small fix by Claude outside high-risk areas | rereads the whole diff, no reviewer |
+
+## Reading my requests
+
+- "Write a task about this", "note this" and "for later" mean only the task file and its INDICE line. Implement when I ask
+  to fix, change or build, or when I point at a problem without mentioning a task.
+- In the answer, keep "done" (merged), "in a PR" and "only a task file" apart.
+- Leave alone what I did not mention, above all screens I already like. Compare before and after there too.
+- A bug I showed: reproduce the same symptom, fix it, show it is gone. A green test alone does not close it.
+- Something visible changed: put the before and after image in the answer without being asked.
 
 ## Tasks: issue + task folder
 
@@ -34,8 +59,12 @@ Windows launcher (Electron, porting to Tauri 2 for 1.1.0) that opens the Claude 
   - `relatorio.md` (end, ~30-40 lines): PASSED/FAILED, short real output, what did not run, risks.
 - `.agents/tarefas/INDICE.md`: one line per open task (done tasks move to `INDICE_feitas.md`). Re-read right before
   writing and edit only your own line.
-- Session start: `git status -sb` (unexplained change = stop and ask), read INDICE, follow the task folder.
-- One agent writing at a time. Commit ready work or update `estado.md` before handing off.
+- Session start: `git status -sb` (unexplained change = stop and ask), read INDICE, find the subject by the words I used
+  and follow its folder. I never give ids or paste context. Project-wide state and decisions:
+  `.agents/referencia/estado-atual.md`.
+- One agent writing at a time, always in the real folder: a worktree does not get `.agents/`. Update `estado.md` before
+  handing off.
+- A decision that stays only in the conversation is lost: write it to `estado.md`, the issue or `docs/` right away.
 
 ## Environment and safety
 
@@ -48,15 +77,16 @@ Windows launcher (Electron, porting to Tauri 2 for 1.1.0) that opens the Claude 
   Learn app behaviour only from what it writes in its profile (names, sizes, types, lengths, never values).
 - Interface checks run in Edge via `ui-tests/` (`tools/check.ps1 -Shots`, typed fake `window.launcher`, isolated
   profile); never use the real Edge profile. Real-machine checks stay on my PC.
-- Neon: if a command fails only because of the `agy` sandbox, record it in `estado.md` and ask; never use
-  `--dangerously-skip-permissions`. Check Actions with `gh run list` / `gh run view` (or note in the report if blocked).
+- Neon: Edge, WebView2 and `tools/check.ps1 -Shots`/`-App` do not run inside the Antigravity sandbox; ask to run them
+  outside it. Never use `--dangerously-skip-permissions` or `agy -p`. Check Actions with `gh run list` / `gh run view`.
+- One heavy run at a time on my PC (`check.ps1 -Shots`/`-App`, cargo builds). `-App` opens windows and uses the clipboard.
 
 ## High-risk areas
 
 The sign-in flow (`src/main/signInFlow.ts` and callers), moving/deleting profile folders, writing launcher config
 (`configStore`), and the update/installer path. Before touching them, read `C:\codiguinhos\fable-reports\F15.md`
-(private notes on my PC). Changes here require a fresh-session review by a different agent (Neon and Claude Code review
-each other) following `revisao-cruzada`: findings with `file:line` and class (important, nit, pre-existing), author
+(private notes on my PC). Changes here require a fresh-session review by a different agent (Neon and Claude review each
+other) following `revisao-cruzada`: findings with `file:line` and class (important, nit, pre-existing), author
 verifies claims before acting, max 3 rounds (5 for security/data loss), and the PR states reviewer, rounds and verdict.
 
 ## Pitfalls
@@ -88,11 +118,13 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Commits: *Conventional Commits* with `launcher` scope (`feat(launcher): ...`, `fix(launcher): ...`,
   `docs(launcher): ...`, `ci(launcher): ...`), English, no AI trailers.
 - PRs follow `.github/pull_request_template.md` and include `Closes #<issue>` (or `Part of #<issue>` for multi-PR work).
-- Agents may commit, push their branch and open the PR. Never merge, force-push, or push directly to `main`.
+- The orchestrator may commit, push the branch and open the PR. Merge only after my OK for that PR in the conversation, with
+  CI green and `gh pr merge <n> --merge --match-head-commit <sha>`. Never force-push or push directly to `main`.
+- Merging a version bump publishes a release: say so when asking.
 - Versions after 1.0: fixes bump PATCH, features/phases bump MINOR (`docs/PHASES.md`). `CHANGELOG.md` uses *Keep a
   Changelog* with plain-language Highlights; release notes come from `## [version]`.
 - Merging to `main` tags `v<version>` and publishes the GitHub Release; PR builds upload the installer artifact
-  (`scripts\install-latest.ps1 -Pr <n>`). I test and merge; the next phase starts only after merge.
+  (`scripts\install-latest.ps1 -Pr <n>`). The next phase starts only after the merge.
 
 ## Stack, commands and architecture
 
