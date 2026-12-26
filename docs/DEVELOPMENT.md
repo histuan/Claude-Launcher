@@ -1,14 +1,34 @@
 # How the launcher is developed
 
-The code is written with [Claude Code](https://claude.com/claude-code). This page describes the process around it:
-how work is split, what checks it before a release, and how a second model reviews it.
+The code is written with AI agents, coordinated from one main conversation in
+[T3 Code](https://github.com/pingdotgg/t3code).
+This page describes how a task goes from an idea to a merged Pull Request. The rules the agents follow are in
+[`AGENTS.md`](../AGENTS.md).
 
-## Phases, one PR each
+## Who does what
 
-Work is planned in phases ([`PHASES.md`](./PHASES.md); Phases 0–6 in [`phases-v1.md`](./phases-v1.md)). Each phase
-has its own issue (`[launcher] Phase N — …`), runs on its own branch and ends in one Pull Request to `main` that
-closes that issue. The PR bumps the version in `package.json` and adds its section to
-[`CHANGELOG.md`](../CHANGELOG.md). Small documentation changes go straight to `main`.
+| Role | Who |
+|---|---|
+| Planning, task files, checking diffs and reports | Claude, in the main conversation |
+| Logic, main process, tests, CI and scripts | Gemini Neon, in Antigravity |
+| Visual work, high-risk core and backup | Claude Code |
+| Decisions, tests on a real PC, merge and release | The maintainer |
+
+Any agent can continue a task that another one started. Only one agent writes at a time.
+
+## From task to Pull Request
+
+Work is planned in phases ([`PHASES.md`](./PHASES.md), with Phases 0-6 in [`phases-v1.md`](./phases-v1.md)). What changes
+and why is public, in GitHub Issues. Each task also has a private folder with three files:
+
+- `ficha.md`, written before the code: the goal, what may and must not be touched, and the checks that prove it is done.
+- `estado.md`, updated during the work: what is done, what is left and the next step. Another agent reads it to continue.
+- `relatorio.md`, written at the end: the result of the checks, what did not run and the risks.
+
+Every change, documentation included, runs on its own branch and ends in a Pull Request to `main`. Agents can push the
+branch and open the PR. They never merge, force-push or push to `main`.
+
+When a mistake happens, it is added to the pitfalls list in `AGENTS.md`. Every new test must fail without its fix.
 
 ## CI
 
@@ -20,6 +40,9 @@ to `main`:
 - on Windows, the NSIS installer is built; a PR run uploads it as an artifact;
 - on a push to `main`, it creates the tag `v<version>` and a GitHub Release with the installer and the notes from
   `CHANGELOG.md`.
+
+[`.github/workflows/tauri.yml`](../.github/workflows/tauri.yml) covers the port to Tauri 2 (planned for 1.1.0). It runs on
+Windows when the files it depends on change.
 
 The tests also run the launcher's parsers against stored files from each Claude Desktop version it was tested with
 (`test/fixtures/claude-<version>/`), so a change in what Claude writes shows up as a failing test.
@@ -43,19 +66,19 @@ the installer to `%USERPROFILE%\Downloads`.
 
 ## One command to check everything
 
-Run [`tools/check.ps1`](../tools/check.ps1) from the repository root to check types and tests in one step:
+Run [`tools/check.ps1`](../tools/check.ps1) from the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/check.ps1
 ```
 
-It runs `npm run typecheck` and `npm test`, prints only failures and the summary counts, and ends with `PASSED` or
-`FAILED: <reason>` (exit code 0 or 1).
+It checks types, runs the Node tests and, for the Rust code, runs `cargo fmt`, `clippy` and `cargo test`. The last line is
+`PASSED` or `FAILED: <reasons>` (exit code 0 or 1), and a task is done only when it says `PASSED`.
 
-Pass `-Shots` to also run the Electron UI harness with its default scenario and write screenshots to `out/shots/`.
-The harness uses a fake preload and never opens Claude Desktop or touches real profiles. The script looks for the
-harness in `$env:LAUNCHER_HARNESS` or `C:\codiguinhos\launcher-harness`, and skips screenshots with a warning if
-neither exists.
+- `-Shots` runs the interface tests in Edge with Playwright: screenshot comparison and accessibility checks with axe-core.
+- `-App` builds the Tauri app and tests the real binary on temporary folders.
+
+None of them opens Claude Desktop or touches real profiles.
 
 ## Tested on a real PC before the merge
 
@@ -65,18 +88,13 @@ only after that, and the next phase starts only after the merge.
 
 ## Cross-model review
 
-Opus implements each phase. Fable, a different model, reviews each PR and audits the project before the merge.
-Findings and their fixes are posted as comments on the PR.
+Changes in the high-risk areas are reviewed in a new session by a different agent from the one that wrote them: Neon and
+Claude Code review each other. These areas are the sign-in flow, moving or deleting profile folders, writing the
+launcher's config, and the update and installer path.
 
-Example from 1.0.1: Fable 5.2 reviewed PR #57 in a separate Claude Code session
-([review comment](https://github.com/histuan/Claude-Launcher/pull/57#issuecomment-6788792604)). 1.0.1 added
-**Sign in again** to the ⋯ menu of every extra card, including signed-in ones. The review found that on a signed-in
-card, pressing **I'm signed in** without signing in could replace a working profile with a signed-out
-one: `finish()` deleted the account folder before moving the new profile in, because the code still assumed that
-only never-signed-in cards could get there. The fix ([`623efed`](https://github.com/histuan/Claude-Launcher/commit/623efed))
-moves the new profile in only if it holds a session, sets the old folder aside until the move is done, and adds
-tests for each case ([reply to the review](https://github.com/histuan/Claude-Launcher/pull/57#issuecomment-6789074224)).
-1.0.1 was then tested on a Windows PC with Claude Desktop 5.1231.0.0 before the merge.
+Each finding needs the file and line, and a class: important, nit or pre-existing. The author checks a finding before
+acting on it. A review has at most 3 rounds, or 5 when it involves security or data loss, and the PR states the reviewer,
+the rounds and the verdict.
 
 ## Security audit
 
