@@ -118,7 +118,8 @@ export const strings = {
     waiting: {
       title: 'Use the new Claude window to sign in',
       body: 'A blank Claude window opened. Sign in there with the account for this card (email or Google). '
-        + 'The launcher notices it by itself.',
+        + 'The launcher notices it by itself.\n\nIf Claude says its data folder was renamed or moved, press OK and don\'t '
+        + 'rename anything. Your main account was set aside and comes back at the end.',
     },
     /** Shown at once after the click, until the sign-in window is up. */
     starting: {

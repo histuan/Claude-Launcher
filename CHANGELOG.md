@@ -8,6 +8,16 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+### Fixed
+
+- Recent Claude versions show **Claude's data folder was renamed or moved** while an account is being added, and suggest
+  renaming a folder. The launcher set that folder aside on purpose and puts it back at the end, so the sign-in screen now
+  says to press **OK** and rename nothing.
+
+### Changed
+
+- **Copy diagnostics** shows **Copied** for 1 second instead of 2.
+
 ## [1.0.5] - 2026-12-21
 
 Receive memories works with large exports, the greeting changes through the day, and the update window says what it
