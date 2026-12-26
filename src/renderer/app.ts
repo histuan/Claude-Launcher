@@ -1216,7 +1216,7 @@ version.addEventListener('click', () => void api.openVersionNotes());
 const whatsNewLink = byId('whatsnew-link');
 whatsNewLink.textContent = strings.whatsNew.link;
 whatsNewLink.addEventListener('click', () => void showHistory());
-// "Copy diagnostics" (0.7.0): the main process builds the report; the link says "Copied" for ~2 s.
+// "Copy diagnostics" (0.7.0): the main process builds the report; the link says "Copied" for ~1 s.
 const diagnostics = byId<HTMLButtonElement>('diagnostics');
 diagnostics.textContent = strings.diagnostics.link;
 let diagnosticsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1224,7 +1224,7 @@ diagnostics.addEventListener('click', async () => {
   const copied = await api.copyDiagnostics().catch(() => false);
   diagnostics.textContent = copied ? strings.diagnostics.copied : strings.diagnostics.failed;
   clearTimeout(diagnosticsTimer);
-  diagnosticsTimer = setTimeout(() => { diagnostics.textContent = strings.diagnostics.link; }, 2_000);
+  diagnosticsTimer = setTimeout(() => { diagnostics.textContent = strings.diagnostics.link; }, 1_000);
 });
 updateGreetingForTime();
 renderName();
