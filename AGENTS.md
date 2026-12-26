@@ -78,6 +78,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
   running); every app test points `claudeApp` to the fake Claude binary and Main scenarios run only when `CI=true`.
 - Tests must never terminate processes by a saved PID alone or with `taskkill /T` (Windows reuses PIDs and `/T` follows
   parent PIDs); use `killFakeProcesses`, which checks that each process executable lives inside the test folder.
+- In Tauri 2, returning `Err` from `.setup()` exits silently in release builds; handle user-visible startup failures
+  inside `setup()` with `cleanup_before_exit()`, a Windows error dialog and `std::process::exit(1)`.
 
 ## GitHub process
 

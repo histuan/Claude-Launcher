@@ -15,17 +15,6 @@ fn ok_result(app: &AppHandle, store: &ConfigStore, accounts: &AccountsState) -> 
 }
 
 #[tauri::command(async)]
-pub fn close_account(
-    app: AppHandle,
-    store: State<'_, ConfigStore>,
-    accounts: State<'_, AccountsState>,
-    id: String,
-) -> ActionResult {
-    let _ = id;
-    ok_result(&app, &store, &accounts)
-}
-
-#[tauri::command(async)]
 pub fn start_sign_in(
     app: AppHandle,
     store: State<'_, ConfigStore>,
@@ -47,18 +36,6 @@ pub fn finish_sign_in() {}
 
 #[tauri::command]
 pub fn wait_longer_sign_in() {}
-
-#[tauri::command(async)]
-pub fn remove_account(
-    app: AppHandle,
-    store: State<'_, ConfigStore>,
-    accounts: State<'_, AccountsState>,
-    id: String,
-    close_first: bool,
-) -> ActionResult {
-    let _ = (id, close_first);
-    ok_result(&app, &store, &accounts)
-}
 
 #[tauri::command]
 pub fn update_later() {}

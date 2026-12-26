@@ -1,4 +1,4 @@
-// Account state, Windows display name lookup, running accounts, launch and card editing commands.
+// Account state, Windows display name lookup, running accounts, launch, close, remove and card editing commands.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,18 +23,19 @@ pub struct AccountsState {
     photos: Mutex<HashMap<String, String>>,
     windows_name: Mutex<WindowsNameState>,
     last_running: Mutex<Vec<String>>,
-    opening: Arc<AtomicBool>,
+    /// Shared lock preventing open, close and remove from running at the same time.
+    action_busy: Arc<AtomicBool>,
     first_state_timing: OnceLock<(u128, u128)>,
     first_process_query: AtomicBool,
     process_query_failing: AtomicBool,
 }
 
-struct OpeningGuard {
+struct ActionGuard {
     flag: Arc<AtomicBool>,
     release: bool,
 }
 
-impl OpeningGuard {
+impl ActionGuard {
     fn try_acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
         if flag.swap(true, Ordering::SeqCst) {
             None
@@ -51,7 +52,7 @@ impl OpeningGuard {
     }
 }
 
-impl Drop for OpeningGuard {
+impl Drop for ActionGuard {
     fn drop(&mut self) {
         if self.release {
             self.flag.store(false, Ordering::SeqCst);
@@ -71,7 +72,7 @@ impl AccountsState {
                 value: cached,
             }),
             last_running: Mutex::new(Vec::new()),
-            opening: Arc::new(AtomicBool::new(false)),
+            action_busy: Arc::new(AtomicBool::new(false)),
             first_state_timing: OnceLock::new(),
             first_process_query: AtomicBool::new(false),
             process_query_failing: AtomicBool::new(false),
@@ -83,6 +84,11 @@ impl AccountsState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    fn forget_running(&self, id: &str) {
+        let mut guard = self.last_running.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|running_id| running_id != id);
     }
 
     pub fn first_state_timing(&self) -> (u128, u128) {
@@ -470,7 +476,7 @@ where
     FLaunch: FnOnce(&str, Option<&str>) -> std::io::Result<Option<u32>>,
     FFront: FnOnce(u32) -> bool,
 {
-    let Some(mut guard) = OpeningGuard::try_acquire(&accounts_state.opening) else {
+    let Some(mut guard) = ActionGuard::try_acquire(&accounts_state.action_busy) else {
         return OpenOutcome {
             error: None,
             should_exit: false,
@@ -601,6 +607,289 @@ pub fn set_photo(
 ) -> Result<LauncherState, String> {
     let cfg = apply_set_photo(&store, &accounts, &id, data_url)?;
     Ok(build_state(&app, &store, &accounts, &cfg))
+}
+
+fn safe_log_id(id: &str) -> String {
+    let clean: String = id
+        .chars()
+        .take(40)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() {
+        "unknown".to_string()
+    } else {
+        clean
+    }
+}
+
+fn log_account_action(
+    log: Option<&TimingsLog>,
+    action: &str,
+    id: &str,
+    outcome: &str,
+    started: Instant,
+) {
+    if let Some(timings) = log {
+        timings.write(format!(
+            "{action} {}: {outcome}: {} ms",
+            safe_log_id(id),
+            started.elapsed().as_millis()
+        ));
+    }
+}
+
+/// Core close-account flow with injectable process closer and shared action lock.
+fn execute_close_account<FClose>(
+    accounts_state: &AccountsState,
+    cfg: &LauncherConfig,
+    id: &str,
+    log: Option<&TimingsLog>,
+    close_profile: FClose,
+) -> Option<ActionError>
+where
+    FClose: FnOnce(Option<&str>, Option<&str>) -> Result<bool, ProcessQueryError>,
+{
+    let t0 = Instant::now();
+    let Some(_guard) = ActionGuard::try_acquire(&accounts_state.action_busy) else {
+        log_account_action(log, "close account", id, "busy", t0);
+        return None;
+    };
+
+    let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
+        log_account_action(log, "close account", id, "unknown", t0);
+        return None;
+    };
+
+    let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
+    match close_profile(account.profile_dir.as_deref(), known_exe) {
+        Ok(true) => {
+            accounts_state.forget_running(id);
+            log_account_action(log, "close account", id, "ok", t0);
+            None
+        }
+        Ok(false) => {
+            log_account_action(log, "close account", id, "closeFailed", t0);
+            Some(ActionError::CloseFailed)
+        }
+        Err(err) => {
+            eprintln!("Could not close account {}: {err}", safe_log_id(id));
+            log_account_action(log, "close account", id, "closeFailed", t0);
+            Some(ActionError::CloseFailed)
+        }
+    }
+}
+
+/// Core remove-account flow with shared action lock, strict pre-delete re-check, folder delete,
+/// photo cleanup and card removal (order matches Electron's `removeProfile` + `removeExisting`).
+#[allow(clippy::too_many_arguments)]
+fn execute_remove_account<FRunning, FClose, FDelete>(
+    store: &ConfigStore,
+    accounts_state: &AccountsState,
+    id: &str,
+    close_first: bool,
+    log: Option<&TimingsLog>,
+    mut is_running: FRunning,
+    close_profile: FClose,
+    delete_dir: FDelete,
+) -> Option<ActionError>
+where
+    FRunning: FnMut(&str, Option<&str>) -> Result<bool, ProcessQueryError>,
+    FClose: FnOnce(&str, Option<&str>) -> Result<bool, ProcessQueryError>,
+    FDelete: FnOnce(&str) -> std::io::Result<()>,
+{
+    let t0 = Instant::now();
+    let Some(_guard) = ActionGuard::try_acquire(&accounts_state.action_busy) else {
+        log_account_action(log, "remove account", id, "busy", t0);
+        return None;
+    };
+
+    let cfg = store.current();
+    let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
+        log_account_action(log, "remove account", id, "ignored", t0);
+        return None;
+    };
+    if store::is_main(account) {
+        log_account_action(log, "remove account", id, "ignored", t0);
+        return None;
+    }
+    let Some(dir) = account.profile_dir.as_deref() else {
+        log_account_action(log, "remove account", id, "ignored", t0);
+        return None;
+    };
+
+    let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
+
+    // Step 1: check running state (strict).
+    match is_running(dir, known_exe) {
+        Ok(true) => {
+            if !close_first {
+                log_account_action(log, "remove account", id, "running", t0);
+                return Some(ActionError::Running);
+            }
+            match close_profile(dir, known_exe) {
+                Ok(true) => {
+                    accounts_state.forget_running(id);
+                }
+                Ok(false) => {
+                    log_account_action(log, "remove account", id, "closeFailed", t0);
+                    return Some(ActionError::CloseFailed);
+                }
+                Err(err) => {
+                    eprintln!(
+                        "Could not close account {} before removal: {err}",
+                        safe_log_id(id)
+                    );
+                    log_account_action(log, "remove account", id, "closeFailed", t0);
+                    return Some(ActionError::CloseFailed);
+                }
+            }
+        }
+        Ok(false) => {}
+        Err(err) => {
+            eprintln!(
+                "Could not check processes for account {}: {err}",
+                safe_log_id(id)
+            );
+            log_account_action(log, "remove account", id, "closeFailed", t0);
+            return Some(ActionError::CloseFailed);
+        }
+    }
+
+    // Step 2: confirm once more right before deleting that the profile is closed.
+    match is_running(dir, known_exe) {
+        Ok(false) => {}
+        Ok(true) => {
+            let (err, label) = if close_first {
+                (ActionError::CloseFailed, "closeFailed")
+            } else {
+                (ActionError::Running, "running")
+            };
+            log_account_action(log, "remove account", id, label, t0);
+            return Some(err);
+        }
+        Err(err) => {
+            eprintln!(
+                "Could not confirm account {} is closed before removal: {err}",
+                safe_log_id(id)
+            );
+            log_account_action(log, "remove account", id, "closeFailed", t0);
+            return Some(ActionError::CloseFailed);
+        }
+    }
+
+    // Step 3: delete the profile folder (fails with `folder` while keeping photo and card intact).
+    if let Err(err) = delete_dir(dir) {
+        eprintln!(
+            "Could not delete the profile folder for {}: {err}",
+            safe_log_id(id)
+        );
+        log_account_action(log, "remove account", id, "folder", t0);
+        return Some(ActionError::Folder);
+    }
+
+    // Step 4: delete photo (best effort) and remove card from config.
+    accounts_state
+        .photos
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
+    if let Err(err) = store::delete_photo(store.photos_dir(), id) {
+        eprintln!("Could not delete the photo for {}: {err}", safe_log_id(id));
+    }
+
+    if let Err(err) = store.update(|c| store::remove_account(c, id)) {
+        eprintln!(
+            "Could not save config after removing {}: {err}",
+            safe_log_id(id)
+        );
+        log_account_action(log, "remove account", id, "folder", t0);
+        return Some(ActionError::Folder);
+    }
+
+    accounts_state.forget_running(id);
+    log_account_action(log, "remove account", id, "ok", t0);
+    None
+}
+
+#[tauri::command]
+pub async fn close_account(app: AppHandle, id: String) -> ActionResult {
+    let app_task = app.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        let store = app_task.state::<ConfigStore>();
+        let accounts = app_task.state::<AccountsState>();
+        let log = app_task.state::<TimingsLog>();
+        let cfg = store.current();
+        let error = execute_close_account(&accounts, &cfg, &id, Some(&log), claude::close_profile);
+        let latest = store.current();
+        ActionResult {
+            state: build_state(&app_task, &store, &accounts, &latest),
+            error,
+        }
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("close_account worker failed: {err}");
+            let store = app.state::<ConfigStore>();
+            let accounts = app.state::<AccountsState>();
+            let latest = store.current();
+            ActionResult {
+                state: build_state(&app, &store, &accounts, &latest),
+                error: Some(ActionError::CloseFailed),
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn remove_account(app: AppHandle, id: String, close_first: bool) -> ActionResult {
+    let app_task = app.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        let store = app_task.state::<ConfigStore>();
+        let accounts = app_task.state::<AccountsState>();
+        let log = app_task.state::<TimingsLog>();
+        let error = execute_remove_account(
+            &store,
+            &accounts,
+            &id,
+            close_first,
+            Some(&log),
+            |dir, known| claude::is_profile_running_strict(Some(dir), known),
+            |dir, known| claude::close_profile(Some(dir), known),
+            |dir| {
+                let user_profile = std::env::var("USERPROFILE").map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set")
+                })?;
+                claude::delete_profile_dir(dir, &user_profile)
+            },
+        );
+        let latest = store.current();
+        ActionResult {
+            state: build_state(&app_task, &store, &accounts, &latest),
+            error,
+        }
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("remove_account worker failed: {err}");
+            let store = app.state::<ConfigStore>();
+            let accounts = app.state::<AccountsState>();
+            let latest = store.current();
+            ActionResult {
+                state: build_state(&app, &store, &accounts, &latest),
+                error: Some(ActionError::CloseFailed),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1005,6 +1294,359 @@ mod tests {
         assert!(lines[0].ends_with("  find Claude.exe: lookup: 420 ms"));
         assert!(lines[1].ends_with("  find Claude.exe: not installed: 310 ms"));
         assert!(lines[2].ends_with("  find Claude.exe: failed (timeout): 15000 ms"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_account_closes_exact_profile_logs_id_outcome_time_only_and_handles_failures() {
+        let dir = temp_dir("close-flow");
+        let work_dir = r"C:\Users\SecretName\ClaudeProfiles\work";
+        let cfg_json = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": "Secret Main", "profileDir": null },
+                { "id": "work", "label": "Secret Work Label", "email": "secret@example.com", "profileDir": work_dir }
+            ]
+        });
+        fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
+        let store = ConfigStore::load(dir.clone()).expect("load");
+        let cfg = store.current();
+        let accounts = AccountsState::new(&cfg, store.photos_dir(), Instant::now());
+        let log = TimingsLog::new(dir.join("sign-in-timings.log"));
+
+        // Close extra account: passes Some(work_dir)
+        let mut seen_dir: Option<Option<String>> = None;
+        let err = execute_close_account(&accounts, &cfg, "work", Some(&log), |p, _| {
+            seen_dir = Some(p.map(str::to_string));
+            Ok(true)
+        });
+        assert_eq!(err, None);
+        assert_eq!(seen_dir, Some(Some(work_dir.to_string())));
+
+        // Close Main: passes None
+        let mut seen_main: Option<Option<String>> = None;
+        let err_main = execute_close_account(&accounts, &cfg, "main", Some(&log), |p, _| {
+            seen_main = Some(p.map(str::to_string));
+            Ok(true)
+        });
+        assert_eq!(err_main, None);
+        assert_eq!(seen_main, Some(None));
+
+        // Survivor -> CloseFailed
+        let stuck = execute_close_account(&accounts, &cfg, "work", Some(&log), |_, _| Ok(false));
+        assert_eq!(stuck, Some(ActionError::CloseFailed));
+
+        // Unreadable process error -> CloseFailed
+        let unreadable = execute_close_account(&accounts, &cfg, "work", Some(&log), |_, _| {
+            Err(ProcessQueryError::UnreadableProcess { pid: 55 })
+        });
+        assert_eq!(unreadable, Some(ActionError::CloseFailed));
+
+        let text = log.read_text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines.len(),
+            4,
+            "expected 1 log line per close action: {text}"
+        );
+        assert!(lines[0].contains("  close account work: ok: ") && lines[0].ends_with(" ms"));
+        assert!(lines[1].contains("  close account main: ok: ") && lines[1].ends_with(" ms"));
+        assert!(lines[2].contains("  close account work: closeFailed: "));
+        assert!(lines[3].contains("  close account work: closeFailed: "));
+        for forbidden in [
+            "Secret Work Label",
+            "Secret Main",
+            "SecretName",
+            "secret@example.com",
+            "ClaudeProfiles",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "log must never contain {forbidden}: {text}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_account_enforces_order_recheck_main_guard_and_log_privacy() {
+        let dir = temp_dir("remove-flow");
+        let work_dir = r"C:\Users\SecretName\ClaudeProfiles\work";
+        let home_dir = r"C:\Users\SecretName\ClaudeProfiles\home";
+        let cfg_json = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": null, "profileDir": null },
+                { "id": "work", "label": "Secret Work", "email": "secret@example.com", "profileDir": work_dir },
+                { "id": "home", "label": "Secret Home", "profileDir": home_dir }
+            ]
+        });
+        fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
+        let store = ConfigStore::load(dir.clone()).expect("load");
+        let accounts = AccountsState::new(&store.current(), store.photos_dir(), Instant::now());
+        let log = TimingsLog::new(dir.join("sign-in-timings.log"));
+        apply_set_photo(&store, &accounts, "work", Some(png_data_url(128)))
+            .expect("save work photo");
+        assert!(store.photos_dir().join("work.png").exists());
+
+        // Main is never removed.
+        let touched = std::cell::Cell::new(false);
+        assert_eq!(
+            execute_remove_account(
+                &store,
+                &accounts,
+                "main",
+                true,
+                Some(&log),
+                |_, _| {
+                    touched.set(true);
+                    Ok(false)
+                },
+                |_, _| {
+                    touched.set(true);
+                    Ok(true)
+                },
+                |_| {
+                    touched.set(true);
+                    Ok(())
+                }
+            ),
+            None
+        );
+        assert!(!touched.get());
+        assert_eq!(store.current().accounts.len(), 3);
+
+        // Running without closeFirst -> Running; folder, photo and card stay.
+        let mut deleted = false;
+        let running_err = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            false,
+            Some(&log),
+            |_, _| Ok(true),
+            |_, _| Ok(true),
+            |_| {
+                deleted = true;
+                Ok(())
+            },
+        );
+        assert_eq!(running_err, Some(ActionError::Running));
+        assert!(!deleted);
+        assert!(store.photos_dir().join("work.png").exists());
+        assert_eq!(store.current().accounts.len(), 3);
+
+        // Process query error (unreadable claude.exe) -> CloseFailed; folder stays.
+        let query_err = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            false,
+            Some(&log),
+            |_, _| Err(ProcessQueryError::UnreadableProcess { pid: 99 }),
+            |_, _| Ok(true),
+            |_| {
+                deleted = true;
+                Ok(())
+            },
+        );
+        assert_eq!(query_err, Some(ActionError::CloseFailed));
+        assert!(!deleted);
+
+        // Reopened right before delete (second is_running call returns true) -> refused, folder stays!
+        let mut checks = 0usize;
+        let reopened_err = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            true,
+            Some(&log),
+            |_, _| {
+                checks += 1;
+                Ok(true) // both initial check and pre-delete re-check see it running
+            },
+            |_, _| Ok(true),
+            |_| {
+                deleted = true;
+                Ok(())
+            },
+        );
+        assert_eq!(
+            checks, 2,
+            "must re-check running state right before deleting"
+        );
+        assert_eq!(reopened_err, Some(ActionError::CloseFailed));
+        assert!(!deleted);
+
+        // Folder delete fails -> Folder error, photo and card stay intact!
+        let folder_err = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            false,
+            Some(&log),
+            |_, _| Ok(false),
+            |_, _| Ok(true),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "locked",
+                ))
+            },
+        );
+        assert_eq!(folder_err, Some(ActionError::Folder));
+        assert!(store.photos_dir().join("work.png").exists());
+        assert!(accounts
+            .photo_map_for(&store.current())
+            .contains_key("work"));
+        assert_eq!(store.current().accounts.len(), 3);
+
+        // Close and remove succeeds: closes -> re-checks -> deletes folder -> deletes photo -> removes card.
+        let steps = std::cell::RefCell::new(Vec::<&'static str>::new());
+        let running_now = std::cell::Cell::new(true);
+        let ok = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            true,
+            Some(&log),
+            |d, _| {
+                assert_eq!(d, work_dir);
+                steps.borrow_mut().push("check");
+                Ok(running_now.get())
+            },
+            |d, _| {
+                assert_eq!(d, work_dir);
+                steps.borrow_mut().push("close");
+                running_now.set(false);
+                Ok(true)
+            },
+            |d| {
+                assert_eq!(d, work_dir);
+                steps.borrow_mut().push("delete");
+                Ok(())
+            },
+        );
+        assert_eq!(ok, None);
+        assert_eq!(*steps.borrow(), vec!["check", "close", "check", "delete"]);
+        assert!(!store.photos_dir().join("work.png").exists());
+        assert!(!accounts
+            .photo_map_for(&store.current())
+            .contains_key("work"));
+        let remaining: Vec<String> = store.current().accounts.into_iter().map(|a| a.id).collect();
+        assert_eq!(remaining, vec!["main", "home"]);
+
+        let text = log.read_text();
+        assert!(text.contains("  remove account work: running: "));
+        assert!(text.contains("  remove account work: folder: "));
+        assert!(text.contains("  remove account work: ok: "));
+        for forbidden in [
+            "Secret Work",
+            "SecretName",
+            "secret@example.com",
+            "ClaudeProfiles",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "log must never contain {forbidden}: {text}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_action_lock_prevents_concurrent_open_close_and_remove() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Barrier;
+
+        let dir = temp_dir("shared-lock");
+        let work_dir = r"C:\Users\John\ClaudeProfiles\work";
+        let cfg_json = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": null, "profileDir": null },
+                { "id": "work", "label": "Work", "profileDir": work_dir }
+            ]
+        });
+        fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
+        let store = Arc::new(ConfigStore::load(dir.clone()).expect("load"));
+        let cfg = store.current();
+        let accounts = Arc::new(AccountsState::new(&cfg, store.photos_dir(), Instant::now()));
+
+        // While close_account is in flight, open_account and remove_account cannot run.
+        let started = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let acc1 = Arc::clone(&accounts);
+        let cfg1 = cfg.clone();
+        let b_start = Arc::clone(&started);
+        let b_rel = Arc::clone(&release);
+        let t_close = std::thread::spawn(move || {
+            execute_close_account(&acc1, &cfg1, "work", None, |_, _| {
+                b_start.wait();
+                b_rel.wait();
+                Ok(true)
+            })
+        });
+
+        started.wait();
+        let open_calls = AtomicUsize::new(0);
+        let remove_calls = AtomicUsize::new(0);
+        let open_during_close = execute_open_account(
+            &accounts,
+            &cfg,
+            "work",
+            || {
+                open_calls.fetch_add(1, Ordering::SeqCst);
+                ClaudeLookup::NotInstalled
+            },
+            |_| Ok(()),
+            |_, _| Ok(Some(1)),
+            |_| true,
+        );
+        let remove_during_close = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            true,
+            None,
+            |_, _| {
+                remove_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(false)
+            },
+            |_, _| Ok(true),
+            |_| {
+                remove_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        release.wait();
+
+        assert_eq!(t_close.join().unwrap(), None);
+        assert_eq!(open_during_close.error, None);
+        assert!(!open_during_close.should_exit);
+        assert_eq!(remove_during_close, None);
+        assert_eq!(open_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(remove_calls.load(Ordering::SeqCst), 0);
+
+        // Lock is released once close finishes: a follow-up remove now runs normally.
+        let after_close = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            false,
+            None,
+            |_, _| {
+                remove_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            },
+            |_, _| Ok(true),
+            |_| Ok(()),
+        );
+        assert_eq!(after_close, Some(ActionError::Running));
+        assert_eq!(remove_calls.load(Ordering::SeqCst), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

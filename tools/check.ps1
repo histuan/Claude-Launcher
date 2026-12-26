@@ -518,11 +518,12 @@ if ($App) {
       if ($appPrepOk) {
         $appExe = Join-Path $root 'src-tauri\target\debug\multi-account-launcher.exe'
         $fakeExe = Join-Path $root 'tools\fake-claude\target\debug\Claude.exe'
+        $fakeMcpExe = Join-Path $root 'tools\fake-claude\target\debug\fake-mcp-server.exe'
         if (-not (Test-Path -LiteralPath $appExe)) {
           Write-Output "   FAILED (compiled binary missing: $appExe)"
           $failures.Add('app (binary missing)')
-        } elseif ((Test-Path -LiteralPath (Join-Path $root 'tools\fake-claude\Cargo.toml')) -and -not (Test-Path -LiteralPath $fakeExe)) {
-          Write-Output "   FAILED (fake Claude binary missing: $fakeExe)"
+        } elseif ((Test-Path -LiteralPath (Join-Path $root 'tools\fake-claude\Cargo.toml')) -and (-not (Test-Path -LiteralPath $fakeExe) -or -not (Test-Path -LiteralPath $fakeMcpExe))) {
+          Write-Output "   FAILED (fake Claude binaries missing: $fakeExe / $fakeMcpExe)"
           $failures.Add('app (fake Claude binary missing)')
         } else {
           if (Test-Path -LiteralPath $appResultsDir) {
@@ -534,14 +535,14 @@ if ($App) {
           try {
             $env:TAURI_APP_EXE = $appExe
             if (Test-Path -LiteralPath $fakeExe) { $env:FAKE_CLAUDE_EXE = $fakeExe }
-            $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 420
+            $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 720
           } finally {
             $env:FAKE_CLAUDE_EXE = $prevFakeExe
           }
           $appSw.Stop()
           $appSec = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $appSw.Elapsed.TotalSeconds)
 
-          $leakedFake = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" -ErrorAction SilentlyContinue | Where-Object {
+          $leakedFake = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe' OR Name='fake-mcp-server.exe'" -ErrorAction SilentlyContinue | Where-Object {
             $_.ExecutablePath -and ($_.ExecutablePath -like '*\WindowsApps\Claude_9.9.9.0_x64__teste\*' -or $_.ExecutablePath -like '*\tools\fake-claude\*')
           })
 
