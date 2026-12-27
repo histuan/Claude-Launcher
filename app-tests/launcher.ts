@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, type Browser, type Page } from '@playwright/test';
+import { strings } from '../src/renderer/strings.js';
 
 export const DEV_DATA_DIR_NAME = 'claude-launcher-tauri-dev';
 export const FAKE_CLAUDE_PACKAGE = 'Claude_9.9.9.0_x64__teste';
@@ -460,6 +461,10 @@ function waitForExit(child: ChildProcess, timeoutMs = 10_000): Promise<number | 
   });
 }
 
+/**
+ * Waits, without attaching, until the launcher's own script has run. Attaching while the first navigation is still pending
+ * can leave the page on about:blank until the test gives up (seen on slow CI machines).
+ */
 async function waitForCdpReady(
   port: number,
   child: ChildProcess,
@@ -468,19 +473,21 @@ async function waitForCdpReady(
 ): Promise<string> {
   const endpoint = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + timeoutMs;
+  let targets = 'none';
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       throw new Error(`Tauri app exited early (code ${child.exitCode}) before CDP was ready.\nstderr:\n${getStderr()}`);
     }
     try {
-      const res = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(500) });
-      if (res.ok) return endpoint;
+      const res = await fetch(`${endpoint}/json/list`, { signal: AbortSignal.timeout(500) });
+      targets = await res.text();
+      if ((JSON.parse(targets) as { title: string }[]).some((target) => target.title === strings.appName)) return endpoint;
     } catch {
       // CDP endpoint not listening yet; retry shortly.
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error(`Timed out waiting for WebView2 CDP on ${endpoint}.\nstderr:\n${getStderr()}`);
+  throw new Error(`Timed out waiting for the launcher page on ${endpoint}.\nTargets: ${targets}\nstderr:\n${getStderr()}`);
 }
 
 async function waitForPage(browser: Browser, timeoutMs = 15_000): Promise<Page> {
