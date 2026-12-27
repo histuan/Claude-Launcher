@@ -238,13 +238,14 @@ fn volume_serial(dir: &Path) -> io::Result<u32> {
 #[cfg(target_os = "windows")]
 fn rename_folder(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
 
     let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
     let (from, to) = (wide(from), wide(to));
-    // `fs::rename` would replace an empty folder. With no flags, an existing destination or another drive is an error.
+    // `fs::rename` would replace an empty folder. Without the replace and copy flags, an existing destination or another
+    // drive is an error. Write-through asks for the rename to reach the disk before the marker, on another drive, says so.
     // SAFETY: both buffers end with a zero and live until the call returns.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

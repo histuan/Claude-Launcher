@@ -105,7 +105,8 @@ impl SignIn<'_> {
         {
             return Err(ActionError::Pending);
         }
-        if marker.account.is_new && exists(card).map_err(io_folder)? {
+        // Also asked for a card that is signed in again: its drive may be disconnected.
+        if exists(card).map_err(io_folder)? && marker.account.is_new {
             return Err(folder("the new card's folder already exists".to_string()));
         }
         if !self
@@ -271,7 +272,10 @@ impl SignIn<'_> {
     fn try_recover(&self, mut marker: Marker) -> io::Result<SignInStatus> {
         let card = marker.account.profile_dir.clone();
         let moved = moved_by_1_0_x(&marker)?;
-        let arrived = exists(&card)? || exists(&self.paths.discard())?;
+        // Under `Adopted` the card's folder must be there. Without it (lost in a power cut, deleted by someone), finishing
+        // would delete the previous session with nothing in its place.
+        let arrived =
+            exists(&card)? || (marker.state == State::Moving && exists(&self.paths.discard())?);
         let session_waiting =
             marker.state == State::Moving && !arrived && self.session_in_slot(&marker)?;
         let mut touched = old_folders(&card)?;
@@ -356,14 +360,18 @@ impl SignIn<'_> {
 /// one in the card does not count.
 fn moved_by_1_0_x(marker: &Marker) -> io::Result<bool> {
     let card = &marker.account.profile_dir;
-    if marker.version != 1 || marker.state != State::SigningIn || exists(&marker.slot)? {
+    if marker.version != 1
+        || marker.state != State::SigningIn
+        || exists(&marker.slot)?
+        || !exists(card)?
+    {
         return Ok(false);
     }
-    let filled = match fs::symlink_metadata(claude::to_extended_length_path(card)) {
-        Ok(meta) if meta.is_dir() && !claude::is_reparse_point(&meta) => meta.modified()?,
-        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-        _ => return Ok(false),
-    };
+    let meta = fs::symlink_metadata(claude::to_extended_length_path(card))?;
+    if !meta.is_dir() || claude::is_reparse_point(&meta) {
+        return Ok(false);
+    }
+    let filled = meta.modified()?;
     let filled = filled.duration_since(UNIX_EPOCH).unwrap_or_default();
     Ok(filled.as_millis() >= u128::from(marker.started_at)
         && (marker.account.is_new || !old_folders(card)?.is_empty()))
@@ -493,7 +501,11 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
         }
     };
 
-    if marker.state == State::SigningIn && !matches!(moved_by_1_0_x(&marker), Ok(true)) {
+    // With the card's drive disconnected nothing can be restored yet: only the notice at the end is shown.
+    if marker.state == State::SigningIn
+        && exists(&marker.account.profile_dir).is_ok()
+        && !matches!(moved_by_1_0_x(&marker), Ok(true))
+    {
         ask(notice(text::sign_in_interrupted(&marker.account.label)));
     }
     let status = flow.recover(marker.clone());

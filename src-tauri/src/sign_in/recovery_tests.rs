@@ -1084,6 +1084,7 @@ fn a_disconnected_drive_keeps_the_sign_in_for_when_it_is_back() {
         let before = fs::read(world.paths.marker_file()).unwrap();
         for _ in 0..2 {
             let notice = world.startup().expect("the person is told");
+            assert_eq!(world.asked.get(), 0, "{when}: nothing to restore yet");
             assert!(
                 notice.body.contains("connect the drive"),
                 "{when}: {notice:?}"
@@ -1138,4 +1139,164 @@ fn the_place_of_a_set_aside_folder_does_not_depend_on_letter_case() {
         super::with_places(&world.paths, std::slice::from_ref(&folder)),
         [(folder, Some(place))]
     );
+}
+
+/// The last rename on the cards' drive was lost in a power cut, or someone deleted the card's folder.
+#[test]
+fn a_finished_sign_in_without_its_folder_gives_the_previous_session_back() {
+    for (main_back, partial) in [(true, true), (true, false), (false, true), (false, false)] {
+        let when = format!("Main back {main_back}, partial {partial}");
+        let world = World::new("adopted-no-card").with_card();
+        world.disk.faults.profiles_on_other_drive.set(true);
+        let marker = world.marker(false, true);
+        world.save_marker(&marker, State::Adopted);
+        fs::rename(&world.card, world.beside_card(".launcher-old")).unwrap();
+        profile(Path::new(&world.paths.discard()), "NEW");
+        if partial {
+            profile(&world.beside_card(".launcher-new"), "NEW");
+        }
+        if !main_back {
+            fs::create_dir_all(Path::new(&marker.stash).parent().unwrap()).unwrap();
+            fs::rename(&world.slot, &marker.stash).unwrap();
+        }
+
+        assert_eq!(world.startup(), None, "{when}");
+        let s = Scenario {
+            is_new: false,
+            main: true,
+            other_drive: true,
+        };
+        all_settled(&world, s, &when);
+        assert_eq!(owner(&world.card).as_deref(), Some("OLD"), "{when}");
+        assert!(world.copies_of("NEW").is_empty(), "{when}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_sign_in_does_not_start_while_the_accounts_drive_is_disconnected() {
+    for is_new in [true, false] {
+        let world = World::new("start-drive-away");
+        let profiles = world.card.parent().unwrap();
+        let gone = world.root.join("Gone");
+        fs::create_dir(&gone).unwrap();
+        World::junction(profiles, &gone);
+        fs::remove_dir(&gone).unwrap();
+        let start =
+            world.flow(|f| f.set_aside_main(&world.slot_text(), world.account(is_new), true, 1));
+        assert_eq!(start, Err(ActionError::Folder));
+        assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+        assert_eq!(read(&world.paths), MarkerRead::Missing);
+        fs::remove_dir(profiles).unwrap();
+    }
+}
+
+/// Every mix of marker and folders, also the ones no known crash leaves behind.
+#[test]
+fn no_mix_of_marker_and_folders_loses_a_profile() {
+    let mut mixes = Vec::new();
+    for bits in 0..64_u32 {
+        let on = |n: u32| bits & (1 << n) != 0;
+        let (v1, is_new, stashed) = (on(0), on(1), on(2));
+        let (old, partial, discard) = (on(3), on(4), on(5));
+        for state in [State::SigningIn, State::Moving, State::Adopted] {
+            // 1.0.x knows neither the state nor the folders.
+            if v1 && (partial || discard || state == State::Moving) {
+                continue;
+            }
+            for (slot, stash) in [
+                (None, false),
+                (Some("MAIN"), false),
+                (Some("NEW"), false),
+                (None, true),
+                (Some("NEW"), true),
+            ] {
+                // With no Main profile at the start, what is in its place was made by the sign-in.
+                if !stashed && (stash || slot == Some("MAIN")) {
+                    continue;
+                }
+                for card in [None, Some("NEW"), Some("OLD")] {
+                    if !(old && card == Some("OLD")) {
+                        mixes.push((
+                            (v1, is_new, stashed, state),
+                            (slot, stash, card, old, partial, discard),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    let one = |mix: usize| {
+        let ((v1, is_new, stashed, state), (slot, stash, card, old, partial, discard)) = mixes[mix];
+        let when = format!("{:?}", mixes[mix]);
+        let world = World::new("mix");
+        world.disk.faults.profiles_on_other_drive.set(discard);
+        let marker = if v1 {
+            world.marker_v1(is_new, stashed)
+        } else {
+            world.marker(is_new, stashed)
+        };
+        world.save_marker(&marker, state);
+        if stash {
+            fs::create_dir_all(Path::new(&marker.stash).parent().unwrap()).unwrap();
+            fs::rename(&world.slot, &marker.stash).unwrap();
+        } else {
+            fs::remove_dir_all(&world.slot).unwrap();
+        }
+        let discarded = world.paths.discard();
+        for (dir, who) in [
+            (world.slot.clone(), slot),
+            (world.card.clone(), card),
+            (world.beside_card(".launcher-old"), old.then_some("OLD")),
+            (world.beside_card(".launcher-new"), partial.then_some("NEW")),
+            (discarded.into(), discard.then_some("NEW")),
+        ] {
+            if let Some(who) = who {
+                profile(&dir, who);
+            }
+        }
+
+        let had_main = stash || slot == Some("MAIN");
+        let had_old = old || card == Some("OLD");
+        for start in 1..=2 {
+            world.startup();
+            let whole = |who: &str| {
+                let found = world.copies_of(who);
+                found
+                    .iter()
+                    .filter(|dir| owner(dir).as_deref() == Some(who))
+                    .count()
+            };
+            let card = owner(&world.card);
+            assert_eq!(
+                whole("MAIN"),
+                usize::from(had_main),
+                "start {start}: {when}"
+            );
+            assert!(
+                !had_old || whole("OLD") == 1 || card.as_deref() == Some("NEW"),
+                "start {start}: the previous session is gone: {when}"
+            );
+            assert!(
+                world.saved_card() != Some(Some(true)) || card.is_some(),
+                "start {start}: a card signed in to nothing: {when}"
+            );
+            if stashed && !stash && slot.is_some() {
+                assert_eq!(owner(&world.slot).as_deref(), slot, "start {start}: {when}");
+            }
+        }
+    };
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| loop {
+                let mix = next.fetch_add(1, Ordering::Relaxed);
+                if mix >= mixes.len() {
+                    break;
+                }
+                one(mix);
+            });
+        }
+    });
 }
