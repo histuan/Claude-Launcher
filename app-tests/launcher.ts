@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, type Browser, type Page } from '@playwright/test';
+import { strings } from '../src/renderer/strings.js';
 
 export const DEV_DATA_DIR_NAME = 'claude-launcher-tauri-dev';
 export const FAKE_CLAUDE_PACKAGE = 'Claude_9.9.9.0_x64__teste';
@@ -150,6 +151,7 @@ export function captureOutsideSnapshots(): OutsideSnapshot {
   }
   if (process.env.LOCALAPPDATA) {
     watched.push(path.join(process.env.LOCALAPPDATA, 'ClaudeLauncher'));
+    watched.push(path.join(process.env.LOCALAPPDATA, DEV_DATA_DIR_NAME));
   }
   if (process.env.USERPROFILE) {
     watched.push(path.join(process.env.USERPROFILE, 'ClaudeProfiles'));
@@ -459,6 +461,10 @@ function waitForExit(child: ChildProcess, timeoutMs = 10_000): Promise<number | 
   });
 }
 
+/**
+ * Waits, without attaching, until the launcher's own script has run. Attaching while the first navigation is still pending
+ * can leave the page on about:blank until the test gives up (seen on slow CI machines).
+ */
 async function waitForCdpReady(
   port: number,
   child: ChildProcess,
@@ -467,19 +473,21 @@ async function waitForCdpReady(
 ): Promise<string> {
   const endpoint = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + timeoutMs;
+  let targets = 'none';
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       throw new Error(`Tauri app exited early (code ${child.exitCode}) before CDP was ready.\nstderr:\n${getStderr()}`);
     }
     try {
-      const res = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(500) });
-      if (res.ok) return endpoint;
+      const res = await fetch(`${endpoint}/json/list`, { signal: AbortSignal.timeout(500) });
+      targets = await res.text();
+      if ((JSON.parse(targets) as { title: string }[]).some((target) => target.title === strings.appName)) return endpoint;
     } catch {
       // CDP endpoint not listening yet; retry shortly.
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error(`Timed out waiting for WebView2 CDP on ${endpoint}.\nstderr:\n${getStderr()}`);
+  throw new Error(`Timed out waiting for the launcher page on ${endpoint}.\nTargets: ${targets}\nstderr:\n${getStderr()}`);
 }
 
 async function waitForPage(browser: Browser, timeoutMs = 15_000): Promise<Page> {
@@ -492,6 +500,45 @@ async function waitForPage(browser: Browser, timeoutMs = 15_000): Promise<Page> 
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('Connected over CDP, but no WebView2 page was found');
+}
+
+/** What the app and its page look like when the cards never appear: a slow machine, a stuck command and a lost page differ here. */
+async function describeStuckStart(
+  page: Page,
+  endpoint: string,
+  env: IsolatedEnv,
+  getStderr: () => string,
+): Promise<string> {
+  const within = <T>(work: Promise<T>): Promise<T | string> =>
+    Promise.race([
+      work.catch((error: unknown) => `failed: ${String(error)}`),
+      new Promise<string>((resolve) => setTimeout(() => resolve('no answer in 3 s'), 3_000)),
+    ]);
+  const log = path.join(env.dataDir, 'sign-in-timings.log');
+  const facts = {
+    playwrightUrl: page.url(),
+    targets: await within(fetch(`${endpoint}/json/list`).then((res) => res.text())),
+    page: await within(
+      page.evaluate(() => ({
+        url: location.href,
+        readyState: document.readyState,
+        sincePageStartMs: Math.round(performance.now()),
+        scripts: performance.getEntriesByType('resource').map((r) => `${r.name} ${Math.round(r.duration)} ms`),
+        body: document.body?.innerText.slice(0, 300),
+      })),
+    ),
+    getState: await within(
+      page.evaluate(async () => {
+        const from = performance.now();
+        await (window as unknown as { launcher: { getState(): Promise<unknown> } }).launcher.getState();
+        return `answered in ${Math.round(performance.now() - from)} ms`;
+      }),
+    ),
+    configSaved: existsSync(env.configFile),
+    timingsLog: existsSync(log) ? readFileSync(log, 'utf8').slice(-1_500) : null,
+    stderr: getStderr().slice(-1_500),
+  };
+  return `The cards never appeared. State of the app:\n${JSON.stringify(facts, null, 2)}`;
 }
 
 export interface LaunchOptions {
@@ -604,7 +651,12 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
     const endpoint = await waitForCdpReady(port, child, () => err);
     browser = await chromium.connectOverCDP(endpoint);
     const page = await waitForPage(browser);
-    await page.locator('.card').first().waitFor({ state: 'visible', timeout: 15_000 });
+    try {
+      await page.locator('.card').first().waitFor({ state: 'visible', timeout: 15_000 });
+    } catch (error) {
+      const where = await describeStuckStart(page, endpoint, env, () => err);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\n${where}`);
+    }
 
     let closed = false;
     return {

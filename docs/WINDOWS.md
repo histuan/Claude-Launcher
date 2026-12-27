@@ -140,6 +140,28 @@ Flow rules:
   (restored first if minimised). Best effort: a refusal never fails the action.
 - Moving the session to another folder works: DPAPI encryption is per Windows user, not per folder.
 
+**1.1.0 (Tauri, `src-tauri/src/sign_in/`): what changes in the folders**
+
+- **Where the Main profile waits.** Claude 20.x looks for a renamed folder next to its own and stops with "Claude's data
+  folder was renamed or moved" when it finds `claude_<id>.launcher-stash` in `Claude-Data` (#91; reproduced on a clean
+  Windows with Claude 20.3155.1). With the folder at `%LOCALAPPDATA%\<launcher folder>\main-profile\claude_<id>`, the
+  same Claude starts normally. It is still one rename on the same drive; if it would not be, the sign-in does not start.
+- **Marker version 2**, with a state for the move: `signing-in` → `moving` → `adopted`. Version 1 (1.0.x) is still read.
+  Only the exact paths the launcher computes are accepted. A marker that cannot be read never counts as missing.
+- **Order at the end:** card's previous session → `.launcher-old`; `moving`; session → card; `adopted`; Main profile back;
+  card saved in the config; `.launcher-old` deleted; marker deleted.
+- **The card's folder exists only when it is whole.** With `ClaudeProfiles` on another drive, the copy is made in
+  `<card>.launcher-new` and renamed at the end. The original leaves the Main place, to `discard` in the launcher's
+  folder, before the card's folder appears.
+- **The folder in the Main place is deleted only while the Main profile is known to be set aside.**
+- **At startup**, before the window: `signing-in` asks, then restores; `moving` and `adopted` finish without asking. Any
+  failure keeps the marker for the next start and shows the exact path of the Main profile. While there is a marker, or
+  a main profile set aside without one, the Main account does not open or close from the launcher and its folder is not
+  read. The marker's card is not opened or removed.
+- **A folder counts as set aside only when it is a real folder**, never a link. "Could not tell" (a disconnected drive, an
+  unreadable process list) stops the work with everything in place.
+- 1.0.x cannot read a version 2 marker: finish or restore a sign-in before going back to it.
+
 ## 5. Account details (email and real name)
 
 **Decision (Phase 5, 2026-11-04): v1 uses manual details only.** `scripts/diagnose-accounts.ps1` was run

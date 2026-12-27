@@ -135,6 +135,17 @@ pub fn show_startup_error_box(reason: &str) {
     );
 }
 
+/// Blocks until the person closes it. Used before the window exists.
+pub fn show_warning_box(title: &str, body: &str) {
+    show_native_box(title, body, NoticeKind::Warning);
+}
+
+pub fn show_warning_box_async(title: &'static str, body: String) {
+    let _ = std::thread::Builder::new()
+        .name("sign-in-notice".to_string())
+        .spawn(move || show_warning_box(title, &body));
+}
+
 /// Shows the corrupt-config notice at most once, on a background thread so it never blocks the app window.
 fn maybe_show_corrupt_notice(app: &AppHandle) {
     let Some(store) = app.try_state::<ConfigStore>() else {

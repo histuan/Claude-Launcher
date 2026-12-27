@@ -23,8 +23,8 @@ pub enum StartStep {
     Opening,
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The card a sign-in is for. Also saved in the sign-in marker, in the same shape 1.0.x writes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarkerAccount {
     pub id: String,

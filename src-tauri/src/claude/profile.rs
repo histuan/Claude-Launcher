@@ -14,7 +14,8 @@ use super::processes::{
 };
 use super::{is_reparse_point, same_path, win32_join, win32_normalize};
 
-const STASH_SUFFIX: &str = ".launcher-stash";
+/// Where 1.0.x sets the Main profile aside: next to the original folder.
+pub const STASH_SUFFIX: &str = ".launcher-stash";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MainProfileGuardError {
@@ -171,7 +172,7 @@ fn is_within_local_appdata_lexical(
     Ok((norm_dir, norm_base))
 }
 
-fn canonicalize_comparable(path: &Path) -> io::Result<(PathBuf, String)> {
+pub(super) fn canonicalize_comparable(path: &Path) -> io::Result<(PathBuf, String)> {
     let canon = fs::canonicalize(path)?;
     let text = canon.to_str().ok_or_else(|| {
         io::Error::new(
@@ -223,10 +224,9 @@ fn validate_main_profile_dir(
             _ => MainProfileGuardError::Io(err.to_string()),
         })?;
         if is_reparse_point(&meta) {
-            let (_, step_cmp) = canonicalize_comparable(&cur).map_err(|err| match err.kind() {
-                io::ErrorKind::NotFound => MainProfileGuardError::NotFound,
-                _ => MainProfileGuardError::EscapesLocalAppData,
-            })?;
+            // A link that leads nowhere is not a missing folder.
+            let (_, step_cmp) = canonicalize_comparable(&cur)
+                .map_err(|_| MainProfileGuardError::EscapesLocalAppData)?;
             if !is_strict_descendant(&step_cmp, &canon_base_cmp) {
                 return Err(MainProfileGuardError::EscapesLocalAppData);
             }
@@ -250,6 +250,20 @@ fn validate_main_profile_dir(
     }
 
     Ok(norm_dir)
+}
+
+/// The same guard for a folder that may be missing right now (the Main folder and its set-aside copy during a
+/// sign-in): the part of the path that exists is still checked for links that leave `%LOCALAPPDATA%`.
+pub fn validate_main_path(
+    dir: &str,
+    local_appdata: Option<&str>,
+) -> Result<String, MainProfileGuardError> {
+    match validate_main_profile_dir(dir, local_appdata) {
+        Err(MainProfileGuardError::NotFound) => {
+            is_within_local_appdata_lexical(dir, local_appdata).map(|(norm, _)| norm)
+        }
+        other => other,
+    }
 }
 
 /// Runs `inspect` on a candidate Main profile folder ONLY after `validate_main_profile_dir`
@@ -281,7 +295,7 @@ pub fn validate_saved_default_profile(
 /// Validates that `dir` has the shape of a default Claude profile folder (trailing separators
 /// dropped, never a `.launcher-stash` folder):
 /// `...\Claude-Data\claude_<id>` or `...\LocalCache\Roaming\Claude`.
-fn default_slot(dir: &str) -> Option<String> {
+pub fn default_slot(dir: &str) -> Option<String> {
     let trimmed = dir.trim_end_matches(['\\', '/']);
     if trimmed.is_empty() {
         return None;
@@ -1219,5 +1233,31 @@ mod tests {
             .errors
             .iter()
             .any(|e| e.contains("escapes LOCALAPPDATA")));
+    }
+
+    #[test]
+    fn a_missing_main_folder_is_accepted_only_where_it_could_be() {
+        let root = TempRoot::new("missing-main");
+        let local = root.path().join("Local");
+        let outside = root.path().join("Outside");
+        fs::create_dir_all(&local).expect("create Local");
+        fs::create_dir_all(&outside).expect("create Outside");
+        let local_str = local.to_string_lossy().into_owned();
+        let check = |dir: &Path| validate_main_path(&dir.to_string_lossy(), Some(&local_str));
+
+        let missing = local.join("Claude-Data").join("claude_abc");
+        assert_eq!(check(&missing), Ok(missing.to_string_lossy().into_owned()));
+        assert!(check(&outside.join("claude_abc")).is_err());
+        assert!(check(&local.join("..").join("Outside").join("claude_abc")).is_err());
+        assert!(validate_main_path(&missing.to_string_lossy(), None).is_err());
+
+        make_junction(&local.join("Claude-Data"), &outside);
+        assert!(check(&missing).is_err(), "its parent leads outside");
+        fs::remove_dir_all(&outside).expect("remove Outside");
+        assert_eq!(
+            check(&missing),
+            Err(MainProfileGuardError::EscapesLocalAppData),
+            "a link that leads nowhere is not a missing folder"
+        );
     }
 }

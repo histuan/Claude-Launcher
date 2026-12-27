@@ -8,6 +8,7 @@ mod diagnostics;
 mod dwm;
 mod log;
 mod self_check;
+mod sign_in;
 mod signed_in;
 mod store;
 mod stubs;
@@ -31,6 +32,9 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
     let config_store = store::ConfigStore::load(data_dir).map_err(|e| e.to_string())?;
     let timings_log = log::TimingsLog::new(config_store.data_dir().join("sign-in-timings.log"));
     app.state::<window::WindowState>().record_config_loaded();
+
+    // Before the window and before anything reads the Main profile: it may be set aside.
+    sign_in::recover_at_startup(&config_store, &timings_log);
 
     let version = app.package_info().version.to_string();
     updates::record_fresh_install_version(&config_store, &version, updated_flag);

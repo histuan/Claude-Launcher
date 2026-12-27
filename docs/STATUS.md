@@ -32,9 +32,11 @@ default Main profile lookup strictly guarded inside `%LOCALAPPDATA%` before any 
 background `SignedInTracker` with retry and removal cancellation (`signed_in.rs`), background `self_check.rs` with
 non-blocking Windows notices (`text.rs`, `window.rs`), live `sign_in_available` and `detection_unsure` in
 `accounts.rs`/`diagnostics.rs`, synthetic SQLite cookie seeding in `tools/fake-claude/`, and end-to-end tests in
-`app-tests/signed-in.spec.ts`.
-Until step 10, the Tauri build writes
-only to `%APPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
+`app-tests/signed-in.spec.ts`. Step 6 added the folder work of a sign-in and the recovery of an interrupted one
+(`src-tauri/src/sign_in/`): marker version 2, the Main profile set aside outside `Claude-Data` (#91), the new session
+moved to its card (also to another drive), and recovery before the window opens. **Add account** and **Sign in again**
+stay off until step 7. Until step 10, the Tauri build writes
+only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
@@ -116,6 +118,16 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Tauri sign-in folders and recovery (step 6 of #83)
+
+1. `cargo test --manifest-path src-tauri/Cargo.toml sign_in`: on temporary folders, the tests stop the launcher after
+   every change to the disk, and again after every change of the recovery that follows, for a new account, Sign in again,
+   no Main profile, a 1.0.x marker and `ClaudeProfiles` on another drive. After each stop, the Main profile exists exactly
+   once, and the card's previous session exists until the new one is in place.
+2. `app-tests/sign-in-recovery.spec.ts` starts the real app with each kind of marker. It runs only in CI: recovery closes
+   the Claude that uses the Main profile, which on a personal PC is the real one.
+3. There is no manual test yet: a sign-in cannot be started before step 7.
 
 ### Tauri signed-in state, Main profile lookup and self-check (step 5b of #83)
 

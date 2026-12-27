@@ -18,8 +18,9 @@ use std::os::windows::process::CommandExt;
 
 pub use lookup::{find_claude_live, lookup_error, ClaudeLookup};
 pub use processes::{
-    bring_to_front, close_profile, is_profile_running_strict, query_claude_processes,
-    query_claude_windows, running_account_ids, window_pid, ClaudeProcess, ProcessQueryError,
+    bring_to_front, close_profile, is_folder_in_use, is_profile_running_strict,
+    query_claude_processes, query_claude_windows, running_account_ids, window_pid, ClaudeProcess,
+    ProcessQueryError,
 };
 
 pub const DEFAULT_WINDOW_TIMEOUT: Duration = Duration::from_secs(8);
@@ -191,7 +192,7 @@ const DELETE_RETRY_DELAYS: [Duration; 3] = [
 
 /// Converts an absolute normalized Windows path to an extended-length (`\\?\`) path so
 /// directories and files deeper than 260 characters (MAX_PATH) can still be deleted.
-fn to_extended_length_path(dir: &str) -> PathBuf {
+pub fn to_extended_length_path(dir: &str) -> PathBuf {
     let norm = win32_normalize(dir);
     let trimmed = norm.trim_end_matches('\\');
     if trimmed.starts_with(r"\\?\") {
@@ -208,12 +209,12 @@ fn to_extended_length_path(dir: &str) -> PathBuf {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn is_reparse_point(meta: &fs::Metadata) -> bool {
+pub fn is_reparse_point(meta: &fs::Metadata) -> bool {
     (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(super) fn is_reparse_point(meta: &fs::Metadata) -> bool {
+pub fn is_reparse_point(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
@@ -246,6 +247,14 @@ fn clear_readonly(_path: &Path, _meta: &fs::Metadata) -> io::Result<()> {
 /// Recursively deletes `path` without ever descending into junctions or symbolic links,
 /// clearing read-only attributes on regular files and real directories.
 pub(super) fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
+    remove_tree_with(path, &mut |_| Ok(()))
+}
+
+/// `remove_tree_no_follow` with a call before each file or folder is deleted; an error from it stops there.
+pub fn remove_tree_with(
+    path: &Path,
+    before: &mut dyn FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -253,6 +262,7 @@ pub(super) fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
     };
 
     if is_reparse_point(&meta) {
+        before(path)?;
         // Delete ONLY the link/junction itself; never traverse or modify attributes of the target.
         let res = if is_dir_entry(&meta) {
             fs::remove_dir(path)
@@ -274,8 +284,9 @@ pub(super) fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
         };
         for entry in entries {
             let entry = entry?;
-            remove_tree_no_follow(&entry.path())?;
+            remove_tree_with(&entry.path(), before)?;
         }
+        before(path)?;
         clear_readonly(path, &meta)?;
         return match fs::remove_dir(path) {
             Ok(()) => Ok(()),
@@ -284,6 +295,7 @@ pub(super) fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
         };
     }
 
+    before(path)?;
     clear_readonly(path, &meta)?;
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -292,7 +304,8 @@ pub(super) fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
     }
 }
 
-fn is_retryable_delete_error(err: &io::Error) -> bool {
+/// Someone may still hold the file for a moment (Claude closing, an antivirus scan).
+pub fn is_lock_error(err: &io::Error) -> bool {
     if matches!(
         err.kind(),
         io::ErrorKind::PermissionDenied | io::ErrorKind::DirectoryNotEmpty
@@ -325,7 +338,7 @@ pub fn delete_profile_dir(dir: &str, user_profile: &str) -> io::Result<()> {
     for (attempt, delay) in DELETE_RETRY_DELAYS.iter().enumerate() {
         match remove_tree_no_follow(&target) {
             Ok(()) => return Ok(()),
-            Err(err) if is_retryable_delete_error(&err) => {
+            Err(err) if is_lock_error(&err) => {
                 let _ = attempt;
                 std::thread::sleep(*delay);
             }

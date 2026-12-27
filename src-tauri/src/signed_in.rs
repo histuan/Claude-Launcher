@@ -257,13 +257,20 @@ impl<D: SignedInDeps> SignedInTracker<D> {
         inner.active.contains_key(id) || inner.done.contains(id)
     }
 
-    /// Blocks until `id`'s active read (if any) and any first-round flip decision finish.
+    /// Blocks until `id`'s active read (if any), any first-round flip decision and every worker finish.
     #[cfg(test)]
     fn settled(&self, id: &str) {
         let (lock, cvar) = &*self.inner;
         let mut inner = lock.lock().unwrap_or_else(|e| e.into_inner());
         while inner.active.contains_key(id) || inner.flips.is_some() {
             inner = cvar.wait(inner).unwrap_or_else(|e| e.into_inner());
+        }
+        drop(inner);
+        // A worker saves and logs after its check counts as settled. It is over once it lets go of `deps`.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&self.deps) > 1 {
+            assert!(std::time::Instant::now() < deadline, "a check never ended");
+            thread::sleep(Duration::from_millis(1));
         }
     }
 }
