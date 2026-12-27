@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::disk::Disk;
 use super::marker::{Marker, Paths, State};
@@ -59,6 +59,7 @@ impl Faults {
 pub struct FakePrograms {
     pub close: RefCell<Result<bool, String>>,
     pub in_use: RefCell<Result<bool, String>>,
+    pub main_running: Cell<bool>,
     pub closed: Cell<usize>,
 }
 
@@ -68,7 +69,10 @@ impl Programs for FakePrograms {
         self.close.borrow().clone()
     }
 
-    fn in_use(&self, _dirs: &[&str]) -> Result<bool, String> {
+    fn in_use(&self, main: bool, _dirs: &[&str]) -> Result<bool, String> {
+        if main && self.main_running.get() {
+            return Ok(true);
+        }
         self.in_use.borrow().clone()
     }
 }
@@ -134,6 +138,7 @@ impl World {
             programs: FakePrograms {
                 close: RefCell::new(Ok(true)),
                 in_use: RefCell::new(Ok(false)),
+                main_running: Cell::new(false),
                 closed: Cell::new(0),
             },
             fail_save: Cell::new(false),
@@ -196,9 +201,13 @@ impl World {
         Marker::new(&self.paths, &self.slot_text(), stashed, account, true, 1).unwrap()
     }
 
+    /// Starts now: folders made before this call are older than the sign-in.
     pub fn marker_v1(&self, is_new: bool, stashed: bool) -> Marker {
+        std::thread::sleep(Duration::from_millis(20));
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         Marker {
             version: 1,
+            started_at: now.as_millis() as u64,
             stash: self.stash_v1().to_string_lossy().into_owned(),
             ..self.marker(is_new, stashed)
         }

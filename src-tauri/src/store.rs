@@ -562,6 +562,11 @@ fn slug_for(label: &str) -> String {
     if slug.is_empty() { "account" } else { slug }.to_string()
 }
 
+/// An id that an extra account can have: never Main, the demo cards or a Windows device name.
+pub fn is_extra_account_id(id: &str) -> bool {
+    is_account_id(id) && id != "main" && !is_demo_id(id) && !is_windows_device(id)
+}
+
 /// Windows device names cannot be folder names.
 fn is_windows_device(id: &str) -> bool {
     matches!(id, "con" | "prn" | "aux" | "nul")
@@ -584,8 +589,7 @@ pub fn add_account(
     let dir_for = |id: &str| win32_join(user_profile, &format!(r"ClaudeProfiles\{id}"));
     let free = |id: &str| {
         !cfg.accounts.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-            && !is_demo_id(id)
-            && !is_windows_device(id)
+            && is_extra_account_id(id)
             && !folder_taken(&dir_for(id))
     };
     let id = std::iter::once(base.clone())

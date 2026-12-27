@@ -632,6 +632,16 @@ pub fn on_cards_shown(app: AppHandle) {
             // 2. Start card cookie checks in the background (any "Not signed in" waits for self-check).
             accounts.check_signed_in_if_ready(&cfg.accounts, &running);
 
+            // With a sign-in unfinished, the Main folder may hold a throwaway profile: learn nothing from it.
+            if cfg
+                .accounts
+                .iter()
+                .any(|a| store::is_main(a) && (accounts.sign_in_refuses)(Action::Open, a))
+            {
+                log.write("startup: main profile not read: a sign-in is not finished");
+                return;
+            }
+
             // 3. Look up / refresh Main profile (always guarded inside %LOCALAPPDATA%).
             let claude_lookup = find_claude_logged(&store, &log);
             let (exe, family) = match claude_lookup {

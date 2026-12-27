@@ -67,20 +67,31 @@ pub fn set_aside_without_marker(folders: &[String]) -> (&'static str, String) {
         "Your main Claude profile was set aside",
         format!(
             "A sign-in did not finish, and the launcher has no record of it. Your main Claude profile is still in:\n{}\n\n\
-Nothing was changed.",
+Nothing was changed. Your main account cannot be opened from the launcher until this folder is back where it was.",
             list(folders)
         ),
     )
 }
 
-pub fn unreadable_marker(marker: &Path, folders: &[String]) -> (&'static str, String) {
-    let place = if folders.is_empty() {
-        "No main Claude profile was found set aside.".to_string()
-    } else {
+pub fn set_aside_unknown(reason: &str) -> (&'static str, String) {
+    (
+        "Could not check your main Claude profile",
         format!(
+            "The launcher could not check whether an unfinished sign-in left your main Claude profile set aside:\n{reason}\n\n\
+Nothing was changed. Your main account cannot be opened from the launcher until this is solved."
+        ),
+    )
+}
+
+/// `folders`: None when the launcher could not look for them.
+pub fn unreadable_marker(marker: &Path, folders: Option<&[String]>) -> (&'static str, String) {
+    let place = match folders {
+        None => "It could not check whether your main Claude profile is set aside.".to_string(),
+        Some([]) => "No main Claude profile was found set aside.".to_string(),
+        Some(folders) => format!(
             "Your main Claude profile was set aside in:\n{}",
             list(folders)
-        )
+        ),
     };
     (
         "A sign-in did not finish",

@@ -27,6 +27,18 @@ pub fn exists(path: &str) -> io::Result<bool> {
     }
 }
 
+/// Like `exists`, for a folder that decides whether another one may be deleted: a link or a file there is an error.
+pub fn real_dir_exists(path: &str) -> io::Result<bool> {
+    if !exists(path)? {
+        return Ok(false);
+    }
+    let meta = fs::symlink_metadata(to_extended_length_path(path))?;
+    if meta.is_dir() && !is_reparse_point(&meta) {
+        return Ok(true);
+    }
+    Err(io::Error::other(format!("not a real folder: {path}")))
+}
+
 impl Disk {
     pub fn new() -> Self {
         Self {
@@ -67,6 +79,14 @@ impl Disk {
         let (from, to) = (to_extended_length_path(from), to_extended_length_path(to));
         self.retry(|| {
             self.step("move", &from)?;
+            #[cfg(test)]
+            if self
+                .faults
+                .same_volume(&from.to_string_lossy(), &to.to_string_lossy())
+                == Some(false)
+            {
+                return Err(io::Error::from_raw_os_error(17)); // ERROR_NOT_SAME_DEVICE
+            }
             rename_folder(&from, &to)
         })
     }
@@ -88,6 +108,7 @@ impl Disk {
     /// Copies a folder to a new one, each file forced to the disk: the original is deleted next. Links are not
     /// followed and not copied.
     pub fn copy_tree(&self, from: &str, to: &str) -> io::Result<()> {
+        real_dir_exists(from)?;
         self.copy_dir(&to_extended_length_path(from), &to_extended_length_path(to))
     }
 
@@ -154,9 +175,10 @@ impl Disk {
 /// `ClaudeProfiles` may be a link to another drive.
 fn volume_of(path: &str) -> io::Result<u32> {
     let mut dir: PathBuf = to_extended_length_path(path);
-    while !dir.exists() {
-        if !dir.pop() {
-            return Err(io::Error::from(io::ErrorKind::NotFound));
+    // Only a folder that is not there gives way to its parent, not a link to a drive that is disconnected.
+    while let Err(err) = fs::symlink_metadata(&dir) {
+        if err.kind() != io::ErrorKind::NotFound || !dir.pop() {
+            return Err(err);
         }
     }
     volume_serial(&dir)

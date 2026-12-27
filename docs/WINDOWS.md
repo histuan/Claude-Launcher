@@ -154,8 +154,11 @@ Flow rules:
   `<card>.launcher-new` and renamed at the end.
 - **The folder in the Main place is deleted only while the Main profile is known to be set aside.**
 - **At startup**, before the window: `signing-in` asks, then restores; `moving` and `adopted` finish without asking. Any
-  failure keeps the marker for the next start and shows the exact path of the Main profile. While there is a marker, the
-  Main account does not open or close from the launcher, and its card is not opened or removed.
+  failure keeps the marker for the next start and shows the exact path of the Main profile. While there is a marker, or
+  a main profile set aside without one, the Main account does not open or close from the launcher and its folder is not
+  read. The marker's card is not opened or removed.
+- **A folder counts as set aside only when it is a real folder**, never a link. "Could not tell" (a disconnected drive, an
+  unreadable process list) stops the work with everything in place.
 - 1.0.x cannot read a version 2 marker: finish or restore a sign-in before going back to it.
 
 ## 5. Account details (email and real name)

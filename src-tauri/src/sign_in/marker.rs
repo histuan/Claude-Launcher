@@ -125,7 +125,7 @@ impl Marker {
         self.stash = validate_main_path(&stash, local).map_err(|e| e.to_string())?;
         self.slot = slot;
 
-        if !store::is_account_id(&self.account.id) {
+        if !store::is_extra_account_id(&self.account.id) {
             return Err("the card id is not valid".to_string());
         }
         let card = paths.card_dir(&self.account.id);
@@ -287,6 +287,13 @@ mod tests {
             ("/account/id", json!(r"..\work")),
             ("/account/id", json!("work.launcher-old")),
             ("/account/id", json!("")),
+            (
+                "/account",
+                json!({
+                    "id": "main", "label": "Main", "isNew": true, "email": null, "realName": null,
+                    "profileDir": format!(r"{user}\ClaudeProfiles\main")
+                }),
+            ),
         ];
         for (field, value) in cases {
             let mut marker = valid(&world);

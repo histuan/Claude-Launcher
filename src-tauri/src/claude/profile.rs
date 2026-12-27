@@ -224,10 +224,9 @@ fn validate_main_profile_dir(
             _ => MainProfileGuardError::Io(err.to_string()),
         })?;
         if is_reparse_point(&meta) {
-            let (_, step_cmp) = canonicalize_comparable(&cur).map_err(|err| match err.kind() {
-                io::ErrorKind::NotFound => MainProfileGuardError::NotFound,
-                _ => MainProfileGuardError::EscapesLocalAppData,
-            })?;
+            // A link that leads nowhere is not a missing folder.
+            let (_, step_cmp) = canonicalize_comparable(&cur)
+                .map_err(|_| MainProfileGuardError::EscapesLocalAppData)?;
             if !is_strict_descendant(&step_cmp, &canon_base_cmp) {
                 return Err(MainProfileGuardError::EscapesLocalAppData);
             }
@@ -1254,5 +1253,11 @@ mod tests {
 
         make_junction(&local.join("Claude-Data"), &outside);
         assert!(check(&missing).is_err(), "its parent leads outside");
+        fs::remove_dir_all(&outside).expect("remove Outside");
+        assert_eq!(
+            check(&missing),
+            Err(MainProfileGuardError::EscapesLocalAppData),
+            "a link that leads nowhere is not a missing folder"
+        );
     }
 }

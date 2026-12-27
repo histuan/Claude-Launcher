@@ -14,16 +14,17 @@ mod test_world;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use crate::api::{Account, ActionError, MarkerAccount, SignInStatus};
 use crate::claude;
-use crate::claude::profile::{validate_main_path, STASH_SUFFIX};
+use crate::claude::profile::{validate_main_path, MainProfileGuardError, STASH_SUFFIX};
 use crate::log::TimingsLog;
 use crate::store::{self, ConfigStore};
 use crate::text;
 use crate::window;
 
-use disk::{exists, Disk};
+use disk::{exists, real_dir_exists, Disk};
 use marker::{Marker, MarkerRead, Paths, State};
 
 /// The card's previous session waits here until the new one is in place.
@@ -35,7 +36,8 @@ const NEW_SUFFIX: &str = ".launcher-new";
 pub trait Programs {
     /// Ends the Claude that uses the Main folder. `false`: it is still running.
     fn close_main(&self) -> Result<bool, String>;
-    fn in_use(&self, dirs: &[&str]) -> Result<bool, String>;
+    /// `main`: also the Claude of the Main folder, whose process does not say which folder it uses.
+    fn in_use(&self, main: bool, dirs: &[&str]) -> Result<bool, String>;
 }
 
 struct LivePrograms {
@@ -47,8 +49,11 @@ impl Programs for LivePrograms {
         claude::close_profile(None, self.known_exe.as_deref()).map_err(|e| e.to_string())
     }
 
-    fn in_use(&self, dirs: &[&str]) -> Result<bool, String> {
-        claude::is_folder_in_use(dirs, self.known_exe.as_deref()).map_err(|e| e.to_string())
+    fn in_use(&self, main: bool, dirs: &[&str]) -> Result<bool, String> {
+        let exe = self.known_exe.as_deref();
+        let main_running =
+            main && claude::is_profile_running_strict(None, exe).map_err(|e| e.to_string())?;
+        Ok(main_running || claude::is_folder_in_use(dirs, exe).map_err(|e| e.to_string())?)
     }
 }
 
@@ -80,7 +85,7 @@ impl SignIn<'_> {
         };
         let io_folder = |err: io::Error| folder(err.to_string());
 
-        let stashed = exists(slot).map_err(io_folder)?;
+        let stashed = real_dir_exists(slot).map_err(io_folder)?;
         let marker = Marker::new(
             self.paths,
             slot,
@@ -110,7 +115,7 @@ impl SignIn<'_> {
         {
             return Err(folder("the Main profile is on another drive".to_string()));
         }
-        if self.programs.in_use(&[slot, card]).map_err(folder)? {
+        if self.programs.in_use(true, &[slot, card]).map_err(folder)? {
             return Err(ActionError::ProfileInUse);
         }
 
@@ -150,7 +155,7 @@ impl SignIn<'_> {
             self.undo(&mut marker)?;
             return Ok(SignInStatus::Failed { stash_path: None });
         }
-        self.require_free(&[&marker.slot, &card])?;
+        self.require_free(true, &[&marker.slot, &card])?;
 
         let ready = (|| {
             if card_there {
@@ -176,11 +181,12 @@ impl SignIn<'_> {
                     self.undo(&mut marker)?;
                     return Ok(SignInStatus::Failed { stash_path: None });
                 }
-            }
-            // What is left in the slot is the original of a copy to another drive. Once the state is `Adopted`, a folder
-            // there without a Main profile set aside would be one that the person started using.
-            if self.session_in_slot(&marker)? && !self.disk.same_volume(&marker.slot, &card)? {
-                self.disk.remove_tree(&marker.slot)?;
+                // The original of a copy to another drive. With a Main profile set aside, `restore_main` deletes it.
+                // Without one it goes only right here: after an interruption, a folder in the slot may be one that the
+                // person started using.
+                if !marker.stashed {
+                    self.disk.remove_tree(&marker.slot)?;
+                }
             }
             self.set_state(&mut marker, State::Adopted)?;
         }
@@ -237,7 +243,7 @@ impl SignIn<'_> {
 
     /// Renames the Main profile back. Only its existence outside the slot proves that the slot holds something else.
     fn restore_main(&self, marker: &Marker) -> io::Result<()> {
-        if exists(&marker.stash)? {
+        if real_dir_exists(&marker.stash)? {
             self.disk.remove_tree(&marker.slot)?;
             self.disk.move_dir(&marker.stash, &marker.slot)?;
         } else if marker.stashed && !exists(&marker.slot)? {
@@ -260,20 +266,21 @@ impl SignIn<'_> {
 
     fn try_recover(&self, mut marker: Marker) -> io::Result<SignInStatus> {
         let card = marker.account.profile_dir.clone();
-        if moved_by_1_0_x(&marker)? {
-            // Saved first: once the Main profile is back, nothing on the disk would show it any more.
-            self.set_state(&mut marker, State::Adopted)?;
-        }
-
+        let moved = moved_by_1_0_x(&marker)?;
         let session_waiting = marker.state == State::Moving && self.session_in_slot(&marker)?;
         let mut touched = old_folders(&card)?;
-        if exists(&marker.stash)? || session_waiting {
+        let main_touched = real_dir_exists(&marker.stash)? || session_waiting;
+        if main_touched {
             if !self.programs.close_main().map_err(io::Error::other)? {
                 return Err(io::Error::other("Claude is still running"));
             }
             touched.extend([marker.slot.clone(), marker.stash.clone()]);
         }
-        self.require_free(&touched.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let touched: Vec<_> = touched.iter().map(String::as_str).collect();
+        self.require_free(main_touched, &touched)?;
+        if moved {
+            self.set_state(&mut marker, State::Adopted)?;
+        }
 
         if marker.state != State::SigningIn && (session_waiting || exists(&card)?) {
             return self.finish(marker);
@@ -286,11 +293,11 @@ impl SignIn<'_> {
 
     /// The slot holds the sign-in's session, not the Main profile.
     fn session_in_slot(&self, marker: &Marker) -> io::Result<bool> {
-        Ok(exists(&marker.slot)? && (!marker.stashed || exists(&marker.stash)?))
+        Ok(exists(&marker.slot)? && (!marker.stashed || real_dir_exists(&marker.stash)?))
     }
 
-    fn require_free(&self, dirs: &[&str]) -> io::Result<()> {
-        if !dirs.is_empty() && self.programs.in_use(dirs).map_err(io::Error::other)? {
+    fn require_free(&self, main: bool, dirs: &[&str]) -> io::Result<()> {
+        if !dirs.is_empty() && self.programs.in_use(main, dirs).map_err(io::Error::other)? {
             return Err(io::Error::other("a program is running from the folder"));
         }
         Ok(())
@@ -328,14 +335,18 @@ impl SignIn<'_> {
 }
 
 /// 1.0.x has no `Moving` state, so a crash between its move and its next marker leaves the session in the card with a
-/// marker that still says `signing-in`. A new card's folder does not exist when a sign-in starts; on an existing card,
-/// the slot is empty and the previous session is still set aside.
+/// marker that still says `signing-in`. The time tells that session from a folder that was there before: the sign-in's
+/// folder was filled after it started. On an existing card, with the session also still in the slot, the copy to another
+/// drive may be half done, so it does not count.
 fn moved_by_1_0_x(marker: &Marker) -> io::Result<bool> {
     let card = &marker.account.profile_dir;
-    Ok(marker.version == 1
-        && marker.state == State::SigningIn
-        && exists(card)?
-        && (marker.account.is_new || (!exists(&marker.slot)? && !old_folders(card)?.is_empty())))
+    if marker.version != 1 || marker.state != State::SigningIn || !exists(card)? {
+        return Ok(false);
+    }
+    let filled = fs::metadata(claude::to_extended_length_path(card))?.modified()?;
+    let filled = filled.duration_since(UNIX_EPOCH).unwrap_or_default();
+    Ok(filled.as_millis() >= u128::from(marker.started_at)
+        && (marker.account.is_new || !(exists(&marker.slot)? && exists(&marker.stash)?)))
 }
 
 fn old_folder(card: &str, n: usize) -> String {
@@ -381,8 +392,11 @@ fn set_aside_folders(paths: &Paths) -> io::Result<Vec<String>> {
         if !exists(&root)? {
             continue;
         }
-        let root =
-            validate_main_path(&root, Some(&paths.local_appdata)).map_err(io::Error::other)?;
+        let root = match validate_main_path(&root, Some(&paths.local_appdata)) {
+            // `Claude-Data` moved elsewhere by the person: no sign-in ever starts there.
+            Err(MainProfileGuardError::EscapesLocalAppData) if !suffix.is_empty() => continue,
+            other => other.map_err(io::Error::other)?,
+        };
         for entry in fs::read_dir(&root)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
             if name.to_lowercase().ends_with(suffix) {
@@ -404,35 +418,38 @@ pub struct Notice {
 
 /// Runs before the window and before anything reads the Main profile. `ask` returns when the person agreed to restore.
 pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
-    let set_aside = || {
-        set_aside_folders(flow.paths).unwrap_or_else(|err| {
-            (flow.log)(format!(
-                "recovery: could not look for set-aside folders: {err}"
-            ));
-            Vec::new()
-        })
-    };
     let marker = match marker::read(flow.paths) {
         MarkerRead::Valid(marker) => marker,
         MarkerRead::Missing => {
-            let folders = set_aside();
-            if folders.is_empty() {
-                flow.disk.remove_empty_dir(&flow.paths.stash_root());
-                return None;
-            }
-            (flow.log)("recovery: a Main profile is set aside without a marker".to_string());
-            return Some(notice(text::set_aside_without_marker(&folders)));
+            return match set_aside_folders(flow.paths) {
+                Ok(folders) if folders.is_empty() => {
+                    flow.disk.remove_empty_dir(&flow.paths.stash_root());
+                    None
+                }
+                Ok(folders) => {
+                    (flow.log)(
+                        "recovery: a Main profile is set aside without a marker".to_string(),
+                    );
+                    Some(notice(text::set_aside_without_marker(&folders)))
+                }
+                Err(err) => {
+                    (flow.log)(format!(
+                        "recovery: could not look for set-aside folders: {err}"
+                    ));
+                    Some(notice(text::set_aside_unknown(&err.to_string())))
+                }
+            };
         }
         MarkerRead::Unreadable(reason) => {
             (flow.log)(format!("recovery: unreadable marker: {reason}"));
             return Some(notice(text::unreadable_marker(
                 &flow.paths.marker_file(),
-                &set_aside(),
+                set_aside_folders(flow.paths).ok().as_deref(),
             )));
         }
     };
 
-    if marker.state == State::SigningIn {
+    if marker.state == State::SigningIn && !matches!(moved_by_1_0_x(&marker), Ok(true)) {
         ask(notice(text::sign_in_interrupted(&marker.account.label)));
     }
     let status = flow.recover(marker.clone());
@@ -501,17 +518,30 @@ pub enum Action {
     Remove,
 }
 
-/// With a marker on the disk the Main folder may hold a throwaway profile, and the marker's card may be half moved.
-fn refuses(read: &MarkerRead, action: Action, account: &Account) -> bool {
-    match read {
-        MarkerRead::Missing => false,
-        MarkerRead::Unreadable(_) => store::is_main(account) || action == Action::Remove,
+/// Read from the disk each time. While a sign-in is unfinished the Main folder may hold a throwaway profile, and the
+/// marker's card may be half moved. "Could not tell" refuses.
+fn refuses(paths: &Paths, action: Action, account: &Account) -> bool {
+    let main = store::is_main(account);
+    match marker::read(paths) {
+        MarkerRead::Missing => {
+            main && !matches!(set_aside_folders(paths), Ok(folders) if folders.is_empty())
+        }
         MarkerRead::Valid(marker) => {
-            store::is_main(account) || (marker.account.id == account.id && action != Action::Close)
+            main || (marker.account.id == account.id && action != Action::Close)
+        }
+        // Any card may be the marker's. Opening one whose folder is missing would put a blank profile in its place.
+        MarkerRead::Unreadable(_) => {
+            main || match action {
+                Action::Open => {
+                    !matches!(account.profile_dir.as_deref().map(exists), Some(Ok(true)))
+                }
+                Action::Close => false,
+                Action::Remove => true,
+            }
         }
     }
 }
 
 pub fn refuses_now(action: Action, account: &Account) -> bool {
-    Paths::from_env().is_some_and(|paths| refuses(&marker::read(&paths), action, account))
+    Paths::from_env().is_none_or(|paths| refuses(&paths, action, account))
 }

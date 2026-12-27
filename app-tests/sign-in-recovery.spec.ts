@@ -179,13 +179,12 @@ test.describe('Real Tauri app: recovery of an interrupted sign-in (Step 6)', () 
         if (marker !== null) expect(notice.body).toContain(f.marker);
         closeNativeDialog(notice.hwnd);
 
-        if (marker !== null) {
-          await app.page.locator('.card .card-open').nth(0).click();
-          await expect(app.page.locator('#dialog')).toHaveAttribute('open', '');
-          expect(app.isAlive()).toBe(true);
-          expect(listProcessesInDir(env.root).filter(isFakeClaudeMain)).toHaveLength(0);
-          expect(readFileSync(f.marker, 'utf8')).toBe(marker);
-        }
+        await app.page.locator('.card .card-open').nth(0).click();
+        await expect(app.page.locator('#dialog')).toHaveAttribute('open', '');
+        await expect(app.page.locator('#dialog-title')).toHaveText('A previous sign-in is not finished');
+        expect(app.isAlive()).toBe(true);
+        expect(listProcessesInDir(env.root).filter(isFakeClaudeMain)).toHaveLength(0);
+        if (marker !== null) expect(readFileSync(f.marker, 'utf8')).toBe(marker);
         expect(ownerOf(f.stash)).toBe('MAIN');
         expect(ownerOf(f.slot)).toBe('BLANK');
       } finally {

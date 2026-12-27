@@ -8,7 +8,7 @@ use super::disk::Disk;
 use super::marker::{read, MarkerRead, State};
 use super::test_world::{owner, profile, World};
 use super::{refuses, Action, SignIn};
-use crate::api::{ActionError, SignInStatus};
+use crate::api::{Account, ActionError, SignInStatus};
 
 const DISK_FULL: i32 = 112;
 const ACCESS_DENIED: i32 = 5;
@@ -210,11 +210,11 @@ fn cut_anywhere_other_drive_no_main_before() {
 /// The session cannot be moved to the card, and the launcher is also closed while it puts everything back.
 #[test]
 fn cut_anywhere_undoing_a_failed_move() {
-    for is_new in [false, true] {
+    for (is_new, other_drive) in [(false, false), (true, false), (false, true)] {
         let s = Scenario {
             is_new,
             main: true,
-            other_drive: false,
+            other_drive,
         };
         cut_everywhere(
             "failed move",
@@ -228,8 +228,12 @@ fn cut_anywhere_undoing_a_failed_move() {
                     return;
                 };
                 profile(&world.slot, "NEW");
-                *world.disk.faults.fail.borrow_mut() =
-                    Some(("move", r"Claude-Data\claude_x".into(), DISK_FULL));
+                let (kind, place) = if other_drive {
+                    ("copy file", "owner.txt")
+                } else {
+                    ("move", r"Claude-Data\claude_x")
+                };
+                *world.disk.faults.fail.borrow_mut() = Some((kind, place.into(), DISK_FULL));
                 world.flow(|f| f.adopt(marker));
                 *world.disk.faults.fail.borrow_mut() = None;
             },
@@ -307,11 +311,11 @@ fn cut_anywhere_recovering_a_1_0_x_sign_in() {
 
 #[test]
 fn a_finished_sign_in_leaves_the_card_signed_in_and_main_back() {
-    for is_new in [true, false] {
+    for (is_new, other_drive) in [(true, false), (false, false), (true, true), (false, true)] {
         let s = Scenario {
             is_new,
             main: true,
-            other_drive: false,
+            other_drive,
         };
         let world = build(s);
         let status = world.sign_in(is_new);
@@ -358,11 +362,12 @@ fn without_the_set_aside_folder_the_slot_is_never_moved_or_deleted() {
 // A folder that shows up where there was no Main profile may be one the person started using since.
 #[test]
 fn a_folder_that_may_be_a_new_main_profile_is_not_deleted() {
-    for state in [State::SigningIn, State::Adopted] {
+    for state in [State::SigningIn, State::Moving, State::Adopted] {
         let world = World::new("new-main");
+        world.disk.faults.profiles_on_other_drive.set(true);
         let marker = world.marker(true, false);
         world.save_marker(&marker, state);
-        if state == State::Adopted {
+        if state != State::SigningIn {
             profile(&world.card, "NEW");
         }
         world.startup();
@@ -764,32 +769,172 @@ fn the_question_is_asked_only_while_the_sign_in_was_open() {
     }
 }
 
-// N3 and N5.
+// N3, N5 and T14.
 #[test]
 fn an_unfinished_sign_in_refuses_main_and_its_own_card() {
     let world = World::new("refuses").with_card();
     let accounts = world.config.current().accounts;
     let (main, work) = (&accounts[0], &accounts[1]);
+    let home_dir = world.card.with_file_name("home");
+    profile(&home_dir, "HOME");
     let mut home = work.clone();
     home.id = "home".into();
-    use Action::{Close, Open, Remove};
+    home.profile_dir = Some(home_dir.to_string_lossy().into_owned());
+    let refused = |account: &Account| {
+        [Action::Open, Action::Close, Action::Remove].map(|a| refuses(&world.paths, a, account))
+    };
+    let (never, always) = ([false; 3], [true; 3]);
 
-    let valid = MarkerRead::Valid(world.marker(false, true));
-    let broken = MarkerRead::Unreadable("empty".into());
-    for action in [Open, Close] {
-        assert!(!refuses(&MarkerRead::Missing, action, main));
-        assert!(refuses(&valid, action, main));
-        assert!(refuses(&broken, action, main));
-        assert!(!refuses(&valid, action, &home));
-        assert!(!refuses(&broken, action, &home));
-    }
-    assert!(refuses(&valid, Open, work));
-    assert!(!refuses(&valid, Close, work));
-    assert!(refuses(&valid, Remove, work));
-    assert!(!refuses(&valid, Remove, &home));
-    assert!(
-        refuses(&broken, Remove, &home),
+    assert_eq!(refused(main), never);
+    assert_eq!(refused(work), never);
+
+    world.save_marker(&world.marker(false, true), State::SigningIn);
+    assert_eq!(refused(main), always);
+    assert_eq!(refused(work), [true, false, true]);
+    assert_eq!(refused(&home), never);
+
+    fs::write(world.paths.marker_file(), "").unwrap();
+    assert_eq!(refused(main), always);
+    assert_eq!(
+        refused(&home),
+        [false, false, true],
         "it may be the marker's card"
     );
-    assert!(!refuses(&MarkerRead::Missing, Remove, work));
+    fs::rename(&home_dir, world.card.with_file_name("home.launcher-old")).unwrap();
+    assert_eq!(
+        refused(&home),
+        [true, false, true],
+        "a blank profile would take its place"
+    );
+
+    fs::remove_file(world.paths.marker_file()).unwrap();
+    fs::create_dir_all(world.paths.stash_root()).unwrap();
+    fs::rename(&world.slot, world.stash()).unwrap();
+    assert_eq!(refused(main), always, "set aside without a marker");
+    assert_eq!(refused(&home), never);
+}
+
+#[test]
+fn a_reopened_main_claude_stops_every_move() {
+    let world = World::new("reopened").with_card();
+    world.programs.main_running.set(true);
+    let start = world.flow(|f| f.set_aside_main(&world.slot_text(), world.account(false), true, 1));
+    assert_eq!(start, Err(ActionError::ProfileInUse));
+
+    world.programs.main_running.set(false);
+    let marker = world
+        .flow(|f| f.set_aside_main(&world.slot_text(), world.account(false), true, 1))
+        .unwrap();
+    profile(&world.slot, "NEW");
+    world.programs.main_running.set(true);
+    world.flow(|f| f.adopt(marker));
+    assert_eq!(owner(&world.slot).as_deref(), Some("NEW"));
+    assert_eq!(owner(&world.stash()).as_deref(), Some("MAIN"));
+    assert!(world.startup().is_some());
+    assert_eq!(owner(&world.slot).as_deref(), Some("NEW"));
+
+    world.programs.main_running.set(false);
+    assert_eq!(world.startup(), None);
+    assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+}
+
+/// A link, whole or broken, where the Main profile should be waiting proves nothing.
+#[cfg(target_os = "windows")]
+#[test]
+fn a_link_in_place_of_the_set_aside_folder_never_deletes_the_main_profile() {
+    for broken in [true, false] {
+        for old_place in [true, false] {
+            let world = World::new("stash-link");
+            let elsewhere = Path::new(&world.paths.local_appdata).join("Elsewhere");
+            fs::create_dir(&elsewhere).unwrap();
+            let (marker, stash) = if old_place {
+                (world.marker_v1(true, true), world.stash_v1())
+            } else {
+                (world.marker(true, true), world.stash())
+            };
+            fs::create_dir_all(stash.parent().unwrap()).unwrap();
+            World::junction(&stash, &elsewhere);
+            if broken {
+                fs::remove_dir(&elsewhere).unwrap();
+            }
+            for state in [State::SigningIn, State::Adopted] {
+                world.save_marker(&marker, state);
+                assert!(world.startup().is_some(), "the person is told");
+                assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+            }
+            fs::remove_dir(&stash).unwrap();
+        }
+    }
+}
+
+/// 1.0.x stopped before the move, with folders left by an earlier problem that only look like a finished move.
+#[test]
+fn folders_older_than_a_1_0_x_sign_in_are_not_its_session() {
+    let world = World::new("v1-leftover").with_card();
+    profile(&world.beside_card(".launcher-old"), "OLDER");
+    world.save_marker(&world.marker_v1(false, true), State::SigningIn);
+    fs::rename(&world.slot, world.stash_v1()).unwrap();
+    assert_eq!(world.startup(), None);
+    assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+    assert_eq!(world.saved_card(), Some(Some(false)));
+    assert_eq!(world.profiles(), ["work", "work.launcher-old"]);
+
+    let world = World::new("v1-leftover-new");
+    profile(&world.card, "OLDER");
+    let mut marker = world.marker_v1(true, true);
+    marker.started_at = u64::MAX;
+    world.save_marker(&marker, State::SigningIn);
+    assert_eq!(world.startup(), None);
+    assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+    assert_eq!(world.saved_card(), None);
+    assert_eq!(owner(&world.card).as_deref(), Some("OLDER"));
+}
+
+#[test]
+fn a_session_moved_by_1_0_x_is_not_asked_about_and_waits_for_programs() {
+    let world = World::new("v1-moved");
+    world.save_marker(&world.marker_v1(true, true), State::SigningIn);
+    fs::rename(&world.slot, world.stash_v1()).unwrap();
+    profile(&world.card, "NEW");
+    *world.programs.close.borrow_mut() = Ok(false);
+    let before = fs::read(world.paths.marker_file()).unwrap();
+    assert!(world.startup().is_some());
+    assert_eq!(fs::read(world.paths.marker_file()).unwrap(), before);
+
+    *world.programs.close.borrow_mut() = Ok(true);
+    assert_eq!(world.startup(), None);
+    assert_eq!(world.saved_card(), Some(Some(true)));
+    assert_eq!(world.asked.get(), 0);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_disconnected_drive_is_an_error_and_a_moved_claude_data_is_not() {
+    let world = World::new("drives");
+    let gone = world.root.join("Gone");
+    fs::create_dir(&gone).unwrap();
+    let profiles = world.card.parent().unwrap();
+    World::junction(profiles, &gone);
+    fs::remove_dir(&gone).unwrap();
+    let card = world.card.to_string_lossy();
+    assert!(world.disk.same_volume(&world.slot_text(), &card).is_err());
+    fs::remove_dir(profiles).unwrap();
+
+    // The person keeps Claude's data outside %LOCALAPPDATA%: nothing to warn about, and Main opens.
+    let claude_data = world.slot.parent().unwrap();
+    let moved = world.root.join("Moved");
+    fs::rename(claude_data, &moved).unwrap();
+    World::junction(claude_data, &moved);
+    assert_eq!(world.startup(), None);
+    let main = &world.config.current().accounts[0];
+    assert!(!refuses(&world.paths, Action::Open, main));
+    fs::remove_dir(claude_data).unwrap();
+
+    // The launcher's own folder cannot be checked: say so, and keep Main closed.
+    let root = world.paths.stash_root();
+    fs::create_dir_all(Path::new(&root).parent().unwrap()).unwrap();
+    World::junction(Path::new(&root), &moved);
+    assert!(world.startup().unwrap().title.contains("Could not check"));
+    assert!(refuses(&world.paths, Action::Open, main));
+    fs::remove_dir(&root).unwrap();
 }
