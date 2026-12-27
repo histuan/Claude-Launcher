@@ -495,6 +495,45 @@ async function waitForPage(browser: Browser, timeoutMs = 15_000): Promise<Page> 
   throw new Error('Connected over CDP, but no WebView2 page was found');
 }
 
+/** What the app and its page look like when the cards never appear: a slow machine, a stuck command and a lost page differ here. */
+async function describeStuckStart(
+  page: Page,
+  endpoint: string,
+  env: IsolatedEnv,
+  getStderr: () => string,
+): Promise<string> {
+  const within = <T>(work: Promise<T>): Promise<T | string> =>
+    Promise.race([
+      work.catch((error: unknown) => `failed: ${String(error)}`),
+      new Promise<string>((resolve) => setTimeout(() => resolve('no answer in 3 s'), 3_000)),
+    ]);
+  const log = path.join(env.dataDir, 'sign-in-timings.log');
+  const facts = {
+    playwrightUrl: page.url(),
+    targets: await within(fetch(`${endpoint}/json/list`).then((res) => res.text())),
+    page: await within(
+      page.evaluate(() => ({
+        url: location.href,
+        readyState: document.readyState,
+        sincePageStartMs: Math.round(performance.now()),
+        scripts: performance.getEntriesByType('resource').map((r) => `${r.name} ${Math.round(r.duration)} ms`),
+        body: document.body?.innerText.slice(0, 300),
+      })),
+    ),
+    getState: await within(
+      page.evaluate(async () => {
+        const from = performance.now();
+        await (window as unknown as { launcher: { getState(): Promise<unknown> } }).launcher.getState();
+        return `answered in ${Math.round(performance.now() - from)} ms`;
+      }),
+    ),
+    configSaved: existsSync(env.configFile),
+    timingsLog: existsSync(log) ? readFileSync(log, 'utf8').slice(-1_500) : null,
+    stderr: getStderr().slice(-1_500),
+  };
+  return `The cards never appeared. State of the app:\n${JSON.stringify(facts, null, 2)}`;
+}
+
 export interface LaunchOptions {
   args?: string[];
   username?: string;
@@ -605,7 +644,12 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
     const endpoint = await waitForCdpReady(port, child, () => err);
     browser = await chromium.connectOverCDP(endpoint);
     const page = await waitForPage(browser);
-    await page.locator('.card').first().waitFor({ state: 'visible', timeout: 15_000 });
+    try {
+      await page.locator('.card').first().waitFor({ state: 'visible', timeout: 15_000 });
+    } catch (error) {
+      const where = await describeStuckStart(page, endpoint, env, () => err);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\n${where}`);
+    }
 
     let closed = false;
     return {
