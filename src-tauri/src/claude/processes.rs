@@ -12,8 +12,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
+use std::path::Path;
 use std::time::Duration;
 
+use super::profile::canonicalize_comparable;
 use crate::api::Account;
 use crate::claude::{is_desktop_exe, same_path};
 
@@ -487,6 +489,23 @@ pub fn matches_verified_target(
     true
 }
 
+/// Whether an exe is inside one of the folders, also when one of them is reached through a link.
+fn is_inside_any(exe: &str, dirs: &[&str]) -> bool {
+    let real = |path: &str| {
+        canonicalize_comparable(Path::new(path))
+            .map(|(_, cmp)| cmp)
+            .ok()
+    };
+    let inside = |exe: &str, dir: &str| {
+        exe.strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('\\'))
+    };
+    dirs.iter().any(|dir| {
+        inside(&same_path(exe), &same_path(dir))
+            || matches!((real(exe), real(dir)), (Some(exe), Some(dir)) if inside(&exe, &dir))
+    })
+}
+
 #[cfg(target_os = "windows")]
 mod win {
     use std::collections::{HashMap, HashSet};
@@ -511,9 +530,9 @@ mod win {
     };
 
     use super::{
-        classify_claude_processes, matches_verified_target, select_processes_to_close,
-        ClaudeProcess, DesktopProcessInfo, LiveProcessIdentity, ProcessNode, ProcessQueryError,
-        RawProcess, SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
+        classify_claude_processes, is_inside_any, matches_verified_target,
+        select_processes_to_close, ClaudeProcess, DesktopProcessInfo, LiveProcessIdentity,
+        ProcessNode, ProcessQueryError, RawProcess, SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
     };
     use crate::claude::is_desktop_exe;
 
@@ -1177,6 +1196,33 @@ mod win {
         Ok(plan.profile_running)
     }
 
+    /// Whether a Claude uses one of these folders as its profile, or any program runs from inside one (Claude Code
+    /// lives in the profile folder). Errors when a claude.exe of this session cannot be read.
+    pub fn is_folder_in_use(
+        dirs: &[&str],
+        known_exe: Option<&str>,
+    ) -> Result<bool, ProcessQueryError> {
+        for dir in dirs {
+            if is_profile_running_strict(Some(dir), known_exe)? {
+                return Ok(true);
+            }
+        }
+        for entry in query_system_processes()? {
+            // System processes cannot be opened; they do not run from a profile folder.
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.pid) };
+            if handle.is_null() {
+                continue;
+            }
+            let _guard = OwnedHandle(handle);
+            if query_full_image_name(handle).is_some_and(|exe| is_inside_any(&exe, dirs))
+                && !is_process_exited(handle)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     enum InspectOutcome {
         Ready,
         Exited,
@@ -1452,8 +1498,8 @@ mod win {
 pub(super) use win::query_claude_raw_processes;
 #[cfg(target_os = "windows")]
 pub use win::{
-    bring_to_front, close_profile, is_profile_running_strict, query_claude_processes,
-    query_claude_windows,
+    bring_to_front, close_profile, is_folder_in_use, is_profile_running_strict,
+    query_claude_processes, query_claude_windows,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -1480,6 +1526,14 @@ pub fn query_claude_windows(
 #[cfg(not(target_os = "windows"))]
 pub fn is_profile_running_strict(
     _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+) -> Result<bool, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_folder_in_use(
+    _dirs: &[&str],
     _known_exe: Option<&str>,
 ) -> Result<bool, ProcessQueryError> {
     Err(ProcessQueryError::UnsupportedPlatform)
@@ -2305,5 +2359,48 @@ mod tests {
                 dir.file_name()
             );
         }
+    }
+
+    #[test]
+    fn a_program_counts_as_inside_a_folder_by_whole_names_and_through_links() {
+        let exe = r"C:\Users\Alex\ClaudeProfiles\Work\claude-code\claude.exe";
+        assert!(is_inside_any(exe, &[HOME, WORK]));
+        assert!(is_inside_any(exe, &[&format!(r"{WORK}\")]));
+        assert!(!is_inside_any(
+            exe,
+            &[r"C:\Users\alex\ClaudeProfiles\wor", WORK2]
+        ));
+        assert!(!is_inside_any(APP, &[WORK]));
+        assert!(!is_inside_any(exe, &[]));
+
+        let root = std::env::temp_dir().join(format!("launcher-inside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let real = root.join("real");
+        fs::create_dir_all(&real).expect("create folder");
+        fs::write(real.join("tool.exe"), "x").expect("write file");
+        let link = root.join("link");
+        let made = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&real)
+            .output()
+            .expect("mklink");
+        assert!(made.status.success());
+        let tool = real.join("tool.exe");
+        assert!(is_inside_any(
+            &tool.to_string_lossy(),
+            &[&link.to_string_lossy()]
+        ));
+        let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn this_test_program_is_found_running_from_its_own_folder() {
+        let exe = std::env::current_exe().expect("current exe");
+        let dir = exe.parent().expect("folder").to_string_lossy().into_owned();
+        assert!(matches!(is_folder_in_use(&[&dir], None), Ok(true)));
+        assert!(matches!(is_folder_in_use(&[WORK], None), Ok(false)));
     }
 }

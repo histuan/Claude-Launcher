@@ -150,6 +150,7 @@ export function captureOutsideSnapshots(): OutsideSnapshot {
   }
   if (process.env.LOCALAPPDATA) {
     watched.push(path.join(process.env.LOCALAPPDATA, 'ClaudeLauncher'));
+    watched.push(path.join(process.env.LOCALAPPDATA, DEV_DATA_DIR_NAME));
   }
   if (process.env.USERPROFILE) {
     watched.push(path.join(process.env.USERPROFILE, 'ClaudeProfiles'));

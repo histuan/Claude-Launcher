@@ -22,6 +22,7 @@ use crate::claude::profile::{
 use crate::claude::{self, ClaudeLookup, ClaudeProcess, ProcessQueryError};
 use crate::log::{self, TimingsLog};
 use crate::self_check::{self, SelfCheckDeps};
+use crate::sign_in::{self, Action};
 use crate::signed_in::{CardChecks, SignedInDeps, SignedInTracker};
 use crate::store::{self, ClaudeCheck, ConfigStore, LauncherConfig};
 use crate::window;
@@ -134,6 +135,8 @@ pub struct AccountsState {
     first_state_timing: OnceLock<(u128, u128)>,
     first_process_query: AtomicBool,
     process_query_failing: AtomicBool,
+    /// Whether an unfinished sign-in keeps an action from touching this account's folder.
+    sign_in_refuses: fn(Action, &Account) -> bool,
 }
 
 struct ActionGuard {
@@ -220,6 +223,7 @@ impl AccountsState {
             first_state_timing: OnceLock::new(),
             first_process_query: AtomicBool::new(false),
             process_query_failing: AtomicBool::new(false),
+            sign_in_refuses: sign_in::refuses_now,
         }
     }
 
@@ -234,7 +238,10 @@ impl AccountsState {
 
     #[cfg(test)]
     pub fn new(cfg: &LauncherConfig, photos_dir: &Path, started: Instant) -> Self {
-        Self::build(None, cfg, photos_dir, started)
+        Self {
+            sign_in_refuses: |_, _| false,
+            ..Self::build(None, cfg, photos_dir, started)
+        }
     }
 
     pub fn card_checks(&self, accounts: &[Account], running_ids: &[String]) -> CardChecks {
@@ -924,6 +931,13 @@ where
         };
     };
 
+    if (accounts_state.sign_in_refuses)(Action::Open, account) {
+        return OpenOutcome {
+            error: Some(ActionError::Pending),
+            should_exit: false,
+        };
+    }
+
     let lookup = find_claude();
     let exe = match lookup {
         ClaudeLookup::Found { app, .. } => app.exe,
@@ -1101,6 +1115,11 @@ where
         return None;
     };
 
+    if (accounts_state.sign_in_refuses)(Action::Close, account) {
+        log_account_action(log, "close account", id, "pending", t0);
+        return Some(ActionError::Pending);
+    }
+
     let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
     match close_profile(account.profile_dir.as_deref(), known_exe) {
         Ok(true) => {
@@ -1157,6 +1176,11 @@ where
         log_account_action(log, "remove account", id, "ignored", t0);
         return None;
     };
+
+    if (accounts_state.sign_in_refuses)(Action::Remove, account) {
+        log_account_action(log, "remove account", id, "pending", t0);
+        return Some(ActionError::Pending);
+    }
 
     let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
 
@@ -2177,6 +2201,58 @@ mod tests {
         assert_eq!(after_close, Some(ActionError::Running));
         assert_eq!(remove_calls.load(Ordering::SeqCst), 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unfinished_sign_in_refuses_open_close_and_remove_before_they_touch_anything() {
+        let dir = temp_dir("sign-in-pending");
+        let cfg_json = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": null, "profileDir": null },
+                { "id": "work", "label": "Work", "profileDir": r"C:\Users\John\ClaudeProfiles\work" }
+            ]
+        });
+        fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
+        let store = ConfigStore::load(dir.clone()).expect("load");
+        let cfg = store.current();
+        let mut accounts = AccountsState::new(&cfg, store.photos_dir(), Instant::now());
+        accounts.sign_in_refuses = |action, account| match action {
+            Action::Open | Action::Close => store::is_main(account),
+            Action::Remove => account.id == "work",
+        };
+
+        let opened = execute_open_account(
+            &accounts,
+            &cfg,
+            "main",
+            || panic!("looked for Claude"),
+            |_| panic!("created a folder"),
+            |_, _| panic!("opened Claude"),
+            |_| panic!("showed a window"),
+        );
+        assert_eq!(opened.error, Some(ActionError::Pending));
+        assert!(!opened.should_exit);
+        let closed = execute_close_account(&accounts, &cfg, "main", None, |_, _| {
+            panic!("closed Claude")
+        });
+        assert_eq!(closed, Some(ActionError::Pending));
+        let removed = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            true,
+            None,
+            |_, _| panic!("looked at the processes"),
+            |_, _| panic!("closed Claude"),
+            |_| panic!("deleted the folder"),
+        );
+        assert_eq!(removed, Some(ActionError::Pending));
+        assert_eq!(store.current().accounts.len(), 2);
+
+        let other = execute_close_account(&accounts, &cfg, "work", None, |_, _| Ok(true));
+        assert_eq!(other, None);
         let _ = fs::remove_dir_all(&dir);
     }
 }

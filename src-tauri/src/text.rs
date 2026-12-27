@@ -22,6 +22,76 @@ A copy of the damaged file is at: {}",
     )
 }
 
+fn list(folders: &[String]) -> String {
+    folders.join("\n")
+}
+
+/// Same words as `strings.recovery` in the interface, without "Continue sign-in" (step 7 of #83).
+pub fn sign_in_interrupted(card: &str) -> (&'static str, String) {
+    (
+        "A sign-in was interrupted",
+        format!(
+            "The launcher closed while signing in to \u{201c}{card}\u{201d}. Your main Claude profile was set aside, \
+not lost. Press OK to restore it now."
+        ),
+    )
+}
+
+/// Same words as `strings.signIn.failed` in the interface. `unfinished`: the next start has something left to do.
+pub fn sign_in_failed(set_aside: Option<&str>, unfinished: bool) -> (&'static str, String) {
+    let body = match set_aside {
+        Some(path) => format!(
+            "Your main Claude profile is safe in:\n{path}\nOpen the launcher again to restore it."
+        ),
+        None if unfinished => {
+            "Your main Claude profile is back in place. Open the launcher again to finish."
+                .to_string()
+        }
+        None => "Your main Claude profile is back in place. Try again.".to_string(),
+    };
+    ("Could not finish the sign-in", body)
+}
+
+pub fn main_profile_not_found(slot: &str, set_aside: &str) -> (&'static str, String) {
+    (
+        "Your main Claude profile was not found",
+        format!(
+            "A sign-in was interrupted, and your main Claude profile is in neither of these folders:\n{slot}\n\
+{set_aside}\n\nIf you moved it, put it back in the first one and open the launcher again. Nothing was changed."
+        ),
+    )
+}
+
+pub fn set_aside_without_marker(folders: &[String]) -> (&'static str, String) {
+    (
+        "Your main Claude profile was set aside",
+        format!(
+            "A sign-in did not finish, and the launcher has no record of it. Your main Claude profile is still in:\n{}\n\n\
+Nothing was changed.",
+            list(folders)
+        ),
+    )
+}
+
+pub fn unreadable_marker(marker: &Path, folders: &[String]) -> (&'static str, String) {
+    let place = if folders.is_empty() {
+        "No main Claude profile was found set aside.".to_string()
+    } else {
+        format!(
+            "Your main Claude profile was set aside in:\n{}",
+            list(folders)
+        )
+    };
+    (
+        "A sign-in did not finish",
+        format!(
+            "The launcher could not read its record of a sign-in:\n{}\n\n{place}\n\nNothing was changed. Your main \
+account cannot be opened from the launcher until this is solved.",
+            marker.display()
+        ),
+    )
+}
+
 pub fn startup_failed_body(reason: &str) -> String {
     format!("Could not start the launcher.\n\n{reason}")
 }

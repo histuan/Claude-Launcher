@@ -14,7 +14,8 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::Account;
+use crate::api::{Account, MarkerAccount};
+use crate::claude::win32_join;
 
 /// Development data directory inside %APPDATA%.
 /// Step 10 of #83 switches this constant to "claude-launcher".
@@ -544,6 +545,90 @@ pub fn remove_account(cfg: &LauncherConfig, id: &str) -> LauncherConfig {
     next
 }
 
+/// Folder-safe id from the card name: ASCII letters, digits and dashes.
+fn slug_for(label: &str) -> String {
+    let plain = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(label);
+    let mut slug = String::new();
+    for c in plain.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !('\u{300}'..='\u{36f}').contains(&c) && !slug.is_empty() && !slug.ends_with('-')
+        {
+            slug.push('-');
+        }
+    }
+    slug.truncate(30);
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() { "account" } else { slug }.to_string()
+}
+
+/// Windows device names cannot be folder names.
+fn is_windows_device(id: &str) -> bool {
+    matches!(id, "con" | "prn" | "aux" | "nul")
+        || (id.len() == 4
+            && (id.starts_with("com") || id.starts_with("lpt"))
+            && id.ends_with(|c: char| c.is_ascii_digit()))
+}
+
+/// New account with its own profile folder. `folder_taken` skips ids whose folder is already on the disk.
+/// None for an empty name.
+#[cfg_attr(not(test), allow(dead_code))] // Called by the sign-in of step 7.
+pub fn add_account(
+    cfg: &LauncherConfig,
+    label: &str,
+    user_profile: &str,
+    folder_taken: impl Fn(&str) -> bool,
+) -> Option<(LauncherConfig, Account)> {
+    let name = clean_name(Some(label))?;
+    let base = slug_for(&name);
+    let dir_for = |id: &str| win32_join(user_profile, &format!(r"ClaudeProfiles\{id}"));
+    let free = |id: &str| {
+        !cfg.accounts.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+            && !is_demo_id(id)
+            && !is_windows_device(id)
+            && !folder_taken(&dir_for(id))
+    };
+    let id = std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|id| free(id))?;
+    let account = Account {
+        profile_dir: Some(dir_for(&id)),
+        id,
+        label: Some(name),
+        email: None,
+        real_name: None,
+        photo: None,
+        signed_in: None,
+    };
+    let mut next = cfg.clone();
+    next.accounts.push(account.clone());
+    Some((next, account))
+}
+
+/// After a sign-in: the card is there, once, and signed in. A card that is missing is added even for "Sign in again"
+/// (its config may have been damaged meanwhile): a signed-in folder never stays without a card.
+pub fn after_sign_in(cfg: &LauncherConfig, account: &MarkerAccount) -> LauncherConfig {
+    if cfg.accounts.iter().any(|a| a.id == account.id) {
+        return set_signed_in(cfg, &account.id, Some(true));
+    }
+    let details = check_details(
+        account.email.as_deref().unwrap_or(""),
+        account.real_name.as_deref().unwrap_or(""),
+    )
+    .ok();
+    let mut next = cfg.clone();
+    next.accounts.push(Account {
+        id: account.id.clone(),
+        label: Some(account.label.clone()),
+        email: details.as_ref().map(|d| d.email.clone()),
+        real_name: details.and_then(|d| d.real_name),
+        photo: None,
+        profile_dir: Some(account.profile_dir.clone()),
+        signed_in: Some(true),
+    });
+    next
+}
+
 /// Updates the saved `signedIn` state for an existing extra account.
 /// Checking existence and updating happen inside the same `ConfigStore::update` transaction,
 /// so a delayed background check can never write state for an already-removed account.
@@ -583,17 +668,18 @@ pub fn set_claude_check(cfg: &LauncherConfig, check: ClaudeCheck) -> LauncherCon
 
 // ---------- Card photos (matches src/main/photos.ts) ----------
 
-/// `<id>.png` for a plain account id (`^[a-z0-9][a-z0-9-]*$`); None for anything that could be a path.
+/// A plain account id (`^[a-z0-9][a-z0-9-]*$`), as `add_account` makes them: never something that could be a path.
+pub fn is_account_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// `<id>.png` for a plain account id; None for anything that could be a path.
 pub fn photo_file_name(id: &str) -> Option<String> {
-    let mut bytes = id.bytes();
-    let first = bytes.next()?;
-    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
-        return None;
-    }
-    if !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
-        return None;
-    }
-    Some(format!("{id}.png"))
+    is_account_id(id).then(|| format!("{id}.png"))
 }
 
 /// Decodes a PNG data URL from the renderer; returns None unless it is a valid square PNG <= 1024 px and <= 2 MB.
@@ -687,7 +773,7 @@ fn corrupt_backup_path(target: &Path) -> PathBuf {
 }
 
 /// Writes bytes via a sibling `.tmp` file with `sync_all` before renaming into place.
-fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -1510,5 +1596,89 @@ mod tests {
                 failed: vec!["accountKeys".to_string()],
             })
         );
+    }
+
+    const USER: &str = r"C:\Users\alex";
+
+    fn signed_in_account(is_new: bool, email: Option<&str>) -> MarkerAccount {
+        MarkerAccount {
+            id: "work".into(),
+            label: "Work".into(),
+            profile_dir: r"C:\Users\alex\ClaudeProfiles\work".into(),
+            is_new,
+            email: email.map(str::to_string),
+            real_name: Some("Alex M.".into()),
+        }
+    }
+
+    #[test]
+    fn add_account_makes_the_same_ids_and_folders_as_1_0_x() {
+        let base = default_config();
+        let (cfg, account) =
+            add_account(&base, "  Trabalho Ágil! ", USER, |_| false).expect("added");
+        assert_eq!(account.id, "trabalho-agil");
+        assert_eq!(account.label.as_deref(), Some("Trabalho Ágil!"));
+        assert_eq!(
+            account.profile_dir.as_deref(),
+            Some(r"C:\Users\alex\ClaudeProfiles\trabalho-agil")
+        );
+        assert_eq!(account.signed_in, None);
+        assert_eq!(cfg.accounts.len(), 2);
+        assert_eq!(base.accounts.len(), 1);
+
+        let mut cfg = default_config();
+        let taken = |dir: &str| dir.ends_with(r"\work-3");
+        let ids: Vec<String> = ["Work", "work", "Main", "Demo Work", "CON", "日本", ""]
+            .iter()
+            .map(|name| match add_account(&cfg, name, USER, taken) {
+                Some((next, account)) => {
+                    cfg = next;
+                    account.id
+                }
+                None => "(none)".to_string(),
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "work",
+                "work-2",
+                "main-2",
+                "demo-work-2",
+                "con-2",
+                "account",
+                "(none)"
+            ]
+        );
+        let (_, fourth) = add_account(&cfg, "Work", USER, taken).expect("added");
+        assert_eq!(fourth.id, "work-4");
+
+        let (_, long) = add_account(&cfg, &"x".repeat(100), USER, |_| false).expect("added");
+        assert_eq!(long.label.map(|l| l.len()), Some(40));
+        assert_eq!(long.id.len(), 30);
+        assert!(is_account_id(&long.id));
+    }
+
+    #[test]
+    fn after_sign_in_adds_the_card_once_and_marks_it_signed_in() {
+        let base = default_config();
+        let added = after_sign_in(&base, &signed_in_account(true, Some(" me@work.com ")));
+        let card = &added.accounts[1];
+        assert_eq!(card.id, "work");
+        assert_eq!(card.email.as_deref(), Some("me@work.com"));
+        assert_eq!(card.real_name.as_deref(), Some("Alex M."));
+        assert_eq!(card.signed_in, Some(true));
+        assert_eq!(after_sign_in(&added, &signed_in_account(true, None)), added);
+
+        let out = set_signed_in(&added, "work", Some(false));
+        let again = after_sign_in(&out, &signed_in_account(false, None));
+        assert_eq!(again.accounts.len(), 2);
+        assert_eq!(again.accounts[1].signed_in, Some(true));
+
+        let bad_email = after_sign_in(&base, &signed_in_account(true, Some("nope")));
+        assert_eq!(bad_email.accounts[1].email, None);
+        // The config was lost meanwhile: the signed-in folder gets its card back.
+        let lost = after_sign_in(&base, &signed_in_account(false, None));
+        assert_eq!(lost.accounts.len(), 2);
     }
 }

@@ -85,7 +85,7 @@ Windows launcher (Electron, porting to Tauri 2 for 1.1.0) that opens the Claude 
 
 ## High-risk areas
 
-The sign-in flow (`src/main/signInFlow.ts` and callers), moving/deleting profile folders, writing launcher config
+The sign-in flow (`src/main/signInFlow.ts`, `src-tauri/src/sign_in/` and callers), moving/deleting profile folders, writing launcher config
 (`configStore`), and the update/installer path. Before touching them, read `C:\codiguinhos\fable-reports\F15.md`
 (private notes on my PC). Changes here require a fresh-session review by a different agent (Neon and Claude review each
 other) following `revisao-cruzada`: findings with `file:line` and class (important, nit, pre-existing), author
@@ -160,7 +160,7 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`
-- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/` (`lookup.rs`, `processes.rs`, `cookies.rs`, `profile.rs`), `signed_in.rs`, `self_check.rs`, `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/` (`lookup.rs`, `processes.rs`, `cookies.rs`, `profile.rs`), `signed_in.rs`, `self_check.rs`, `sign_in/` (high-risk: `marker.rs`, `disk.rs`, folder moves and recovery), `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
 - Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/fake-claude/`, `tools/check.ps1`, `tools/hidden-desktop.ps1`
 
 ## Rules that must never be broken
