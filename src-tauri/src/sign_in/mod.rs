@@ -119,8 +119,10 @@ impl SignIn<'_> {
             return Err(ActionError::ProfileInUse);
         }
 
+        // Its existence means something during the move (see `place_session`): none may be left from before.
         self.disk
-            .create_dir(&self.paths.stash_root())
+            .remove_tree(&self.paths.discard())
+            .and_then(|()| self.disk.create_dir(&self.paths.stash_root()))
             .map_err(io_folder)?;
         let moved = self.write_marker(&marker).and_then(|()| {
             if marker.stashed {
@@ -149,13 +151,13 @@ impl SignIn<'_> {
 
     fn try_adopt(&self, mut marker: Marker) -> io::Result<SignInStatus> {
         let card = marker.account.profile_dir.clone();
+        self.require_free(true, &[&marker.slot, &card])?;
         let card_there = exists(&card)?;
         // Without the set-aside folder, the one in the slot is the Main profile itself.
         if !self.session_in_slot(&marker)? || (marker.account.is_new && card_there) {
             self.undo(&mut marker)?;
             return Ok(SignInStatus::Failed { stash_path: None });
         }
-        self.require_free(true, &[&marker.slot, &card])?;
 
         let ready = (|| {
             if card_there {
@@ -181,12 +183,6 @@ impl SignIn<'_> {
                     self.undo(&mut marker)?;
                     return Ok(SignInStatus::Failed { stash_path: None });
                 }
-                // The original of a copy to another drive. With a Main profile set aside, `restore_main` deletes it.
-                // Without one it goes only right here: after an interruption, a folder in the slot may be one that the
-                // person started using.
-                if !marker.stashed {
-                    self.disk.remove_tree(&marker.slot)?;
-                }
             }
             self.set_state(&mut marker, State::Adopted)?;
         }
@@ -201,13 +197,15 @@ impl SignIn<'_> {
                 ));
             }
         }
+        self.remove_discard();
         self.delete_marker()?;
         Ok(SignInStatus::Done {
             account: marker.account,
         })
     }
 
-    /// Slot to card. The card's folder appears only when the session is whole in it.
+    /// Slot to card. The card's folder appears only when the session is whole in it. By then the session has left the
+    /// slot too: a folder that shows up there later is one that the person started using, and is never touched.
     fn place_session(&self, marker: &Marker) -> io::Result<()> {
         let card = &marker.account.profile_dir;
         self.disk
@@ -216,8 +214,13 @@ impl SignIn<'_> {
             return self.disk.move_dir(&marker.slot, card);
         }
         let partial = format!("{card}{NEW_SUFFIX}");
-        self.disk.remove_tree(&partial)?;
-        self.disk.copy_tree(&marker.slot, &partial)?;
+        let discard = self.paths.discard();
+        // The original leaves the slot only after the copy is complete.
+        if !exists(&discard)? {
+            self.disk.remove_tree(&partial)?;
+            self.disk.copy_tree(&marker.slot, &partial)?;
+            self.disk.move_dir(&marker.slot, &discard)?;
+        }
         self.disk.move_dir(&partial, card)
     }
 
@@ -238,6 +241,7 @@ impl SignIn<'_> {
                 self.disk.move_dir(old, &card)?;
             }
         }
+        self.remove_discard();
         self.delete_marker()
     }
 
@@ -267,7 +271,9 @@ impl SignIn<'_> {
     fn try_recover(&self, mut marker: Marker) -> io::Result<SignInStatus> {
         let card = marker.account.profile_dir.clone();
         let moved = moved_by_1_0_x(&marker)?;
-        let session_waiting = marker.state == State::Moving && self.session_in_slot(&marker)?;
+        let arrived = exists(&card)? || exists(&self.paths.discard())?;
+        let session_waiting =
+            marker.state == State::Moving && !arrived && self.session_in_slot(&marker)?;
         let mut touched = old_folders(&card)?;
         let main_touched = real_dir_exists(&marker.stash)? || session_waiting;
         if main_touched {
@@ -282,7 +288,7 @@ impl SignIn<'_> {
             self.set_state(&mut marker, State::Adopted)?;
         }
 
-        if marker.state != State::SigningIn && (session_waiting || exists(&card)?) {
+        if marker.state != State::SigningIn && (session_waiting || arrived) {
             return self.finish(marker);
         }
         self.undo(&mut marker)?;
@@ -294,6 +300,15 @@ impl SignIn<'_> {
     /// The slot holds the sign-in's session, not the Main profile.
     fn session_in_slot(&self, marker: &Marker) -> io::Result<bool> {
         Ok(exists(&marker.slot)? && (!marker.stashed || real_dir_exists(&marker.stash)?))
+    }
+
+    /// Best effort: what stays is deleted at the next start or before the next sign-in.
+    fn remove_discard(&self) {
+        if let Err(err) = self.disk.remove_tree(&self.paths.discard()) {
+            (self.log)(format!(
+                "sign-in: could not delete the copied session: {err}"
+            ));
+        }
     }
 
     fn require_free(&self, main: bool, dirs: &[&str]) -> io::Result<()> {
@@ -336,17 +351,21 @@ impl SignIn<'_> {
 
 /// 1.0.x has no `Moving` state, so a crash between its move and its next marker leaves the session in the card with a
 /// marker that still says `signing-in`. The time tells that session from a folder that was there before: the sign-in's
-/// folder was filled after it started. On an existing card, with the session also still in the slot, the copy to another
-/// drive may be half done, so it does not count.
+/// folder was filled after it started. With a folder still in the slot, a copy to another drive may be half done, so the
+/// one in the card does not count.
 fn moved_by_1_0_x(marker: &Marker) -> io::Result<bool> {
     let card = &marker.account.profile_dir;
-    if marker.version != 1 || marker.state != State::SigningIn || !exists(card)? {
+    if marker.version != 1 || marker.state != State::SigningIn || exists(&marker.slot)? {
         return Ok(false);
     }
-    let filled = fs::metadata(claude::to_extended_length_path(card))?.modified()?;
+    let filled = match fs::symlink_metadata(claude::to_extended_length_path(card)) {
+        Ok(meta) if meta.is_dir() && !claude::is_reparse_point(&meta) => meta.modified()?,
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => return Ok(false),
+    };
     let filled = filled.duration_since(UNIX_EPOCH).unwrap_or_default();
     Ok(filled.as_millis() >= u128::from(marker.started_at)
-        && (marker.account.is_new || !(exists(&marker.slot)? && exists(&marker.stash)?)))
+        && (marker.account.is_new || !old_folders(card)?.is_empty()))
 }
 
 fn old_folder(card: &str, n: usize) -> String {
@@ -407,6 +426,22 @@ fn set_aside_folders(paths: &Paths) -> io::Result<Vec<String>> {
     Ok(found)
 }
 
+/// Each folder with the place it came from, for the person to move it back. An MSIX Main folder is just named `Claude`,
+/// which does not tell the package it belongs to.
+fn with_places(paths: &Paths, folders: &[String]) -> Vec<(String, Option<String>)> {
+    let claude_data = claude::win32_join(&paths.local_appdata, "Claude-Data");
+    let place = |folder: &str| {
+        let name = folder.rsplit('\\').next()?;
+        let name = name.strip_suffix(STASH_SUFFIX).unwrap_or(name);
+        name.starts_with("claude_")
+            .then(|| claude::win32_join(&claude_data, name))
+    };
+    folders
+        .iter()
+        .map(|folder| (folder.clone(), place(folder)))
+        .collect()
+}
+
 // ---------- Startup ----------
 
 /// A message for the person: title and body.
@@ -424,13 +459,16 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
             return match set_aside_folders(flow.paths) {
                 Ok(folders) if folders.is_empty() => {
                     flow.disk.remove_empty_dir(&flow.paths.stash_root());
+                    flow.remove_discard();
                     None
                 }
                 Ok(folders) => {
                     (flow.log)(
                         "recovery: a Main profile is set aside without a marker".to_string(),
                     );
-                    Some(notice(text::set_aside_without_marker(&folders)))
+                    Some(notice(text::set_aside_without_marker(&with_places(
+                        flow.paths, &folders,
+                    ))))
                 }
                 Err(err) => {
                     (flow.log)(format!(
@@ -444,7 +482,10 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
             (flow.log)(format!("recovery: unreadable marker: {reason}"));
             return Some(notice(text::unreadable_marker(
                 &flow.paths.marker_file(),
-                set_aside_folders(flow.paths).ok().as_deref(),
+                set_aside_folders(flow.paths)
+                    .ok()
+                    .map(|found| with_places(flow.paths, &found))
+                    .as_deref(),
             )));
         }
     };

@@ -46,6 +46,11 @@ impl Paths {
         win32_join(&self.launcher_dir(), "main-profile")
     }
 
+    /// Where the original of a session copied to another drive goes, until it is deleted.
+    pub fn discard(&self) -> String {
+        win32_join(&self.launcher_dir(), "discard")
+    }
+
     /// Where the Main profile waits during a sign-in. Outside `Claude-Data`, because Claude notices a renamed folder
     /// next to its own (#91), and on the same drive, so that setting it aside is only a rename.
     pub fn stash_for(&self, slot: &str) -> String {

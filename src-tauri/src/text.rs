@@ -22,8 +22,20 @@ A copy of the damaged file is at: {}",
     )
 }
 
-fn list(folders: &[String]) -> String {
-    folders.join("\n")
+/// How to put each set-aside folder back by hand.
+fn move_back(folders: &[(String, Option<String>)]) -> String {
+    let steps: Vec<String> = folders
+        .iter()
+        .map(|(folder, place)| match place {
+            Some(place) => format!("Move this folder:\n{folder}\nto:\n{place}"),
+            None => format!("Move this folder back to where it was:\n{folder}"),
+        })
+        .collect();
+    format!(
+        "To restore it, close Claude first. {}\n\nIf there is already a folder in that place, rename that one instead of \
+deleting it.",
+        steps.join("\n\n")
+    )
 }
 
 /// Same words as `strings.recovery` in the interface, without "Continue sign-in" (step 7 of #83).
@@ -62,13 +74,13 @@ pub fn main_profile_not_found(slot: &str, set_aside: &str) -> (&'static str, Str
     )
 }
 
-pub fn set_aside_without_marker(folders: &[String]) -> (&'static str, String) {
+pub fn set_aside_without_marker(folders: &[(String, Option<String>)]) -> (&'static str, String) {
     (
         "Your main Claude profile was set aside",
         format!(
-            "A sign-in did not finish, and the launcher has no record of it. Your main Claude profile is still in:\n{}\n\n\
-Nothing was changed. Your main account cannot be opened from the launcher until this folder is back where it was.",
-            list(folders)
+            "A sign-in did not finish, and the launcher has no record of it. Nothing was changed, and your main Claude \
+profile is safe.\n\n{}\n\nUntil then, your main account cannot be opened from the launcher.",
+            move_back(folders)
         ),
     )
 }
@@ -84,20 +96,24 @@ Nothing was changed. Your main account cannot be opened from the launcher until 
 }
 
 /// `folders`: None when the launcher could not look for them.
-pub fn unreadable_marker(marker: &Path, folders: Option<&[String]>) -> (&'static str, String) {
+pub fn unreadable_marker(
+    marker: &Path,
+    folders: Option<&[(String, Option<String>)]>,
+) -> (&'static str, String) {
     let place = match folders {
         None => "It could not check whether your main Claude profile is set aside.".to_string(),
-        Some([]) => "No main Claude profile was found set aside.".to_string(),
+        Some([]) => "Your main Claude profile was not found set aside.".to_string(),
         Some(folders) => format!(
-            "Your main Claude profile was set aside in:\n{}",
-            list(folders)
+            "Your main Claude profile was set aside. {}",
+            move_back(folders)
         ),
     };
     (
         "A sign-in did not finish",
         format!(
-            "The launcher could not read its record of a sign-in:\n{}\n\n{place}\n\nNothing was changed. Your main \
-account cannot be opened from the launcher until this is solved.",
+            "The launcher could not read its record of a sign-in. Nothing was changed.\n\n{place}\n\nWhen your main Claude \
+profile is in its place, delete this record and open the launcher again:\n{}\n\nUntil then, your main account cannot \
+be opened from the launcher.",
             marker.display()
         ),
     )

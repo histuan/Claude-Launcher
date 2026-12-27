@@ -29,14 +29,12 @@ pub fn exists(path: &str) -> io::Result<bool> {
 
 /// Like `exists`, for a folder that decides whether another one may be deleted: a link or a file there is an error.
 pub fn real_dir_exists(path: &str) -> io::Result<bool> {
-    if !exists(path)? {
-        return Ok(false);
+    match fs::symlink_metadata(to_extended_length_path(path)) {
+        Ok(meta) if meta.is_dir() && !is_reparse_point(&meta) => Ok(true),
+        Ok(_) => Err(io::Error::other(format!("not a real folder: {path}"))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
     }
-    let meta = fs::symlink_metadata(to_extended_length_path(path))?;
-    if meta.is_dir() && !is_reparse_point(&meta) {
-        return Ok(true);
-    }
-    Err(io::Error::other(format!("not a real folder: {path}")))
 }
 
 impl Disk {

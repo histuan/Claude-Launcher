@@ -80,8 +80,19 @@ fn all_settled(world: &World, s: Scenario, when: &str) {
         "{when}: empty folder left"
     );
 
+    assert!(
+        !Path::new(&world.paths.discard()).exists(),
+        "{when}: copied session left"
+    );
     let folders = world.profiles();
     let session = owner(&world.card);
+    if session.as_deref() == Some("NEW") {
+        assert_eq!(
+            world.copies_of("NEW"),
+            std::slice::from_ref(&world.card),
+            "{when}: the new session is also somewhere else"
+        );
+    }
     match world.saved_card() {
         Some(signed_in) => {
             assert_eq!(folders, ["work"], "{when}: nothing left beside the card");
@@ -373,7 +384,35 @@ fn a_folder_that_may_be_a_new_main_profile_is_not_deleted() {
         world.startup();
         assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"), "{state:?}");
         assert_eq!(read(&world.paths), MarkerRead::Missing);
+        assert_eq!(world.programs.closed.get(), 0, "its Claude stays open");
     }
+}
+
+/// Stopped between the session leaving the Main folder and reaching the card, and then the person used Claude.
+#[test]
+fn a_new_main_profile_is_not_taken_for_the_session_being_copied() {
+    let world = World::new("new-main-copy");
+    world.disk.faults.profiles_on_other_drive.set(true);
+    let marker = world.marker(true, false);
+    world.save_marker(&marker, State::Moving);
+    profile(&world.beside_card(".launcher-new"), "NEW");
+    profile(Path::new(&world.paths.discard()), "NEW");
+    assert_eq!(world.startup(), None);
+    assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+    assert_eq!(world.copies_of("NEW"), std::slice::from_ref(&world.card));
+    assert_eq!(world.saved_card(), Some(Some(true)));
+    assert_eq!(world.programs.closed.get(), 0);
+
+    // One left from another sign-in never stands for the next one.
+    let world = World::new("stale-discard");
+    world.disk.faults.profiles_on_other_drive.set(true);
+    profile(Path::new(&world.paths.discard()), "STALE");
+    assert!(matches!(
+        world.sign_in(true),
+        Some(SignInStatus::Done { .. })
+    ));
+    assert_eq!(owner(&world.card).as_deref(), Some("NEW"));
+    assert!(world.copies_of("STALE").is_empty());
 }
 
 // T4: the move fails for good, on the same drive and in the middle of a copy.
@@ -544,6 +583,8 @@ fn a_set_aside_main_without_a_usable_marker_is_shown_and_left_alone() {
                 notice.body.contains(&*file.to_string_lossy()),
                 marker.is_some()
             );
+            let place = format!("to:\n{}\n", world.slot_text());
+            assert!(notice.body.contains(&place), "{notice:?}");
             assert_eq!(owner(&stash).as_deref(), Some("MAIN"));
             assert_eq!(owner(&world.slot).as_deref(), Some("BLANK"));
             assert_eq!(fs::read_to_string(&file).ok().as_deref(), marker);
@@ -816,6 +857,17 @@ fn an_unfinished_sign_in_refuses_main_and_its_own_card() {
 
 #[test]
 fn a_reopened_main_claude_stops_every_move() {
+    // Also when the sign-in cannot go on and everything is put back.
+    let world = World::new("reopened-undo");
+    let marker = world
+        .flow(|f| f.set_aside_main(&world.slot_text(), world.account(true), true, 1))
+        .unwrap();
+    profile(&world.slot, "NEW");
+    profile(&world.card, "SOMETHING");
+    world.programs.main_running.set(true);
+    world.flow(|f| f.adopt(marker));
+    assert_eq!(owner(&world.slot).as_deref(), Some("NEW"));
+
     let world = World::new("reopened").with_card();
     world.programs.main_running.set(true);
     let start = world.flow(|f| f.set_aside_main(&world.slot_text(), world.account(false), true, 1));
@@ -888,6 +940,56 @@ fn folders_older_than_a_1_0_x_sign_in_are_not_its_session() {
     assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
     assert_eq!(world.saved_card(), None);
     assert_eq!(owner(&world.card).as_deref(), Some("OLDER"));
+}
+
+/// 1.0.x copies straight into the card's folder when it is on another drive, so that folder may be half a session.
+#[test]
+fn half_a_copy_by_1_0_x_is_never_taken_for_the_session() {
+    for (is_new, stashed) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut world = World::new("v1-half");
+        if !is_new {
+            world = world.with_card();
+        }
+        let marker = world.marker_v1(is_new, stashed);
+        world.save_marker(&marker, State::SigningIn);
+        if stashed {
+            fs::rename(&world.slot, world.stash_v1()).unwrap();
+        } else {
+            fs::remove_dir_all(&world.slot).unwrap();
+        }
+        profile(&world.slot, "NEW");
+        if !is_new {
+            fs::rename(&world.card, world.beside_card(".launcher-old")).unwrap();
+        }
+        fs::create_dir_all(&world.card).unwrap();
+        fs::write(world.card.join("owner.txt"), "NEW").unwrap();
+
+        assert_eq!(world.startup(), None);
+        assert_eq!(world.asked.get(), 1);
+        assert_eq!(world.saved_card(), (!is_new).then_some(Some(false)));
+        if stashed {
+            assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+        }
+        if !is_new {
+            assert_eq!(world.copies_of("OLD").len(), 1);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_broken_link_in_the_card_does_not_block_a_1_0_x_recovery() {
+    let world = World::new("v1-card-link");
+    world.save_marker(&world.marker_v1(true, true), State::SigningIn);
+    fs::rename(&world.slot, world.stash_v1()).unwrap();
+    let gone = world.root.join("Gone");
+    fs::create_dir(&gone).unwrap();
+    fs::create_dir_all(world.card.parent().unwrap()).unwrap();
+    World::junction(&world.card, &gone);
+    fs::remove_dir(&gone).unwrap();
+    assert_eq!(world.startup(), None);
+    assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"));
+    fs::remove_dir(&world.card).unwrap();
 }
 
 #[test]

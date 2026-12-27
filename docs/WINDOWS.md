@@ -151,7 +151,8 @@ Flow rules:
 - **Order at the end:** card's previous session → `.launcher-old`; `moving`; session → card; `adopted`; Main profile back;
   card saved in the config; `.launcher-old` deleted; marker deleted.
 - **The card's folder exists only when it is whole.** With `ClaudeProfiles` on another drive, the copy is made in
-  `<card>.launcher-new` and renamed at the end.
+  `<card>.launcher-new` and renamed at the end. The original leaves the Main place, to `discard` in the launcher's
+  folder, before the card's folder appears.
 - **The folder in the Main place is deleted only while the Main profile is known to be set aside.**
 - **At startup**, before the window: `signing-in` asks, then restores; `moving` and `adopted` finish without asking. Any
   failure keeps the marker for the next start and shows the exact path of the Main profile. While there is a marker, or
