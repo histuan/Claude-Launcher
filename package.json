@@ -17,7 +17,7 @@
     "test": "npm run build && node --test --test-timeout=30000 \"out/test/**/*.test.js\"",
     "test:ui": "npm run build:web && playwright test",
     "test:ui:update": "npm run build:web && playwright test --update-snapshots",
-    "test:app": "playwright test -c playwright.app.config.ts",
+    "test:app": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/hidden-desktop.ps1 node node_modules/@playwright/test/cli.js test -c playwright.app.config.ts",
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder --win --publish never",
     "icon": "node scripts/make-icon.ts",

@@ -5,7 +5,8 @@
 #   4. Optional -Shots: builds out/web/ and runs Playwright UI & accessibility tests in Edge
 #      (typed fake window.launcher; never opens Claude Desktop or touches real profiles; never updates snapshots).
 #   5. Optional -App: builds the Tauri binary (no installer) and runs app-tests/ against the real app via CDP
-#      (isolated temp folders only; never touches real config or profiles).
+#      (isolated temp folders only; never touches real config or profiles). Its windows open on a hidden desktop;
+#      set SHOW_WINDOWS=1 to see them (tools/hidden-desktop.ps1).
 # Ends with "PASSED" or "FAILED: <reasons>" and exits 0 or 1.
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File tools/check.ps1 [-Shots] [-App]
@@ -535,7 +536,7 @@ if ($App) {
           try {
             $env:TAURI_APP_EXE = $appExe
             if (Test-Path -LiteralPath $fakeExe) { $env:FAKE_CLAUDE_EXE = $fakeExe }
-            $pw = Invoke-Step -FilePath 'cmd.exe' -Arguments @('/d', '/c', 'npx', 'playwright', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 720
+            $pw = Invoke-Step -FilePath 'powershell.exe' -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tools/hidden-desktop.ps1', 'node', 'node_modules/@playwright/test/cli.js', 'test', '-c', 'playwright.app.config.ts') -WorkingDirectory $root -TimeoutSeconds 720
           } finally {
             $env:FAKE_CLAUDE_EXE = $prevFakeExe
           }
