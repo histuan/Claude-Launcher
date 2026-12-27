@@ -1,7 +1,9 @@
 // Everything the launcher knows about Claude Desktop: paths, lookup, processes, windows and launch.
 // Never depends on feature modules (accounts, updates, window, stubs, dwm).
+pub mod cookies;
 pub mod lookup;
 pub mod processes;
+pub mod profile;
 
 use std::fs;
 use std::io;
@@ -206,12 +208,12 @@ fn to_extended_length_path(dir: &str) -> PathBuf {
 }
 
 #[cfg(target_os = "windows")]
-fn is_reparse_point(meta: &fs::Metadata) -> bool {
+pub(super) fn is_reparse_point(meta: &fs::Metadata) -> bool {
     (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
 }
 
 #[cfg(not(target_os = "windows"))]
-fn is_reparse_point(meta: &fs::Metadata) -> bool {
+pub(super) fn is_reparse_point(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
@@ -243,7 +245,7 @@ fn clear_readonly(_path: &Path, _meta: &fs::Metadata) -> io::Result<()> {
 
 /// Recursively deletes `path` without ever descending into junctions or symbolic links,
 /// clearing read-only attributes on regular files and real directories.
-fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
+pub(super) fn remove_tree_no_follow(path: &Path) -> io::Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -450,8 +452,10 @@ mod tests {
     fn claude_does_not_depend_on_feature_modules() {
         let sources = [
             ("claude/mod.rs", include_str!("mod.rs")),
+            ("claude/cookies.rs", include_str!("cookies.rs")),
             ("claude/lookup.rs", include_str!("lookup.rs")),
             ("claude/processes.rs", include_str!("processes.rs")),
+            ("claude/profile.rs", include_str!("profile.rs")),
         ];
         for (name, src) in sources {
             let code = src.split("#[cfg(test)]").next().unwrap_or(src);

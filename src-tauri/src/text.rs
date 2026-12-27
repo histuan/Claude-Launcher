@@ -5,6 +5,13 @@ use std::path::Path;
 pub const APP_NAME: &str = "Multi-Account Launcher for AI";
 pub const CORRUPT_CONFIG_TITLE: &str = "Your cards could not be read";
 pub const STARTUP_FAILED_TITLE: &str = APP_NAME;
+pub const SELF_CHECK_TITLE: &str = APP_NAME;
+const SELF_CHECK_NOTICE: &str = "A Claude update changed something";
+const SELF_CHECK_DETAIL: &str = "Opening accounts still works. Some \"Not signed in\" labels may not show until the launcher is updated. Copy diagnostics (bottom-right) has the details.";
+
+pub fn self_check_body() -> String {
+    format!("{SELF_CHECK_NOTICE}\n\n{SELF_CHECK_DETAIL}")
+}
 
 pub fn corrupt_config_body(backup_path: &Path) -> String {
     format!(
@@ -43,6 +50,15 @@ mod tests {
         let body = startup_failed_body("Environment variable APPDATA is missing or empty");
         assert!(body.starts_with("Could not start the launcher."));
         assert!(body.contains("APPDATA"));
+    }
+
+    #[test]
+    fn self_check_notice_matches_strings_self_check() {
+        let body = self_check_body();
+        assert!(body.contains("A Claude update changed something"));
+        assert!(body.contains(
+            "Opening accounts still works. Some \"Not signed in\" labels may not show until the launcher is updated. Copy diagnostics (bottom-right) has the details."
+        ));
     }
 
     #[test]

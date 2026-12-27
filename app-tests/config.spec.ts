@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { parseConfig, type LauncherConfig } from '../src/core/config.js';
 import {
   assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, FAKE_CLAUDE_FAMILY,
-  launchTauriApp, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
+  findNativeDialogs, launchTauriApp, seedFakeCookies, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
 } from './launcher.js';
 
 function crc32(buf: Buffer): number {
@@ -118,7 +118,9 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
         (c) => c.lastSeenVersion === '1.0.5' && c.windowsName === 'JohnDoe',
       );
       const verified = readAndVerifyConfigRoundTrip(env.configFile);
-      expect(verified).toEqual(cfg);
+      // The background lookup and self-check may save these between the two reads.
+      const { claudeApp, claudeCheck, defaultProfile } = verified;
+      expect(verified).toEqual({ ...cfg, claudeApp, claudeCheck, defaultProfile });
       expect(verified.accounts).toHaveLength(1);
       expect(verified.accounts[0]?.id).toBe('main');
       expect(verified.accounts[0]?.profileDir).toBeNull();
@@ -228,12 +230,21 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       readFileSync(path.resolve('test/fixtures/config/01-full-1.0.5.json'), 'utf8'),
     ) as { expected: LauncherConfig };
 
+    const mainSlot = path.join(env.localAppData, 'Claude-Data', 'claude_teste');
+    seedFakeCookies(env, mainSlot, 'signed_in', 'present');
+    const isolatedCfg: LauncherConfig = {
+      ...fixture.expected,
+      claudeApp: { exe: env.fakeClaudeExe, family: FAKE_CLAUDE_FAMILY },
+      defaultProfile: mainSlot,
+      claudeCheck: { version: '9.9.9.0', failed: [] },
+    };
+
     mkdirSync(env.photosDir, { recursive: true });
-    writeFileSync(env.configFile, `${JSON.stringify(fixture.expected, null, 2)}\n`, 'utf8');
+    writeFileSync(env.configFile, `${JSON.stringify(isolatedCfg, null, 2)}\n`, 'utf8');
     writeFileSync(path.join(env.photosDir, 'main.png'), makeSolidPng(64, [80, 120, 220, 255]));
     writeFileSync(path.join(env.photosDir, 'work.png'), makeSolidPng(64, [150, 90, 220, 255]));
 
-    const app = await launchTauriApp(env, { username: 'John', allowConfigOnlyWithoutFakeClaude: true });
+    const app = await launchTauriApp(env, { username: 'John' });
     const errors = trackPageErrors(app.page);
     try {
       await expect(app.page.locator('.card')).toHaveCount(3);
@@ -253,10 +264,10 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       const saved = await waitForConfig(env.configFile, (c) => c.accounts[2]?.label === 'Side Project');
       const verified = readAndVerifyConfigRoundTrip(env.configFile);
       expect(verified).toEqual(saved);
-      expect(verified.claudeApp).toEqual(fixture.expected.claudeApp);
-      expect(verified.defaultProfile).toBe(fixture.expected.defaultProfile);
+      expect(verified.claudeApp).toEqual(isolatedCfg.claudeApp);
+      expect(verified.defaultProfile).toBe(mainSlot);
       expect(verified.knownUpdate).toBe(fixture.expected.knownUpdate);
-      expect(verified.claudeCheck).toEqual(fixture.expected.claudeCheck);
+      expect(verified.claudeCheck).toEqual(isolatedCfg.claudeCheck);
       expect(verified.lastSeenVersion).toBe(fixture.expected.lastSeenVersion);
       expect(verified.accounts[1]?.signedIn).toBe(true);
       expect(verified.accounts[2]?.signedIn).toBe(false);
@@ -286,7 +297,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       const backupPath = path.join(env.dataDir, backups[0]!);
       expect(readFileSync(backupPath, 'utf8')).toBe('{ not valid json');
 
-      const notice = await waitForNativeDialog(app.pid, 10_000);
+      const notice = await waitForNativeDialog(app.pid, 10_000, 'Your cards could not be read');
       expect(notice.title).toBe('Your cards could not be read');
       expect(notice.body).toContain('The file that lists your cards was damaged');
       expect(notice.body).toContain('Your accounts are safe: each one is still in its own folder.');
@@ -298,6 +309,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       expect(verified.accounts[0]?.id).toBe('main');
       expect(errors).toEqual([]);
     } finally {
+      for (const dlg of findNativeDialogs(app.pid)) closeNativeDialog(dlg.hwnd);
       await app.close();
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -316,7 +328,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       windowsName: 'JohnDoe',
       defaultProfile: null,
       knownUpdate: null,
-      claudeCheck: null,
+      claudeCheck: { version: '9.9.9.0', failed: [] },
       lastSeenVersion: '1.0.4',
     }, null, 2)}\n`, 'utf8');
 
@@ -361,7 +373,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       windowsName: 'JohnDoe',
       defaultProfile: null,
       knownUpdate: null,
-      claudeCheck: null,
+      claudeCheck: { version: '9.9.9.0', failed: [] },
       lastSeenVersion: null,
     }, null, 2)}\n`, 'utf8');
 

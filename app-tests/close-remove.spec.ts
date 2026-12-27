@@ -8,7 +8,7 @@ import type { LauncherApi } from '../src/core/api.js';
 import {
   assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, isFakeClaudeMain,
   killFakeProcesses, launchTauriApp, listProcessesInDir, lockFileExclusively,
-  waitForFakeProcessesGone, writeFakeClaudeConfig, type FakeProcessInfo, type IsolatedEnv,
+  seedFakeCookies, waitForFakeProcessesGone, writeFakeClaudeConfig, type FakeProcessInfo, type IsolatedEnv,
 } from './launcher.js';
 
 // Valid 1x1 square PNG matching store.rs photo validation (width == height <= 1024).
@@ -142,6 +142,7 @@ test.describe('Real Tauri app: Close this account and Remove (Step 5a)', () => {
     const env = createIsolatedEnv('app-close-work2-');
     const workDir = path.join(env.profilesDir, 'work');
     const work2Dir = path.join(env.profilesDir, 'work2');
+    seedFakeCookies(env, workDir, 'signed_in', 'present');
     setupAccountsConfig(env, [
       { id: 'work', label: 'Secret Work Label', email: 'work.secret@example.com', profileDir: workDir },
       { id: 'work2', label: 'Work Two', profileDir: work2Dir },

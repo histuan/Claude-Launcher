@@ -26,7 +26,13 @@ errors on unreadable same-session `claude.exe`, pure target selection protecting
 profiles, handle-open verification and handle waits up to 10 s; programs with their own window that were opened from
 Claude, like the browser, stay open), added junction-safe, read-only and long-path folder
 deletion in `claude/mod.rs` plus `remove_account` in `store.rs`, added the `fake-mcp-server` grandchild binary in
-`tools/fake-claude/`, and verified everything in `app-tests/close-remove.spec.ts`.
+`tools/fake-claude/`, and verified everything in `app-tests/close-remove.spec.ts`. Step 5b added embedded SQLite
+(`rusqlite` `bundled`) cookie checks on always-deleted temporary copies without selecting values (`claude/cookies.rs`),
+default Main profile lookup strictly guarded inside `%LOCALAPPDATA%` before any read or listing (`claude/profile.rs`),
+background `SignedInTracker` with retry and removal cancellation (`signed_in.rs`), background `self_check.rs` with
+non-blocking Windows notices (`text.rs`, `window.rs`), live `sign_in_available` and `detection_unsure` in
+`accounts.rs`/`diagnostics.rs`, synthetic SQLite cookie seeding in `tools/fake-claude/`, and end-to-end tests in
+`app-tests/signed-in.spec.ts`.
 Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
@@ -110,6 +116,19 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
   Minimum free space 500 MB on the drive of the default profile. The Add card is created only when the sign-in succeeds.
 
 ## How to test
+
+### Tauri signed-in state, Main profile lookup and self-check (step 5b of #83)
+
+All real-app tests run on isolated temporary folders with the stand-in `Claude.exe` binary seeding synthetic SQLite
+cookie databases (`signed_in`, `signed_out`, `expired`, `locked`) and never read real Claude profiles (any Main profile
+candidate outside the launcher's `%LOCALAPPDATA%`, including junctions/symlinks or stale saved `defaultProfile`, is
+refused before any read or listing).
+
+1. Run `powershell -ExecutionPolicy Bypass -File tools/check.ps1 -Shots -App` and confirm `== typecheck`, `== test`,
+   `== rust`, `== shots` and `== app` all finish with `PASSED` and zero leftover `Claude.exe` or `fake-mcp-server.exe`
+   processes. The app windows open on a hidden desktop; set `SHOW_WINDOWS=1` to see them.
+2. Confirm `ui-tests/snapshots/` stays unchanged, real `claude.exe` PIDs/start times stay unchanged, and
+   `%APPDATA%\claude-launcher\config.json` keeps its original modification timestamp.
 
 ### Tauri close and remove accounts (step 5a of #83)
 

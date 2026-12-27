@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { LauncherApi } from '../src/core/api.js';
 import {
   assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, isFakeClaudeMain,
-  killFakeProcesses, launchTauriApp, listProcessesInDir, waitForFakeProcessesGone,
+  killFakeProcesses, launchTauriApp, listProcessesInDir, seedFakeCookies, waitForFakeProcessesGone,
   writeFakeClaudeConfig, type IsolatedEnv,
 } from './launcher.js';
 
@@ -274,6 +274,8 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     const env = createIsolatedEnv('app-running-');
     const workDir = path.join(env.profilesDir, 'work');
     const spaceDir = path.join(env.profilesDir, 'my side');
+    seedFakeCookies(env, workDir, 'signed_in', 'present');
+    seedFakeCookies(env, spaceDir, 'signed_in', 'present');
     setupAccountsConfig(env, [
       { id: 'work', label: 'Work', profileDir: workDir },
       { id: 'my-side', label: 'My Side', profileDir: spaceDir },
@@ -321,6 +323,8 @@ test.describe('Real Tauri app: Claude launch, window detection and running accou
     const env = createIsolatedEnv('app-ignore-');
     const workDir = path.join(env.profilesDir, 'work');
     const otherDir = path.join(env.profilesDir, 'other');
+    seedFakeCookies(env, workDir, 'signed_in', 'present');
+    seedFakeCookies(env, otherDir, 'signed_in', 'present');
     setupAccountsConfig(env, [
       { id: 'work', label: 'Work', profileDir: workDir },
       { id: 'other', label: 'Other', profileDir: otherDir },

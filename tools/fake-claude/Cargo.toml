@@ -12,6 +12,9 @@ path = "src/main.rs"
 name = "fake-mcp-server"
 path = "src/mcp_holder.rs"
 
+[dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
