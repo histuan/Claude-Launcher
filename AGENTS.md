@@ -120,9 +120,10 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Commits: *Conventional Commits* with `launcher` scope (`feat(launcher): ...`, `fix(launcher): ...`,
   `docs(launcher): ...`, `ci(launcher): ...`), English, no AI trailers.
 - PRs follow `.github/pull_request_template.md` and include `Closes #<issue>` (or `Part of #<issue>` for multi-PR work).
-- The orchestrator, or the agent working in direct mode, may commit, push the branch, open the PR and merge it without asking
-  when the task is finished and it is confident in the result: CI green, the checks and reviews from "Two modes" done,
-  nothing critical or high left and no decision of mine pending. In doubt, ask. A delegated helper never merges.
+- The orchestrator, or the agent working in direct mode, may commit, push the branch and open the PR.
+- Only the orchestrator merges, without asking, when the task is finished and it is confident in the result: CI green, the
+  checks and reviews from "Two modes" done, nothing critical or high left and no decision of mine pending. In doubt, ask.
+  Any other agent (helper, reviewer, direct mode) never merges: it leaves the PR ready and says so.
 - Merge with `gh pr merge <n> --merge --match-head-commit <sha>`. Never force-push or push directly to `main`.
 - Merging a version bump publishes a release: that PR always needs my OK.
 - Versions after 1.0: fixes bump PATCH, features/phases bump MINOR (`docs/PHASES.md`). `CHANGELOG.md` uses *Keep a
