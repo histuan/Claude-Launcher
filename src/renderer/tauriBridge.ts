@@ -89,9 +89,33 @@ export function installBrowserGuards(target: {
 
 export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => new Date()): LauncherApi {
   const readyListeners: Promise<unknown>[] = [];
+  const cardsChangedListeners: (() => void)[] = [];
+  let stateQueriesInFlight = 0;
+  let deferredCardsChanged = false;
+
+  function flushDeferredCardsChanged(): void {
+    if (stateQueriesInFlight > 0 || !deferredCardsChanged) return;
+    deferredCardsChanged = false;
+    // Defer past the caller's await microtasks so app.ts updates `running` before onCardsChanged reads it.
+    setTimeout(() => {
+      if (stateQueriesInFlight > 0) {
+        deferredCardsChanged = true;
+        return;
+      }
+      for (const cb of cardsChangedListeners) cb();
+    }, 0);
+  }
 
   function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
     return args === undefined ? tauri.core.invoke<T>(cmd) : tauri.core.invoke<T>(cmd, args);
+  }
+
+  function trackStateQuery<T>(run: () => Promise<T>): Promise<T> {
+    stateQueriesInFlight += 1;
+    return run().finally(() => {
+      stateQueriesInFlight -= 1;
+      flushDeferredCardsChanged();
+    });
   }
 
   function listen<T>(event: string, handler: (payload: T) => void): void {
@@ -99,14 +123,14 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
   }
 
   return {
-    getState: () => invoke<LauncherState>('get_state'),
+    getState: () => trackStateQuery(() => invoke<LauncherState>('get_state')),
     setGreetingName: (name: string | null) => invoke<LauncherState>('set_greeting_name', { name }),
     renameAccount: (id: string, label: string) => invoke<LauncherState>('rename_account', { id, label }),
     setDetails: (id: string, email: string, realName: string) =>
       invoke<LauncherState>('set_details', { id, email, realName }),
     setPhoto: (id: string, dataUrl: string | null) => invoke<LauncherState>('set_photo', { id, dataUrl }),
     openAccount: (id: string) => invoke<ActionResult>('open_account', { id }),
-    closeAccount: (id: string) => invoke<ActionResult>('close_account', { id }),
+    closeAccount: (id: string) => trackStateQuery(() => invoke<ActionResult>('close_account', { id })),
     startSignIn: (target: SignInTarget) => invoke<ActionResult>('start_sign_in', { target }),
     confirmSignIn: () => invoke<void>('confirm_sign_in'),
     cancelSignIn: () => invoke<void>('cancel_sign_in'),
@@ -116,11 +140,18 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
       listen<SignInStatus>('launcher:sign-in', listener);
     },
     onCardsChanged: (listener: () => void) => {
-      listen<unknown>('launcher:cards-changed', () => listener());
+      cardsChangedListeners.push(listener);
+      listen<unknown>('launcher:cards-changed', () => {
+        if (stateQueriesInFlight > 0) {
+          deferredCardsChanged = true;
+          return;
+        }
+        listener();
+      });
     },
     removeAccount: (id: string, closeFirst?: boolean) =>
-      invoke<ActionResult>('remove_account', { id, closeFirst: closeFirst === true }),
-    runningAccounts: () => invoke<string[]>('running_accounts'),
+      trackStateQuery(() => invoke<ActionResult>('remove_account', { id, closeFirst: closeFirst === true })),
+    runningAccounts: () => trackStateQuery(() => invoke<string[]>('running_accounts')),
     memories: {
       begin: (sourceId: string, targetId: string) =>
         invoke<ActionError | null>('memories_begin', { sourceId, targetId }),

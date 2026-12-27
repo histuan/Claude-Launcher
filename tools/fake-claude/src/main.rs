@@ -9,7 +9,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rusqlite::Connection;
 
 const MAX_LIFETIME: Duration = Duration::from_secs(60);
 const BEHAVIOR_FILE: &str = "fake-claude.behavior";
@@ -17,6 +19,124 @@ const LAUNCH_LOG_FILE: &str = "fake-claude-launches.log";
 
 /// Key names from test/fixtures/claude-5.1231.0.0/config-key-names-new-profile.json with synthetic values.
 const PROFILE_CONFIG_JSON: &str = "{\n  \"first_launch_at\": \"2026-01-01T00:00:00.000Z\",\n  \"locale\": \"en-US\",\n  \"updaterLastSeenVersion\": \"9.9.9.0\",\n  \"version_first_launch\": \"9.9.9.0\",\n  \"windowSizeWasSignedIn\": false\n}\n";
+
+/// Synthetic signed-in profile config containing an account key name (matching Claude 4+/5+ fixtures).
+const SIGNED_IN_CONFIG_JSON: &str = "{\n  \"first_launch_at\": \"2026-01-01T00:00:00.000Z\",\n  \"lastKnownAccountUuid\": \"00000000-0000-0000-0000-000000000000\",\n  \"locale\": \"en-US\",\n  \"updaterLastSeenVersion\": \"9.9.9.0\",\n  \"version_first_launch\": \"9.9.9.0\",\n  \"windowSizeWasSignedIn\": true\n}\n";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CookieMode {
+    SignedIn,
+    SignedOut,
+    Expired,
+    Empty,
+    Locked,
+}
+
+fn parse_cookie_mode(value: &str) -> Option<CookieMode> {
+    match value.trim() {
+        "signed_in" => Some(CookieMode::SignedIn),
+        "signed_out" => Some(CookieMode::SignedOut),
+        "expired" => Some(CookieMode::Expired),
+        "empty" => Some(CookieMode::Empty),
+        "locked" => Some(CookieMode::Locked),
+        _ => None,
+    }
+}
+
+fn chromium_utc_from_unix_secs(unix_secs: i64) -> i64 {
+    (unix_secs + 11_644_473_600) * 1_000_000
+}
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// Writes a real Chromium-schema SQLite cookie database with synthetic placeholder values (never
+/// real credentials) under `<profile_dir>\Network\Cookies`, plus matching `config.json` keys.
+fn seed_cookie_database(profile_dir: &Path, mode: CookieMode, account_keys: Option<bool>) {
+    let net_dir = profile_dir.join("Network");
+    let _ = fs::create_dir_all(&net_dir);
+    let db_path = net_dir.join("Cookies");
+    let _ = fs::remove_file(&db_path);
+    let _ = fs::remove_file(net_dir.join("Cookies-wal"));
+    let _ = fs::remove_file(net_dir.join("Cookies-shm"));
+    let _ = fs::remove_file(net_dir.join("Cookies-journal"));
+
+    let Ok(conn) = Connection::open(&db_path) else {
+        return;
+    };
+    let _ = conn.execute_batch(
+        "CREATE TABLE cookies (creation_utc INTEGER, host_key TEXT, name TEXT, value TEXT, \
+         encrypted_value BLOB, expires_utc INTEGER);",
+    );
+
+    let future = chromium_utc_from_unix_secs(now_unix_secs() + 30 * 86_400);
+    let past = chromium_utc_from_unix_secs(now_unix_secs() - 86_400);
+    // Always include a non-session cookie like real Claude profiles do.
+    let _ = conn.execute(
+        "INSERT INTO cookies VALUES (0, '.claude.ai', 'anthropic-device-id', '', ?1, ?2)",
+        rusqlite::params![&[0x02u8][..], future],
+    );
+
+    match mode {
+        CookieMode::SignedIn | CookieMode::Locked => {
+            let _ = conn.execute(
+                "INSERT INTO cookies VALUES (0, '.claude.ai', 'sessionKey', '', ?1, ?2)",
+                rusqlite::params![&[0x01u8][..], future],
+            );
+        }
+        CookieMode::SignedOut => {}
+        CookieMode::Expired => {
+            let _ = conn.execute(
+                "INSERT INTO cookies VALUES (0, '.claude.ai', 'sessionKey', '', ?1, ?2)",
+                rusqlite::params![&[0x01u8][..], past],
+            );
+        }
+        CookieMode::Empty => {
+            let _ = conn.execute(
+                "INSERT INTO cookies VALUES (0, '.claude.ai', 'sessionKey', '', ?1, ?2)",
+                rusqlite::params![&[][..], future],
+            );
+        }
+    }
+    drop(conn);
+
+    let with_keys =
+        account_keys.unwrap_or(matches!(mode, CookieMode::SignedIn | CookieMode::Locked));
+    let cfg_json = if with_keys {
+        SIGNED_IN_CONFIG_JSON
+    } else {
+        PROFILE_CONFIG_JSON
+    };
+    let _ = fs::write(profile_dir.join("config.json"), cfg_json);
+}
+
+fn read_cookie_mode(profile_dir: &Path) -> Option<CookieMode> {
+    let text = fs::read_to_string(profile_dir.join(BEHAVIOR_FILE)).ok()?;
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("cookies="))
+        .and_then(parse_cookie_mode)
+}
+
+#[cfg(target_os = "windows")]
+fn lock_cookies_file(profile_dir: &Path) -> Option<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let db_path = profile_dir.join("Network").join("Cookies");
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(db_path)
+        .ok()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn lock_cookies_file(_profile_dir: &Path) -> Option<fs::File> {
+    None
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Behavior {
@@ -271,6 +391,13 @@ mod win_impl {
 
         let my_pid = std::process::id();
         ensure_profile_config(profile_dir);
+        let mut _cookie_lock: Option<fs::File> = None;
+        if let Some(cookie_mode) = read_cookie_mode(profile_dir) {
+            seed_cookie_database(profile_dir, cookie_mode, None);
+            if cookie_mode == CookieMode::Locked {
+                _cookie_lock = lock_cookies_file(profile_dir);
+            }
+        }
         append_log(profile_dir, &format!("start pid={my_pid}"));
 
         let mut renderer_child = spawn_renderer_child(profile_dir);
@@ -417,9 +544,30 @@ mod win_impl {
 }
 
 fn main() {
+    let args: Vec<String> = env::args().collect();
+
+    // Utility mode for automated app tests: seed a real SQLite Cookies DB with synthetic data and exit.
+    if let Some(mode_str) = args
+        .iter()
+        .skip(1)
+        .find_map(|a| a.strip_prefix("--seed-cookies="))
+    {
+        let profile_dir = resolve_profile_dir(&args);
+        let _ = fs::create_dir_all(&profile_dir);
+        let account_keys = args
+            .iter()
+            .skip(1)
+            .find_map(|a| a.strip_prefix("--account-keys="))
+            .map(|v| v == "present");
+        if let Some(mode) = parse_cookie_mode(mode_str) {
+            seed_cookie_database(&profile_dir, mode, account_keys);
+            return;
+        }
+        std::process::exit(2);
+    }
+
     start_watchdog();
 
-    let args: Vec<String> = env::args().collect();
     if args.iter().skip(1).any(|a| a.starts_with("--type=")) {
         #[cfg(target_os = "windows")]
         win_impl::run_type_child(&args);

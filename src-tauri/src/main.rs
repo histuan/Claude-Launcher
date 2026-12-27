@@ -7,6 +7,8 @@ mod clipboard;
 mod diagnostics;
 mod dwm;
 mod log;
+mod self_check;
+mod signed_in;
 mod store;
 mod stubs;
 mod text;
@@ -32,8 +34,12 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
 
     let version = app.package_info().version.to_string();
     updates::record_fresh_install_version(&config_store, &version, updated_flag);
-    let accounts_state =
-        accounts::AccountsState::new(&config_store.current(), config_store.photos_dir(), started);
+    let accounts_state = accounts::AccountsState::with_app(
+        app.handle().clone(),
+        &config_store.current(),
+        config_store.photos_dir(),
+        started,
+    );
 
     app.manage(config_store);
     app.manage(timings_log);
@@ -113,9 +119,11 @@ fn main() {
         Ok(app) => {
             app.run(|app_handle, event| {
                 if matches!(event, RunEvent::Exit) {
+                    claude::cookies::stop_new_copies();
                     if let Some(timings) = app_handle.try_state::<log::TimingsLog>() {
                         timings.flush();
                     }
+                    claude::cookies::remove_leftover_copies(&std::env::temp_dir(), true);
                 }
             });
         }

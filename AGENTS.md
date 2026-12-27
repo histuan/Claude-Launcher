@@ -79,7 +79,9 @@ Windows launcher (Electron, porting to Tauri 2 for 1.1.0) that opens the Claude 
   profile); never use the real Edge profile. Real-machine checks stay on my PC.
 - Neon: Edge, WebView2 and `tools/check.ps1 -Shots`/`-App` do not run inside the Antigravity sandbox; ask to run them
   outside it. Never use `--dangerously-skip-permissions` or `agy -p`. Check Actions with `gh run list` / `gh run view`.
-- One heavy run at a time on my PC (`check.ps1 -Shots`/`-App`, cargo builds). `-App` opens windows and uses the clipboard.
+- One heavy run at a time on my PC (`check.ps1 -Shots`/`-App`, cargo builds). `-App` uses the clipboard; its
+  windows open on a hidden desktop (`tools/hidden-desktop.ps1`; `SHOW_WINDOWS=1` shows them). Run anything else that
+  opens windows through that script too.
 
 ## High-risk areas
 
@@ -155,8 +157,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`
-- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/`, `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
-- Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/fake-claude/`, `tools/check.ps1`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/` (`lookup.rs`, `processes.rs`, `cookies.rs`, `profile.rs`), `signed_in.rs`, `self_check.rs`, `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/fake-claude/`, `tools/check.ps1`, `tools/hidden-desktop.ps1`
 
 ## Rules that must never be broken
 

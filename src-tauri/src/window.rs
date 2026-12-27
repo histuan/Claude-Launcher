@@ -91,6 +91,7 @@ pub fn release_page_url(releases_url: &str, version: &str) -> String {
 
 #[derive(Clone, Copy)]
 enum NoticeKind {
+    Info,
     Warning,
     Error,
 }
@@ -99,12 +100,13 @@ enum NoticeKind {
 fn show_native_box(title: &str, body: &str, kind: NoticeKind) {
     use std::ptr;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+        MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
     };
 
     let wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     let wide_body: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
     let icon = match kind {
+        NoticeKind::Info => MB_ICONINFORMATION,
         NoticeKind::Warning => MB_ICONWARNING,
         NoticeKind::Error => MB_ICONERROR,
     };
@@ -152,6 +154,19 @@ fn show_corrupt_notice_async(backup: PathBuf) {
                 text::CORRUPT_CONFIG_TITLE,
                 &text::corrupt_config_body(&backup),
                 NoticeKind::Warning,
+            );
+        });
+}
+
+/// Shows the self-check notice for a new failure on a background thread without blocking the window.
+pub fn show_self_check_notice_async() {
+    let _ = std::thread::Builder::new()
+        .name("self-check-notice".to_string())
+        .spawn(move || {
+            show_native_box(
+                text::SELF_CHECK_TITLE,
+                &text::self_check_body(),
+                NoticeKind::Info,
             );
         });
 }
@@ -264,7 +279,7 @@ pub fn cards_shown(
 (config {config_ms} ms, window {window_ms} ms, first state {first_state_ms} ms: \
 waited for the Windows name {name_ms} ms)"
         ));
-        accounts::refresh_windows_name_in_background(app);
+        accounts::on_cards_shown(app);
     }
 }
 

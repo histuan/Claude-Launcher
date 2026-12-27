@@ -544,6 +544,43 @@ pub fn remove_account(cfg: &LauncherConfig, id: &str) -> LauncherConfig {
     next
 }
 
+/// Updates the saved `signedIn` state for an existing extra account.
+/// Checking existence and updating happen inside the same `ConfigStore::update` transaction,
+/// so a delayed background check can never write state for an already-removed account.
+pub fn set_signed_in(cfg: &LauncherConfig, id: &str, signed_in: Option<bool>) -> LauncherConfig {
+    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
+        return cfg.clone();
+    };
+    if is_main(&cfg.accounts[idx]) || cfg.accounts[idx].signed_in == signed_in {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.accounts[idx].signed_in = signed_in;
+    next
+}
+
+pub fn set_default_profile(cfg: &LauncherConfig, profile: Option<&str>) -> LauncherConfig {
+    let clean = profile
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if cfg.default_profile == clean {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.default_profile = clean;
+    next
+}
+
+pub fn set_claude_check(cfg: &LauncherConfig, check: ClaudeCheck) -> LauncherConfig {
+    if cfg.claude_check.as_ref() == Some(&check) {
+        return cfg.clone();
+    }
+    let mut next = cfg.clone();
+    next.claude_check = Some(check);
+    next
+}
+
 // ---------- Card photos (matches src/main/photos.ts) ----------
 
 /// `<id>.png` for a plain account id (`^[a-z0-9][a-z0-9-]*$`); None for anything that could be a path.
@@ -1406,5 +1443,72 @@ mod tests {
         let after = remove_account(&cfg, "work");
         let ids: Vec<&str> = after.accounts.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, vec!["main", "home"]);
+    }
+
+    #[test]
+    fn set_signed_in_updates_existing_extra_only_and_never_writes_removed_account() {
+        let dir = TempDir::new("set-signed-in");
+        let store = ConfigStore::load(dir.0.clone()).expect("load store");
+        store
+            .update(|c| {
+                let mut next = c.clone();
+                next.accounts.push(Account {
+                    id: "work".to_string(),
+                    label: Some("Work".to_string()),
+                    email: None,
+                    real_name: None,
+                    photo: None,
+                    profile_dir: Some(r"C:\Users\John\ClaudeProfiles\work".to_string()),
+                    signed_in: None,
+                });
+                next
+            })
+            .expect("seed work");
+
+        let updated = store
+            .update(|c| set_signed_in(c, "work", Some(false)))
+            .expect("set work false");
+        assert_eq!(updated.accounts[1].signed_in, Some(false));
+
+        // Main is never modified by set_signed_in.
+        let main_unchanged = store
+            .update(|c| set_signed_in(c, "main", Some(false)))
+            .expect("ignore main");
+        assert_eq!(main_unchanged.accounts[0].signed_in, None);
+
+        // Removing work and then receiving a late set_signed_in must leave config untouched.
+        store
+            .update(|c| remove_account(c, "work"))
+            .expect("remove work");
+        let after_late = store
+            .update(|c| set_signed_in(c, "work", Some(true)))
+            .expect("ignore removed");
+        assert_eq!(after_late.accounts.len(), 1);
+        assert_eq!(after_late.accounts[0].id, "main");
+
+        // Roundtrip default_profile and claude_check.
+        let with_meta = store
+            .update(|c| {
+                let c1 = set_default_profile(c, Some(r"C:\Temp\Local\Claude-Data\claude_x"));
+                set_claude_check(
+                    &c1,
+                    ClaudeCheck {
+                        version: Some("9.9.9.0".to_string()),
+                        failed: vec!["accountKeys".to_string()],
+                    },
+                )
+            })
+            .expect("save metadata");
+        assert_eq!(
+            with_meta.default_profile.as_deref(),
+            Some(r"C:\Temp\Local\Claude-Data\claude_x")
+        );
+        assert_eq!(
+            with_meta.claude_check,
+            Some(ClaudeCheck {
+                version: Some("9.9.9.0".to_string()),
+                failed: vec!["accountKeys".to_string()],
+            })
+        );
     }
 }

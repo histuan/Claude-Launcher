@@ -6,8 +6,8 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv,
   findNativeDialogs, getMainWindowInfo, launchTauriApp, listWebView2ProcessesForDir, lockFileExclusively,
-  postKeyToWebView, readClipboardText, restoreClipboard, sendMainWindowAction, snapshotClipboard,
-  spawnRawTauriApp, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
+  postKeyToWebView, readClipboardText, restoreClipboard, seedFakeCookies, sendMainWindowAction,
+  snapshotClipboard, spawnRawTauriApp, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
 } from './launcher.js';
 import { SAMPLE_MEMORY_ZIP_BASE64 } from '../ui-tests/fixtures.js';
 
@@ -107,6 +107,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
     const outside = captureOutsideSnapshots();
     const env = createIsolatedEnv('app-browser-guard-');
     const workDir = path.join(env.profilesDir, 'work');
+    seedFakeCookies(env, workDir, 'signed_in', 'present');
     writeFakeClaudeConfig(env, {
       accounts: [
         { id: 'main', label: null, email: null, realName: null, photo: null, profileDir: null, signedIn: true },
@@ -277,7 +278,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
       expect(backups).toHaveLength(1);
       const backupPath = path.join(env.dataDir, backups[0]!);
 
-      const notice = await waitForNativeDialog(app.pid, 10_000);
+      const notice = await waitForNativeDialog(app.pid, 10_000, 'Your cards could not be read');
       expect(notice.title).toBe('Your cards could not be read');
       expect(notice.body).toContain('The file that lists your cards was damaged');
       expect(notice.body).toContain('Your accounts are safe: each one is still in its own folder.');
@@ -290,9 +291,13 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
       await expect(app.page.locator('#whatsnew')).not.toHaveAttribute('open', '');
 
       closeNativeDialog(notice.hwnd);
-      await waitUntil(() => findNativeDialogs(app.pid).length === 0, 'corrupt notice closed');
+      await waitUntil(
+        () => !findNativeDialogs(app.pid).some((d) => d.title === 'Your cards could not be read'),
+        'corrupt notice closed',
+      );
       expect(errors).toEqual([]);
     } finally {
+      for (const dlg of findNativeDialogs(app.pid)) closeNativeDialog(dlg.hwnd);
       await app.close();
       assertNothingChangedOutside(outside, env);
       env.cleanup();
@@ -405,6 +410,9 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
     const workDir = path.join(env.profilesDir, 'work');
     const sideDir = path.join(env.profilesDir, 'side');
     const fakeMainProfile = path.join(env.localAppData, 'Claude-Data', 'claude_fake123');
+    seedFakeCookies(env, fakeMainProfile, 'signed_in', 'present');
+    seedFakeCookies(env, workDir, 'signed_in', 'present');
+    seedFakeCookies(env, sideDir, 'signed_out', 'none');
     writeFakeClaudeConfig(env, {
       greetingName: 'Johnny',
       windowsName: 'John Windows',

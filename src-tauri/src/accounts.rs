@@ -1,16 +1,32 @@
-// Account state, Windows display name lookup, running accounts, launch, close, remove and card editing commands.
+// Account state, Windows display name lookup, running accounts, signed-in tracking, Main profile
+// lookup, self-check, launch, close, remove and card editing commands.
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::{Account, ActionError, ActionResult, LauncherState};
+use crate::claude::cookies::{
+    claude_version, now_unix_ms, profile_account_keys, profile_ever_signed_in, read_cookie_columns,
+    read_session_cookie, remove_leftover_copies, CookieCheck, SESSION_COOKIE,
+};
 use crate::claude::lookup::ClaudeSource;
+use crate::claude::profile::{
+    describe_profile_lookup, resolve_default_profile_live, validate_saved_default_profile,
+    with_validated_main_profile,
+};
 use crate::claude::{self, ClaudeLookup, ClaudeProcess, ProcessQueryError};
-use crate::log::TimingsLog;
-use crate::store::{self, ConfigStore, LauncherConfig};
+use crate::log::{self, TimingsLog};
+use crate::self_check::{self, SelfCheckDeps};
+use crate::signed_in::{CardChecks, SignedInDeps, SignedInTracker};
+use crate::store::{self, ClaudeCheck, ConfigStore, LauncherConfig};
+use crate::window;
+
+const SELF_CHECK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct WindowsNameState {
     value: Option<String>,
@@ -18,10 +34,100 @@ struct WindowsNameState {
     stale: bool,
 }
 
+struct MainProfileState {
+    value: Option<String>,
+    /// True when the startup value came from disk cache (after passing the LOCALAPPDATA guard).
+    from_cache: bool,
+}
+
+struct SelfCheckRuntime {
+    claude_changed: bool,
+    last_check: Option<ClaudeCheck>,
+    running: bool,
+}
+
+struct LiveSignedInDeps {
+    app: Option<AppHandle>,
+    self_check: Arc<(Mutex<SelfCheckRuntime>, Condvar)>,
+    self_check_wait: Duration,
+}
+
+impl SignedInDeps for LiveSignedInDeps {
+    fn session_cookie(&self, profile_dir: &str) -> CookieCheck {
+        read_session_cookie(Path::new(profile_dir), None, now_unix_ms(), SESSION_COOKIE)
+    }
+
+    fn account_keys(&self, profile_dir: &str) -> Option<Vec<String>> {
+        profile_account_keys(Path::new(profile_dir))
+    }
+
+    fn claude_changed(&self) -> bool {
+        let (lock, _) = &*self.self_check;
+        lock.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .claude_changed
+    }
+
+    fn check_failed(&self) -> bool {
+        let (lock, cvar) = &*self.self_check;
+        let deadline = Instant::now() + self.self_check_wait;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while guard.running {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let (next, res) = cvar
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+            if res.timed_out() {
+                break;
+            }
+        }
+        // Still running after the wait: the result is not known, so no card may say "Not signed in".
+        guard.running
+            || guard
+                .last_check
+                .as_ref()
+                .is_some_and(|c| !c.failed.is_empty())
+    }
+
+    fn log(&self, line: String) {
+        if let Some(app) = &self.app {
+            if let Some(log) = app.try_state::<TimingsLog>() {
+                log.write(line);
+            }
+        }
+    }
+
+    fn on_change(&self) {
+        if let Some(app) = &self.app {
+            let _ = app.emit("launcher:cards-changed", ());
+        }
+    }
+
+    fn save(&self, id: &str, signed_in: Option<bool>) {
+        if let Some(app) = &self.app {
+            if let Some(store) = app.try_state::<ConfigStore>() {
+                // Existence check + write happen inside the same ConfigStore::update lock.
+                if let Err(err) = store.update(|c| store::set_signed_in(c, id, signed_in)) {
+                    eprintln!("Could not save the signed-in state: {err}");
+                }
+            }
+        }
+    }
+}
+
 pub struct AccountsState {
     started: Instant,
     photos: Mutex<HashMap<String, String>>,
     windows_name: Mutex<WindowsNameState>,
+    main_profile: Mutex<MainProfileState>,
+    self_check: Arc<(Mutex<SelfCheckRuntime>, Condvar)>,
+    signed_in: SignedInTracker<LiveSignedInDeps>,
+    cards_shown: AtomicBool,
+    /// A process query already worked, so `last_running` is real (an empty list means nothing is open).
+    running_known: AtomicBool,
     last_running: Mutex<Vec<String>>,
     /// Shared lock preventing open, close and remove from running at the same time.
     action_busy: Arc<AtomicBool>,
@@ -61,9 +167,39 @@ impl Drop for ActionGuard {
 }
 
 impl AccountsState {
-    pub fn new(cfg: &LauncherConfig, photos_dir: &std::path::Path, started: Instant) -> Self {
+    fn build(
+        app: Option<AppHandle>,
+        cfg: &LauncherConfig,
+        photos_dir: &Path,
+        started: Instant,
+    ) -> Self {
         let photos = store::load_all_photos(photos_dir, &cfg.accounts);
         let cached = cfg.windows_name.clone();
+        let local_appdata = std::env::var("LOCALAPPDATA").ok();
+        let validated_main = validate_saved_default_profile(
+            cfg.default_profile.as_deref(),
+            local_appdata.as_deref(),
+        );
+        let claude_changed = self_check::claude_changed_since(
+            cfg.claude_app.as_ref(),
+            cfg.claude_check.as_ref(),
+            |p| Path::new(p).exists(),
+        );
+        let self_check = Arc::new((
+            Mutex::new(SelfCheckRuntime {
+                claude_changed,
+                last_check: cfg.claude_check.clone(),
+                running: false,
+            }),
+            Condvar::new(),
+        ));
+        let signed_in = SignedInTracker::new(LiveSignedInDeps {
+            app,
+            self_check: Arc::clone(&self_check),
+            self_check_wait: SELF_CHECK_WAIT_TIMEOUT,
+        });
+        signed_in.seed(&cfg.accounts);
+
         Self {
             started,
             photos: Mutex::new(photos),
@@ -71,12 +207,94 @@ impl AccountsState {
                 stale: cached.is_some(),
                 value: cached,
             }),
+            main_profile: Mutex::new(MainProfileState {
+                from_cache: validated_main.is_some(),
+                value: validated_main,
+            }),
+            self_check,
+            signed_in,
+            cards_shown: AtomicBool::new(false),
+            running_known: AtomicBool::new(false),
             last_running: Mutex::new(Vec::new()),
             action_busy: Arc::new(AtomicBool::new(false)),
             first_state_timing: OnceLock::new(),
             first_process_query: AtomicBool::new(false),
             process_query_failing: AtomicBool::new(false),
         }
+    }
+
+    pub fn with_app(
+        app: AppHandle,
+        cfg: &LauncherConfig,
+        photos_dir: &Path,
+        started: Instant,
+    ) -> Self {
+        Self::build(Some(app), cfg, photos_dir, started)
+    }
+
+    #[cfg(test)]
+    pub fn new(cfg: &LauncherConfig, photos_dir: &Path, started: Instant) -> Self {
+        Self::build(None, cfg, photos_dir, started)
+    }
+
+    pub fn card_checks(&self, accounts: &[Account], running_ids: &[String]) -> CardChecks {
+        self.signed_in.cards(accounts, running_ids)
+    }
+
+    pub fn unknown_accounts(&self, accounts: &[Account]) -> Vec<String> {
+        self.signed_in.unknown(accounts)
+    }
+
+    pub fn detection_unsure(&self) -> bool {
+        self.signed_in.unsure()
+    }
+
+    pub fn sign_in_available(&self) -> bool {
+        self.main_profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .value
+            .is_some()
+    }
+
+    pub fn main_profile(&self) -> Option<String> {
+        self.main_profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .value
+            .clone()
+    }
+
+    pub fn latest_claude_check(&self) -> Option<ClaudeCheck> {
+        let (lock, _) = &*self.self_check;
+        lock.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_check
+            .clone()
+    }
+
+    fn set_main_profile(&self, next: Option<String>) -> (Option<String>, bool) {
+        let mut guard = self.main_profile.lock().unwrap_or_else(|e| e.into_inner());
+        let before = guard.value.clone();
+        let was_cached = guard.from_cache;
+        guard.value = next;
+        guard.from_cache = false;
+        (before, was_cached)
+    }
+
+    /// Starts card reads once the cards are shown and it is known which accounts are open. Skipped while an
+    /// open, close or remove runs (a read must not touch a folder being deleted): the next poll starts them.
+    fn check_signed_in_if_ready(&self, accounts: &[Account], running_ids: &[String]) {
+        if self.cards_shown.load(Ordering::SeqCst)
+            && self.running_known.load(Ordering::SeqCst)
+            && !self.action_busy.load(Ordering::SeqCst)
+        {
+            self.signed_in.check(accounts, running_ids);
+        }
+    }
+
+    fn forget_signed_in(&self, id: &str) {
+        self.signed_in.forget(id);
     }
 
     pub fn last_running(&self) -> Vec<String> {
@@ -111,6 +329,7 @@ impl AccountsState {
                 let ids = claude::running_account_ids(accounts, &procs);
                 let mut guard = self.last_running.lock().unwrap_or_else(|e| e.into_inner());
                 *guard = ids.clone();
+                self.running_known.store(true, Ordering::SeqCst);
                 ids
             }
             Err(err) => {
@@ -263,15 +482,16 @@ pub fn build_state(
     let default_name = accounts
         .cached_windows_name()
         .unwrap_or_else(|| accounts.current_or_lookup_windows_name(store));
+    let running = accounts.last_running();
+    let checks = accounts.card_checks(&cfg.accounts, &running);
     LauncherState {
         default_name,
         greeting_name: cfg.greeting_name.clone(),
         accounts: cfg.accounts.clone(),
         photos: accounts.photo_map_for(cfg),
-        // Still placeholders in Step 3a (real Claude tracking lands in Steps 3b and 5).
-        signed_out: Vec::new(),
-        checking: Vec::new(),
-        sign_in_available: true,
+        signed_out: checks.signed_out,
+        checking: checks.checking,
+        sign_in_available: accounts.sign_in_available(),
         simulated: false,
         sign_in_log: store.sign_in_log_path(),
         timings_log: store.timings_log_path(),
@@ -280,8 +500,222 @@ pub fn build_state(
     }
 }
 
+struct SelfCheckRunningGuard {
+    shared: Arc<(Mutex<SelfCheckRuntime>, Condvar)>,
+}
+
+impl Drop for SelfCheckRunningGuard {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.running = false;
+        cvar.notify_all();
+    }
+}
+
+struct LiveSelfCheckDeps {
+    exe: Option<String>,
+    main_profile: Option<String>,
+    local_appdata: Option<String>,
+    accounts: Vec<Account>,
+    running: Vec<String>,
+}
+
+impl SelfCheckDeps for LiveSelfCheckDeps {
+    fn exe(&mut self) -> Result<bool, String> {
+        Ok(self.exe.as_deref().is_some_and(|p| Path::new(p).exists()))
+    }
+
+    fn main_profile(&mut self) -> Result<Option<String>, String> {
+        Ok(self.main_profile.clone())
+    }
+
+    fn process_query(&mut self) -> Result<(), String> {
+        claude::query_claude_processes(self.exe.as_deref())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn account_keys(&mut self, profile_dir: &str) -> Result<Vec<String>, String> {
+        with_validated_main_profile(profile_dir, self.local_appdata.as_deref(), |p| {
+            profile_account_keys(p).unwrap_or_default()
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn ever_signed_in(&mut self, profile_dir: &str) -> Result<bool, String> {
+        with_validated_main_profile(profile_dir, self.local_appdata.as_deref(), |p| {
+            profile_ever_signed_in(p)
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn cookie_columns(&mut self) -> Result<Option<Vec<String>>, String> {
+        let main_running = self
+            .accounts
+            .iter()
+            .any(|a| store::is_main(a) && self.running.iter().any(|r| r == &a.id));
+
+        if !main_running {
+            if let Some(ref main_dir) = self.main_profile {
+                if let Ok(Some(cols)) =
+                    with_validated_main_profile(main_dir, self.local_appdata.as_deref(), |p| {
+                        read_cookie_columns(p, None)
+                    })
+                {
+                    return Ok(Some(cols));
+                }
+            }
+        }
+
+        for acc in &self.accounts {
+            if store::is_main(acc) || self.running.iter().any(|r| r == &acc.id) {
+                continue;
+            }
+            if let Some(dir) = acc.profile_dir.as_deref() {
+                if let Some(cols) = read_cookie_columns(Path::new(dir), None) {
+                    return Ok(Some(cols));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Runs all post-first-paint background tasks (never blocks the window thread):
+/// initial process query, card signed-in checks, Windows display name refresh,
+/// Main profile lookup/refresh (+ sign-in-check.log) and self-check.
+pub fn on_cards_shown(app: AppHandle) {
+    let finish_guard = {
+        let accounts = app.state::<AccountsState>();
+        let (lock, _) = &*accounts.self_check;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).running = true;
+        accounts.cards_shown.store(true, Ordering::SeqCst);
+        SelfCheckRunningGuard {
+            shared: Arc::clone(&accounts.self_check),
+        }
+    };
+
+    refresh_windows_name_in_background(app.clone());
+
+    let _ = std::thread::Builder::new()
+        .name("cards-shown-bg".to_string())
+        .spawn(move || {
+            let _finish_guard = finish_guard;
+            remove_leftover_copies(&std::env::temp_dir(), false);
+
+            let store = app.state::<ConfigStore>();
+            let accounts = app.state::<AccountsState>();
+            let log = app.state::<TimingsLog>();
+
+            // 1. Initial process query (so running accounts are skipped by cookie checks).
+            let cfg = store.current();
+            let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
+            let proc_t0 = Instant::now();
+            let running = accounts.resolve_running(&cfg.accounts, Some(&log), || {
+                claude::query_claude_processes(known_exe)
+            });
+            if !accounts.first_process_query.swap(true, Ordering::SeqCst) {
+                log.write(format!(
+                    "startup: process query: {} ms",
+                    proc_t0.elapsed().as_millis()
+                ));
+            }
+
+            // 2. Start card cookie checks in the background (any "Not signed in" waits for self-check).
+            accounts.check_signed_in_if_ready(&cfg.accounts, &running);
+
+            // 3. Look up / refresh Main profile (always guarded inside %LOCALAPPDATA%).
+            let claude_lookup = find_claude_logged(&store, &log);
+            let (exe, family) = match claude_lookup {
+                ClaudeLookup::Found { app: found_app, .. } => {
+                    (Some(found_app.exe), found_app.family)
+                }
+                _ => (None, None),
+            };
+            let local_appdata = std::env::var("LOCALAPPDATA").ok();
+            let prof_t0 = Instant::now();
+            let found_profile = resolve_default_profile_live(
+                family.as_deref(),
+                exe.as_deref(),
+                local_appdata.as_deref(),
+            );
+            let report =
+                describe_profile_lookup(&found_profile, &log::format_utc_iso(SystemTime::now()));
+            if found_profile.slot.is_none() {
+                eprintln!("{report}");
+            }
+            if let Err(err) = fs::write(store.sign_in_log_path(), report) {
+                eprintln!("Could not write {}: {err}", store.sign_in_log_path());
+            }
+
+            let (before_slot, was_cached) = accounts.set_main_profile(found_profile.slot.clone());
+            if was_cached {
+                log.write(format!(
+                    "startup: background refresh of the cached main profile: {} ms",
+                    prof_t0.elapsed().as_millis()
+                ));
+            }
+            if store.current().default_profile != found_profile.slot {
+                if let Err(err) =
+                    store.update(|c| store::set_default_profile(c, found_profile.slot.as_deref()))
+                {
+                    eprintln!("Could not save the main profile path: {err}");
+                }
+            }
+            if before_slot.is_some() != found_profile.slot.is_some() {
+                let _ = app.emit("launcher:cards-changed", ());
+            }
+
+            // 4. Self-check when Claude version changed (or never checked / last check failed).
+            let version = exe.as_deref().and_then(claude_version);
+            let saved_check = store.current().claude_check;
+            if self_check::should_self_check(saved_check.as_ref(), version.as_deref()) {
+                let sc_t0 = Instant::now();
+                let latest_cfg = store.current();
+                let mut sc_deps = LiveSelfCheckDeps {
+                    exe: exe.clone(),
+                    main_profile: found_profile.slot.clone(),
+                    local_appdata,
+                    accounts: latest_cfg.accounts,
+                    running: accounts.last_running(),
+                };
+                let previous_failed = saved_check
+                    .as_ref()
+                    .map(|c| c.failed.as_slice())
+                    .unwrap_or(&[]);
+                let failed = self_check::run_self_check(&mut sc_deps, previous_failed);
+                let result_check = ClaudeCheck {
+                    version: version.clone(),
+                    failed: failed.clone(),
+                };
+                {
+                    let (lock, _) = &*accounts.self_check;
+                    lock.lock().unwrap_or_else(|e| e.into_inner()).last_check =
+                        Some(result_check.clone());
+                }
+                let ver_text = version.as_deref().unwrap_or("unknown");
+                let status_text = if failed.is_empty() {
+                    "ok".to_string()
+                } else {
+                    format!("failed: {}", failed.join(", "))
+                };
+                log.write(format!(
+                    "self-check after Claude {ver_text}: {status_text}: {} ms",
+                    sc_t0.elapsed().as_millis()
+                ));
+                if let Err(err) = store.update(|c| store::set_claude_check(c, result_check)) {
+                    eprintln!("Could not save the self-check: {err}");
+                }
+                if self_check::should_notify(saved_check.as_ref(), &failed) {
+                    window::show_self_check_notice_async();
+                }
+            }
+        });
+}
+
 /// Refreshes a disk-cached Windows display name in the background after the first cards are shown.
-pub fn refresh_windows_name_in_background(app: AppHandle) {
+fn refresh_windows_name_in_background(app: AppHandle) {
     let before = {
         let accounts = app.state::<AccountsState>();
         accounts.take_stale_windows_name()
@@ -554,6 +988,7 @@ pub fn running_accounts(
             t0.elapsed().as_millis()
         ));
     }
+    accounts.check_signed_in_if_ready(&cfg.accounts, &ids);
     ids
 }
 
@@ -783,12 +1218,18 @@ where
         }
     }
 
+    // Cancel any in-flight cookie read before deleting the folder so it cannot hold a lock or
+    // write back state after the account is gone.
+    accounts_state.forget_signed_in(id);
+
     // Step 3: delete the profile folder (fails with `folder` while keeping photo and card intact).
     if let Err(err) = delete_dir(dir) {
         eprintln!(
             "Could not delete the profile folder for {}: {err}",
             safe_log_id(id)
         );
+        // The card stays: show its last saved state again until the next read.
+        accounts_state.signed_in.seed(&store.current().accounts);
         log_account_action(log, "remove account", id, "folder", t0);
         return Some(ActionError::Folder);
     }
@@ -1368,6 +1809,94 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn state_with_signed_out_work(dir: &Path) -> (ConfigStore, AccountsState) {
+        let cfg_json = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                { "id": "main", "label": null, "profileDir": null },
+                { "id": "work", "label": "Work", "signedIn": false,
+                  "profileDir": dir.join("ClaudeProfiles").join("work").to_string_lossy() }
+            ]
+        });
+        fs::write(dir.join("config.json"), cfg_json.to_string()).expect("write config");
+        let store = ConfigStore::load(dir.to_path_buf()).expect("load");
+        let accounts = AccountsState::new(&store.current(), store.photos_dir(), Instant::now());
+        accounts.cards_shown.store(true, Ordering::SeqCst);
+        (store, accounts)
+    }
+
+    #[test]
+    fn card_reads_wait_for_a_process_query_that_worked() {
+        let dir = temp_dir("reads-wait-query");
+        let (store, accounts) = state_with_signed_out_work(&dir);
+        let cfg = store.current();
+
+        // The list is empty because the query failed, not because nothing is open.
+        let ids = accounts.resolve_running(&cfg.accounts, None, || {
+            Err(ProcessQueryError::UnreadableCommandLine { pid: 42 })
+        });
+        accounts.check_signed_in_if_ready(&cfg.accounts, &ids);
+        assert!(!accounts.signed_in.started("work"));
+
+        let ids = accounts.resolve_running(&cfg.accounts, None, || Ok(Vec::new()));
+        accounts.check_signed_in_if_ready(&cfg.accounts, &ids);
+        assert!(accounts.signed_in.started("work"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_remove_starts_no_read_during_the_delete_and_keeps_the_card_state() {
+        let dir = temp_dir("remove-no-read");
+        let (store, accounts) = state_with_signed_out_work(&dir);
+        let cfg = store.current();
+        accounts.resolve_running(&cfg.accounts, None, || Ok(Vec::new()));
+
+        let mut started_during_delete = true;
+        let err = execute_remove_account(
+            &store,
+            &accounts,
+            "work",
+            false,
+            None,
+            |_, _| Ok(false),
+            |_, _| Ok(true),
+            |_| {
+                accounts.check_signed_in_if_ready(&cfg.accounts, &[]); // the window's poll
+                started_during_delete = accounts.signed_in.started("work");
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            },
+        );
+        assert_eq!(err, Some(ActionError::Folder));
+        assert!(!started_during_delete);
+        assert_eq!(
+            accounts.card_checks(&cfg.accounts, &[]).signed_out,
+            vec!["work"]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unfinished_self_check_counts_as_failed_after_the_wait() {
+        let shared = Arc::new((
+            Mutex::new(SelfCheckRuntime {
+                claude_changed: false,
+                last_check: None,
+                running: true,
+            }),
+            Condvar::new(),
+        ));
+        let deps = LiveSignedInDeps {
+            app: None,
+            self_check: Arc::clone(&shared),
+            self_check_wait: Duration::from_millis(20),
+        };
+        assert!(deps.check_failed());
+        shared.0.lock().expect("lock").running = false;
+        assert!(!deps.check_failed());
     }
 
     #[test]

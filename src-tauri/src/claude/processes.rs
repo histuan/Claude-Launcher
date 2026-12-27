@@ -36,6 +36,16 @@ pub struct RawProcess {
     pub has_window: Option<bool>,
 }
 
+/// Claude Desktop process entry with parent PID (main + Chromium `--type=` children),
+/// used to extract the default profile's `--user-data-dir` from a running Main Claude.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DesktopProcessInfo {
+    pub pid: u32,
+    pub parent_pid: Option<u32>,
+    pub exe: String,
+    pub command_line: String,
+}
+
 /// Snapshot node used by the pure process-tree selector (`select_processes_to_close`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessNode {
@@ -231,6 +241,36 @@ pub fn running_account_ids(accounts: &[Account], processes: &[ClaudeProcess]) ->
         .filter(|a| dirs.contains(&a.profile_dir.as_deref().map(same_path)))
         .map(|a| a.id.clone())
         .collect()
+}
+
+/// Real folder of the default profile from a running default Claude: its main process has no
+/// `--user-data-dir`, while its Chromium `--type=` children receive `--user-data-dir=<profile>`.
+pub(super) fn default_profile_from_processes(
+    procs: &[DesktopProcessInfo],
+    known_exe: Option<&str>,
+) -> Option<String> {
+    let desktop: Vec<(&DesktopProcessInfo, Vec<String>)> = procs
+        .iter()
+        .filter(|p| is_desktop_exe(&p.exe, known_exe))
+        .map(|p| (p, split_args(&p.command_line)))
+        .collect();
+    let mains: HashSet<u32> = desktop
+        .iter()
+        .filter(|(_, args)| !is_chromium_child(args) && extract_profile_dir(args).is_none())
+        .map(|(p, _)| p.pid)
+        .collect();
+    for (child, args) in &desktop {
+        let Some(ppid) = child.parent_pid else {
+            continue;
+        };
+        if !mains.contains(&ppid) || !is_chromium_child(args) {
+            continue;
+        }
+        if let Some(dir) = extract_profile_dir(args) {
+            return Some(dir);
+        }
+    }
+    None
 }
 
 /// Pure selector for closing one Claude profile's process tree safely:
@@ -472,8 +512,8 @@ mod win {
 
     use super::{
         classify_claude_processes, matches_verified_target, select_processes_to_close,
-        ClaudeProcess, LiveProcessIdentity, ProcessNode, ProcessQueryError, RawProcess,
-        SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
+        ClaudeProcess, DesktopProcessInfo, LiveProcessIdentity, ProcessNode, ProcessQueryError,
+        RawProcess, SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
     };
     use crate::claude::is_desktop_exe;
 
@@ -1096,6 +1136,31 @@ mod win {
         query(known_exe, true)
     }
 
+    /// Lists all running Claude Desktop processes (mains and `--type=` children) with parent PIDs
+    /// for default-profile lookup.
+    pub fn query_claude_raw_processes(
+        known_exe: Option<&str>,
+    ) -> Result<Vec<DesktopProcessInfo>, ProcessQueryError> {
+        let (_, nodes) = build_session_snapshot(known_exe, false)?;
+        let out = nodes
+            .into_iter()
+            .filter_map(|n| {
+                let exe = n.exe?;
+                if !is_desktop_exe(&exe, known_exe) {
+                    return None;
+                }
+                let command_line = n.command_line?;
+                Some(DesktopProcessInfo {
+                    pid: n.pid,
+                    parent_pid: (n.parent_pid != 0).then_some(n.parent_pid),
+                    exe,
+                    command_line,
+                })
+            })
+            .collect();
+        Ok(out)
+    }
+
     /// Strict running check for one profile (errors on unreadable claude.exe in this session).
     pub fn is_profile_running_strict(
         profile_dir: Option<&str>,
@@ -1384,10 +1449,19 @@ mod win {
 }
 
 #[cfg(target_os = "windows")]
+pub(super) use win::query_claude_raw_processes;
+#[cfg(target_os = "windows")]
 pub use win::{
     bring_to_front, close_profile, is_profile_running_strict, query_claude_processes,
     query_claude_windows,
 };
+
+#[cfg(not(target_os = "windows"))]
+pub(super) fn query_claude_raw_processes(
+    _known_exe: Option<&str>,
+) -> Result<Vec<DesktopProcessInfo>, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
 
 #[cfg(not(target_os = "windows"))]
 pub fn query_claude_processes(
@@ -2211,6 +2285,25 @@ mod tests {
                 dir.file_name()
             );
             assert_eq!(mains.len(), 1, "only the main process (not --type= or CLI)");
+
+            let infos: Vec<DesktopProcessInfo> = items
+                .iter()
+                .filter_map(|item| {
+                    Some(DesktopProcessInfo {
+                        pid: item["ProcessId"].as_u64()? as u32,
+                        parent_pid: item["ParentProcessId"].as_u64().map(|v| v as u32),
+                        exe: item["ExecutablePath"].as_str()?.to_string(),
+                        command_line: item["CommandLine"].as_str()?.to_string(),
+                    })
+                })
+                .collect();
+            let slot = default_profile_from_processes(&infos, None)
+                .expect("default profile from fixture processes");
+            assert!(
+                slot.to_ascii_lowercase().contains(r"claude-data\claude_"),
+                "unexpected slot in fixture {:?}: {slot}",
+                dir.file_name()
+            );
         }
     }
 }

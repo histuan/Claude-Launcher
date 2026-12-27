@@ -28,6 +28,12 @@ $e = @(); try { $e = @((Get-AppxPackageManifest -Package $p.PackageFullName).Pac
 [pscustomobject]@{ Name = $p.Name; Publisher = $p.Publisher; InstallLocation = $p.InstallLocation; \
 PackageFamilyName = $p.PackageFamilyName; Executables = $e } })";
 
+/// Lightweight PackageFamilyName query (same filter as APPX_SCRIPT, without manifest parsing).
+const FAMILY_SCRIPT: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+ConvertTo-Json -Compress -InputObject @((\
+@(Get-AppxPackage *Claude*) + @(Get-AppxPackage -Publisher '*Anthropic*') \
+| Sort-Object PackageFullName -Unique) | Select-Object Name, Publisher, PackageFamilyName)";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaudeSource {
     Cache,
@@ -376,6 +382,35 @@ pub fn lookup_error(lookup: &ClaudeLookup) -> Option<ActionError> {
     }
 }
 
+/// Picks the package named `"Claude"`, else one published by Anthropic (guard 7).
+fn parse_package_family(raw: &str) -> Result<Option<String>, serde_json::Error> {
+    let pkgs = parse_appx_packages(raw)?;
+    let usable: Vec<&AppxPackage> = pkgs
+        .iter()
+        .filter(|p| {
+            p.package_family_name
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+        })
+        .collect();
+    let picked = usable
+        .iter()
+        .find(|p| p.name.as_deref() == Some("Claude"))
+        .or_else(|| {
+            usable.iter().find(|p| {
+                p.publisher
+                    .as_deref()
+                    .is_some_and(|pub_str| pub_str.to_ascii_lowercase().contains("anthropic"))
+            })
+        });
+    Ok(picked.and_then(|p| p.package_family_name.clone()))
+}
+
+pub(super) fn lookup_package_family_live() -> Result<Option<String>, String> {
+    let out = run_powershell(FAMILY_SCRIPT, LOOKUP_TIMEOUT_MS)?;
+    parse_package_family(&out).map_err(|e| format!("unexpected Get-AppxPackage output: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,6 +712,10 @@ mod tests {
                 .expect("fixture should resolve Claude.exe");
             assert!(picked.exe.eq_ignore_ascii_case(&expected));
             assert!(picked.family.is_some());
+            assert_eq!(
+                parse_package_family(&pkgs_raw).expect("parse family"),
+                picked.family
+            );
         }
     }
 }

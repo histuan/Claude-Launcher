@@ -14,6 +14,7 @@ use crate::store::{ClaudeCheck, ConfigStore};
 pub enum DiagnosticsAccountState {
     SignedIn,
     SignedOut,
+    Checking,
     Unknown,
 }
 
@@ -226,13 +227,28 @@ pub fn get_diagnostics_context(
 
     let cfg = store.current();
     let running = accounts.last_running();
+    let checks = accounts.card_checks(&cfg.accounts, &running);
+    let unknown = accounts.unknown_accounts(&cfg.accounts);
     let account_rows = cfg
         .accounts
         .iter()
-        .map(|a| DiagnosticsAccountContext {
-            label: a.label.clone(),
-            state: account_state(a.signed_in),
-            running: running.iter().any(|id| id == &a.id),
+        .map(|a| {
+            let state = if a.profile_dir.is_none() {
+                account_state(a.signed_in)
+            } else if checks.checking.iter().any(|id| id == &a.id) {
+                DiagnosticsAccountState::Checking
+            } else if checks.signed_out.iter().any(|id| id == &a.id) {
+                DiagnosticsAccountState::SignedOut
+            } else if unknown.iter().any(|id| id == &a.id) {
+                DiagnosticsAccountState::Unknown
+            } else {
+                DiagnosticsAccountState::SignedIn
+            };
+            DiagnosticsAccountContext {
+                label: a.label.clone(),
+                state,
+                running: running.iter().any(|id| id == &a.id),
+            }
         })
         .collect();
 
@@ -261,7 +277,7 @@ pub fn get_diagnostics_context(
         accounts: account_rows,
         paths: DiagnosticsPaths {
             claude_exe: cfg.claude_app.map(|c| c.exe),
-            main_profile: cfg.default_profile,
+            main_profile: accounts.main_profile(),
             extra_profiles,
             log: store.timings_log_path(),
         },
@@ -273,8 +289,8 @@ pub fn get_diagnostics_context(
             username: std::env::var("USERNAME").ok(),
         },
         personal,
-        claude_check: cfg.claude_check,
-        detection_unsure: false,
+        claude_check: accounts.latest_claude_check().or(cfg.claude_check),
+        detection_unsure: accounts.detection_unsure(),
         simulated: false,
     }
 }

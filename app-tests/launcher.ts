@@ -252,6 +252,20 @@ export function isFakeClaudeMain(proc: FakeProcessInfo): boolean {
   return path.basename(proc.exe).toLowerCase() === 'claude.exe' && !proc.commandLine.includes('--type=');
 }
 
+export type FakeCookieMode = 'signed_in' | 'signed_out' | 'expired' | 'empty' | 'locked';
+
+/** Uses the stand-in Claude binary to write a real SQLite Cookies DB with synthetic placeholder data. */
+export function seedFakeCookies(
+  env: IsolatedEnv,
+  profileDir: string,
+  mode: FakeCookieMode,
+  accountKeys?: 'present' | 'none',
+): void {
+  const args = [`--seed-cookies=${mode}`, `--user-data-dir=${profileDir}`];
+  if (accountKeys) args.push(`--account-keys=${accountKeys}`);
+  execFileSync(env.fakeClaudeExe, args, { windowsHide: true, timeout: 15_000 });
+}
+
 export function writeFakeClaudeConfig(
   env: IsolatedEnv,
   overrides: Record<string, unknown> = {},
@@ -267,7 +281,7 @@ export function writeFakeClaudeConfig(
     windowsName: 'JohnDoe',
     defaultProfile: null,
     knownUpdate: null,
-    claudeCheck: null,
+    claudeCheck: { version: '9.9.9.0', failed: [] },
     lastSeenVersion: '1.0.5',
     ...overrides,
   };
@@ -902,10 +916,11 @@ export function closeNativeDialog(hwnd: string): void {
 export async function waitForNativeDialog(
   pid: number,
   timeoutMs = 10_000,
+  title?: string,
 ): Promise<NativeDialogInfo> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const dialogs = findNativeDialogs(pid);
+    const dialogs = findNativeDialogs(pid).filter((d) => title === undefined || d.title === title);
     if (dialogs.length > 0) return dialogs[0]!;
     await new Promise((r) => setTimeout(r, 150));
   }

@@ -392,3 +392,70 @@ test('commands invoked by tauriBridge.ts match tauri::generate_handler! in src-t
     'bridge commands and Rust generate_handler! must match with zero extras on either side',
   );
 });
+
+test('onCardsChanged defers events arriving during runningAccounts/getState until after caller updates running', async () => {
+  let resolveRunning!: (v: string[]) => void;
+  const runningPromise = new Promise<string[]>((r) => { resolveRunning = r; });
+  let cardsChangedHandler: ((event: TauriEvent<unknown>) => void) | null = null;
+  const tauri: TauriGlobal = {
+    core: {
+      invoke: async <T>(cmd: string): Promise<T> => {
+        if (cmd === 'running_accounts') return (await runningPromise) as unknown as T;
+        return {} as T;
+      },
+    },
+    event: {
+      listen: async <T>(event: string, handler: (e: TauriEvent<T>) => void) => {
+        if (event === 'launcher:cards-changed') {
+          cardsChangedHandler = handler as (e: TauriEvent<unknown>) => void;
+        }
+        return () => undefined;
+      },
+    },
+  };
+
+  const api = createTauriBridge(tauri);
+  const events: string[] = [];
+  api.onCardsChanged(() => events.push('cards-changed'));
+
+  const poll = api.runningAccounts().then((ids) => {
+    events.push(`running:${ids.join(',')}`);
+  });
+  // Event arrives while runningAccounts() is still in flight: must wait, not fire prematurely.
+  cardsChangedHandler!({ payload: null });
+  assert.deepEqual(events, []);
+
+  resolveRunning(['closing']);
+  await poll;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(events, ['running:closing', 'cards-changed']);
+});
+
+for (const [name, run] of [
+  ['closeAccount', (api: LauncherApi) => api.closeAccount('work')],
+  ['removeAccount', (api: LauncherApi) => api.removeAccount('work')],
+] as const) {
+  test(`onCardsChanged waits for the ${name} answer, so an older state cannot replace the newer one`, async () => {
+    let answer!: () => void;
+    let cardsChanged!: (event: TauriEvent<unknown>) => void;
+    const tauri: TauriGlobal = {
+      core: { invoke: <T>() => new Promise<T>((r) => { answer = () => r({} as T); }) },
+      event: {
+        listen: async <T>(_event: string, handler: (e: TauriEvent<T>) => void) => {
+          cardsChanged = handler as (e: TauriEvent<unknown>) => void;
+          return () => undefined;
+        },
+      },
+    };
+    const api = createTauriBridge(tauri);
+    const events: string[] = [];
+    api.onCardsChanged(() => events.push('cards-changed'));
+    const action = run(api).then(() => events.push('answer'));
+    cardsChanged({ payload: null });
+    assert.deepEqual(events, []);
+    answer();
+    await action;
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(events, ['answer', 'cards-changed']);
+  });
+}
