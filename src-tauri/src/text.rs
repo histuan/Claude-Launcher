@@ -64,6 +64,21 @@ pub fn sign_in_failed(set_aside: Option<&str>, unfinished: bool) -> (&'static st
     ("Could not finish the sign-in", body)
 }
 
+pub fn card_folder_unreachable(card: &str, set_aside: Option<&str>) -> (&'static str, String) {
+    let main = match set_aside {
+        Some(path) => format!("Your main Claude profile is safe in:\n{path}"),
+        None => "Your main Claude profile is in its place.".to_string(),
+    };
+    (
+        "Could not finish the sign-in",
+        format!(
+            "The launcher cannot reach the folder of the account being signed in:\n{card}\n\nIf it is on a drive that is \
+disconnected, connect the drive and open the launcher again. Nothing was changed.\n\n{main}\n\nUntil then, your main \
+account cannot be opened from the launcher."
+        ),
+    )
+}
+
 pub fn main_profile_not_found(slot: &str, set_aside: &str) -> (&'static str, String) {
     (
         "Your main Claude profile was not found",

@@ -210,13 +210,13 @@ impl SignIn<'_> {
         let card = &marker.account.profile_dir;
         self.disk
             .create_dir(self.paths.card_dir("").trim_end_matches('\\'))?;
-        if self.disk.same_volume(&marker.slot, card)? {
-            return self.disk.move_dir(&marker.slot, card);
-        }
         let partial = format!("{card}{NEW_SUFFIX}");
         let discard = self.paths.discard();
         // The original leaves the slot only after the copy is complete.
         if !exists(&discard)? {
+            if self.disk.same_volume(&marker.slot, card)? {
+                return self.disk.move_dir(&marker.slot, card);
+            }
             self.disk.remove_tree(&partial)?;
             self.disk.copy_tree(&marker.slot, &partial)?;
             self.disk.move_dir(&marker.slot, &discard)?;
@@ -302,9 +302,10 @@ impl SignIn<'_> {
         Ok(exists(&marker.slot)? && (!marker.stashed || real_dir_exists(&marker.stash)?))
     }
 
-    /// Best effort: what stays is deleted at the next start or before the next sign-in.
+    /// Best effort, with no waiting because it also runs before the window opens: what stays is deleted at the next
+    /// start or before the next sign-in.
     fn remove_discard(&self) {
-        if let Err(err) = self.disk.remove_tree(&self.paths.discard()) {
+        if let Err(err) = self.disk.remove_tree_now(&self.paths.discard()) {
             (self.log)(format!(
                 "sign-in: could not delete the copied session: {err}"
             ));
@@ -432,8 +433,10 @@ fn with_places(paths: &Paths, folders: &[String]) -> Vec<(String, Option<String>
     let claude_data = claude::win32_join(&paths.local_appdata, "Claude-Data");
     let place = |folder: &str| {
         let name = folder.rsplit('\\').next()?;
-        let name = name.strip_suffix(STASH_SUFFIX).unwrap_or(name);
-        name.starts_with("claude_")
+        let lower = name.to_ascii_lowercase();
+        let name = &name[..lower.strip_suffix(STASH_SUFFIX).unwrap_or(&lower).len()];
+        lower
+            .starts_with("claude_")
             .then(|| claude::win32_join(&claude_data, name))
     };
     folders
@@ -511,6 +514,8 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
         && matches!(exists(&marker.slot), Ok(false));
     Some(notice(if main_lost {
         text::main_profile_not_found(&marker.slot, &marker.stash)
+    } else if exists(&marker.account.profile_dir).is_err() {
+        text::card_folder_unreachable(&marker.account.profile_dir, stash_path.as_deref())
     } else {
         let unfinished = marker::read(flow.paths) != MarkerRead::Missing;
         text::sign_in_failed(stash_path.as_deref(), unfinished)

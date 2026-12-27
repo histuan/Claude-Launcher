@@ -221,7 +221,13 @@ fn cut_anywhere_other_drive_no_main_before() {
 /// The session cannot be moved to the card, and the launcher is also closed while it puts everything back.
 #[test]
 fn cut_anywhere_undoing_a_failed_move() {
-    for (is_new, other_drive) in [(false, false), (true, false), (false, true)] {
+    let same_drive = ("move", r"Claude-Data\claude_x");
+    for (is_new, other_drive, fault) in [
+        (false, false, same_drive),
+        (true, false, same_drive),
+        (false, true, ("copy file", "owner.txt")),
+        (false, true, ("move", ".launcher-new")),
+    ] {
         let s = Scenario {
             is_new,
             main: true,
@@ -239,11 +245,7 @@ fn cut_anywhere_undoing_a_failed_move() {
                     return;
                 };
                 profile(&world.slot, "NEW");
-                let (kind, place) = if other_drive {
-                    ("copy file", "owner.txt")
-                } else {
-                    ("move", r"Claude-Data\claude_x")
-                };
+                let (kind, place) = fault;
                 *world.disk.faults.fail.borrow_mut() = Some((kind, place.into(), DISK_FULL));
                 world.flow(|f| f.adopt(marker));
                 *world.disk.faults.fail.borrow_mut() = None;
@@ -1039,4 +1041,101 @@ fn a_disconnected_drive_is_an_error_and_a_moved_claude_data_is_not() {
     assert!(world.startup().unwrap().title.contains("Could not check"));
     assert!(refuses(&world.paths, Action::Open, main));
     fs::remove_dir(&root).unwrap();
+}
+
+/// The cards are on a drive that is disconnected at the next start: "could not look" is not "nothing is there".
+#[cfg(target_os = "windows")]
+#[test]
+fn a_disconnected_drive_keeps_the_sign_in_for_when_it_is_back() {
+    for (state, v1, discarded) in [
+        (State::SigningIn, true, false),
+        (State::SigningIn, false, false),
+        (State::Moving, false, false),
+        (State::Moving, false, true),
+        (State::Adopted, false, false),
+    ] {
+        let when = format!("{state:?}, 1.0.x {v1}, discard {discarded}");
+        let world = World::new("drive-away").with_card();
+        world.disk.faults.profiles_on_other_drive.set(true);
+        let marker = if v1 {
+            world.marker_v1(false, true)
+        } else {
+            world.marker(false, true)
+        };
+        world.save_marker(&marker, state);
+        fs::rename(&world.card, world.beside_card(".launcher-old")).unwrap();
+        if state == State::Adopted {
+            profile(&world.card, "NEW");
+        } else {
+            fs::create_dir_all(Path::new(&marker.stash).parent().unwrap()).unwrap();
+            fs::rename(&world.slot, &marker.stash).unwrap();
+            profile(&world.slot, "NEW");
+        }
+        if discarded {
+            profile(&world.beside_card(".launcher-new"), "NEW");
+            fs::rename(&world.slot, world.paths.discard()).unwrap();
+        }
+
+        let profiles = world.card.parent().unwrap();
+        let (drive, away) = (world.root.join("Drive"), world.root.join("Away"));
+        fs::rename(profiles, &drive).unwrap();
+        World::junction(profiles, &drive);
+        fs::rename(&drive, &away).unwrap();
+        let before = fs::read(world.paths.marker_file()).unwrap();
+        for _ in 0..2 {
+            let notice = world.startup().expect("the person is told");
+            assert!(
+                notice.body.contains("connect the drive"),
+                "{when}: {notice:?}"
+            );
+            assert_eq!(
+                fs::read(world.paths.marker_file()).unwrap(),
+                before,
+                "{when}"
+            );
+            assert_eq!(world.copies_of("MAIN").len(), 1, "{when}");
+            assert_eq!(world.copies_of("OLD").len(), 1, "{when}");
+            assert!(!world.copies_of("NEW").is_empty(), "{when}");
+        }
+
+        fs::rename(&away, &drive).unwrap();
+        assert_eq!(world.startup(), None, "{when}");
+        let finished = state != State::SigningIn;
+        assert_eq!(world.saved_card(), Some(Some(finished)), "{when}");
+        assert_eq!(
+            owner(&world.card).as_deref(),
+            Some(if finished { "NEW" } else { "OLD" }),
+            "{when}"
+        );
+        assert_eq!(owner(&world.slot).as_deref(), Some("MAIN"), "{when}");
+        assert_eq!(read(&world.paths), MarkerRead::Missing, "{when}");
+        fs::remove_dir(profiles).unwrap();
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_leftover_copy_in_use_does_not_hold_up_a_normal_start() {
+    let mut world = World::new("discard-locked");
+    world.disk.retry_for = Duration::from_secs(5);
+    let discard = world.paths.discard();
+    profile(Path::new(&discard), "NEW");
+    let file = lock(&Path::new(&discard).join("owner.txt"));
+    let started = std::time::Instant::now();
+    assert_eq!(world.startup(), None);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    drop(file);
+    assert_eq!(world.startup(), None);
+    assert!(!Path::new(&discard).exists());
+}
+
+#[test]
+fn the_place_of_a_set_aside_folder_does_not_depend_on_letter_case() {
+    let world = World::new("case");
+    let folder = format!("{}.Launcher-Stash", world.slot_text()).replace("claude_x", "Claude_X");
+    let place = world.slot_text().replace("claude_x", "Claude_X");
+    assert_eq!(
+        super::with_places(&world.paths, std::slice::from_ref(&folder)),
+        [(folder, Some(place))]
+    );
 }

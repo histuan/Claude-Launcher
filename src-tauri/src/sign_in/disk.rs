@@ -17,23 +17,45 @@ pub struct Disk {
     pub faults: super::test_world::Faults,
 }
 
+/// "Not found" is also what Windows answers for a folder behind a link to a drive that is disconnected. It is only
+/// missing when the closest folder above it can be reached.
+fn is_missing(path: &Path) -> io::Result<()> {
+    let mut dir = path.to_path_buf();
+    while dir.pop() {
+        match fs::symlink_metadata(&dir) {
+            Ok(_) if fs::metadata(&dir).is_ok_and(|meta| meta.is_dir()) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+            Ok(_) => break,
+        }
+    }
+    Err(io::Error::other(format!(
+        "cannot be reached: {}",
+        path.display()
+    )))
+}
+
 /// Whether something is at `path`, a broken link included. An error is never an answer: a Main profile that could not be
 /// checked must not count as missing.
 pub fn exists(path: &str) -> io::Result<bool> {
-    match fs::symlink_metadata(to_extended_length_path(path)) {
+    let path = to_extended_length_path(path);
+    match fs::symlink_metadata(&path) {
         Ok(_) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => is_missing(&path).map(|()| false),
         Err(err) => Err(err),
     }
 }
 
 /// Like `exists`, for a folder that decides whether another one may be deleted: a link or a file there is an error.
 pub fn real_dir_exists(path: &str) -> io::Result<bool> {
-    match fs::symlink_metadata(to_extended_length_path(path)) {
-        Ok(meta) if meta.is_dir() && !is_reparse_point(&meta) => Ok(true),
-        Ok(_) => Err(io::Error::other(format!("not a real folder: {path}"))),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(err),
+    if !exists(path)? {
+        return Ok(false);
+    }
+    let meta = fs::symlink_metadata(to_extended_length_path(path))?;
+    if meta.is_dir() && !is_reparse_point(&meta) {
+        Ok(true)
+    } else {
+        Err(io::Error::other(format!("not a real folder: {path}")))
     }
 }
 
@@ -91,8 +113,17 @@ impl Disk {
 
     /// Deletes a folder without following the links in it. Missing is fine.
     pub fn remove_tree(&self, path: &str) -> io::Result<()> {
-        let path = to_extended_length_path(path);
-        self.retry(|| remove_tree_with(&path, &mut |item| self.step("delete", item)))
+        self.retry(|| self.remove_tree_now(path))
+    }
+
+    /// `remove_tree` that does not wait for a locked file.
+    pub fn remove_tree_now(&self, path: &str) -> io::Result<()> {
+        if !exists(path)? {
+            return Ok(());
+        }
+        remove_tree_with(&to_extended_length_path(path), &mut |item| {
+            self.step("delete", item)
+        })
     }
 
     /// Only when empty; anything else is left alone.
