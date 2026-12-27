@@ -1,0 +1,21 @@
+# Temporary: shows on a disposable machine when Claude Desktop says its data folder was renamed (#91). Never merged.
+name: renamed-folder-probe
+on:
+  push:
+    branches: [ci/renamed-folder-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - shell: powershell
+        run: ./tools/renamed-folder-probe.ps1
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: probe
+          path: probe-out
+          retention-days: 7
