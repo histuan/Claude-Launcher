@@ -2,6 +2,9 @@
 !define OLD_NAME "Multi-Account Launcher for Claude"
 !define OLD_KEY "Software\2a59b0c9-6058-5ac0-a55c-0e1b53437313"
 
+; This file comes before Tauri's own macros, so the replacement waits for the first hook that runs after them.
+!define HOOKS_DIR "${__FILEDIR__}"
+
 Var HadDesktopShortcut
 
 ; The box that makes a desktop shortcut starts unticked.
@@ -29,6 +32,8 @@ Var HadDesktopShortcut
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  !macroundef CheckIfAppIsRunning
+  !include "${HOOKS_DIR}\app-running.nsh"
   ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
     StrCpy $HadDesktopShortcut 1
   ${EndIf}
