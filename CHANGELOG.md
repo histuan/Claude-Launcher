@@ -48,6 +48,9 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ### Changed
 
+- The pictures and names of the cards line up, whatever each card has below the name.
+- The edges of text fields are easier to see, **Home** and **End** work in the menus, and the links in the corner are easier to
+  click.
 - **Copy diagnostics** shows **Copied** for 1 second instead of 2.
 - **Receive memories** keeps the memory text out of the Windows clipboard history (Win+V) and of your other devices. Only
   in the Tauri version.
