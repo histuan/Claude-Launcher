@@ -19,15 +19,25 @@ if (built.length !== 1) throw new Error(`Expected one installer of ${version} in
 const installer = readFileSync(path.join(from, built[0]!));
 const signature = readFileSync(path.join(from, `${built[0]}.sig`), 'utf8').trim();
 
-/** Line 2 of a minisign file: 2 bytes of algorithm, 8 of key id, then the key or the signature. */
-const payload = (base64: string): Buffer => Buffer.from(Buffer.from(base64, 'base64').toString('utf8').split('\n')[1] ?? '', 'base64');
-const key = payload(publicKey);
-const signed = payload(signature);
-const ed25519 = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)]);
+/**
+ * A minisign file, in base64 once more. Line 2: 2 bytes of algorithm, 8 of key id, then the key or the signature. A
+ * signature also has the trusted comment (line 3), and its own signature of both (line 4).
+ */
+const lines = (base64: string): string[] => Buffer.from(base64, 'base64').toString('utf8').split(/\r?\n/);
+const key = Buffer.from(lines(publicKey)[1] ?? '', 'base64');
+const [, signedLine = '', commentLine = '', globalLine = ''] = lines(signature);
+const signed = Buffer.from(signedLine, 'base64');
+const comment = commentLine.replace(/^trusted comment: /, '');
+const ed25519 = createPublicKey({
+  key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)]), format: 'der', type: 'spki',
+});
 if (
   signed.subarray(0, 2).toString() !== 'ED' || !signed.subarray(2, 10).equals(key.subarray(2, 10))
-  || !verify(null, createHash('blake2b512').update(installer).digest(), createPublicKey({ key: ed25519, format: 'der', type: 'spki' }), signed.subarray(10))
+  || !verify(null, createHash('blake2b512').update(installer).digest(), ed25519, signed.subarray(10))
+  || !verify(null, Buffer.concat([signed.subarray(10), Buffer.from(comment)]), ed25519, Buffer.from(globalLine, 'base64'))
 ) throw new Error('The installer is not signed with the key the app trusts');
+// The launcher asks for it (requireSignedVersion), so that an old signed installer cannot pass for a new one.
+if (!comment.split('\t').includes(`version:${version}`)) throw new Error(`The signature does not name version ${version}`);
 
 // 1.0.x and the README button know the installer by this name.
 const name = `Claude-Launcher-Setup-${version}.exe`;
