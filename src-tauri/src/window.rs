@@ -336,7 +336,7 @@ pub fn open_repo(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_log_folder(app: AppHandle, log: State<'_, TimingsLog>) -> Result<(), String> {
     let folder = log.folder().to_string_lossy();
     app.opener()

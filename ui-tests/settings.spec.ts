@@ -113,6 +113,10 @@ test.describe('Settings', () => {
     await page.click('#settings-open');
     await page.getByRole('button', { name: 'Open folder' }).click();
     expect((await mock.getCalls(page)).openLogFolder).toBe(1);
+    await page.evaluate(() => { window.launcher.settings!.openLogFolder = () => Promise.reject(new Error('gone')); });
+    await page.getByRole('button', { name: 'Open folder' }).click();
+    await expect(page.locator('.settings .error')).toHaveText('The folder could not be opened.');
+    await expect(page.locator('.settings .error')).toBeInViewport();
     await page.locator('.settings').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await expectShot(page, 'settings-bottom-720x480');
   });
@@ -162,6 +166,63 @@ test.describe('Settings', () => {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+,');
     await expect(page.locator('.settings .error')).toBeEmpty();
+  });
+
+  test('a failed change followed by a good one: the page shows what was saved, and the message stays', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.click('#settings-open');
+    await mock.nextError(page, 'settings', 'disk');
+    await page.evaluate(() => {
+      document.querySelector<HTMLInputElement>('[name=theme][value=light]')!.click();
+      document.querySelector<HTMLInputElement>('#setting-privacy')!.click();
+    });
+    await expect(page.locator('.settings .error')).toHaveText('The setting could not be saved. Nothing was changed.');
+    await expect(page.getByLabel('Privacy mode')).toBeChecked();
+    await expect(page.getByLabel('Warm dark')).toBeChecked();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#cards')).not.toContainText('john');
+  });
+
+  test('a Reset that could not be saved says so and leaves opening with Windows on', async ({ page }) => {
+    await mountLauncher(page, withSettings({ privacy: true }));
+    await page.click('#settings-open');
+    await page.getByLabel('Open when Windows starts').check();
+    await page.getByRole('button', { name: 'Reset…' }).click();
+    await mock.nextError(page, 'settings', 'disk');
+    await page.locator('#dialog-confirm').click();
+    await expect(page.locator('.settings .error')).toBeInViewport();
+    await expect(page.getByLabel('Open when Windows starts')).toBeChecked();
+    await expect(page.getByLabel('Privacy mode')).toBeChecked();
+    expect((await mock.getCalls(page)).atLogin).toEqual([true]);
+  });
+
+  test('a slow answer about a card does not turn privacy mode off', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.evaluate(() => {
+      const rename = window.launcher.renameAccount.bind(window.launcher);
+      window.launcher.renameAccount = async (id, label) => {
+        const old = await rename(id, label);
+        await new Promise<void>((done) => { (window as unknown as { answer: () => void }).answer = done; });
+        return old;
+      };
+    });
+    await openCardMenu(page, 1);
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await page.keyboard.type('Office');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Control+,');
+    await page.getByLabel('Privacy mode').check();
+    await page.evaluate(() => (window as unknown as { answer: () => void }).answer());
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.card').nth(1)).toContainText('Office');
+    await expect(page.locator('#cards')).not.toContainText('john');
+  });
+
+  test('privacy mode does not open the name for editing', async ({ page }) => {
+    await mountLauncher(page, withSettings({ privacy: true }));
+    await page.locator('.greeting .name').click();
+    await expect(page.locator('.greeting input')).toHaveCount(0);
+    await expect(page.locator('.greeting')).not.toContainText('John');
   });
 
   test('two quick changes are saved in order, and a refresh of the cards in between keeps them', async ({ page }) => {
