@@ -87,6 +87,7 @@ export const strings = {
     signIn: 'Sign in again',
     /** 1.4.0: opens the account on one of these screens of Claude. */
     openAt: 'Open at…',
+    createShortcut: 'Create desktop shortcut',
     /** 1.4.0: the dots that give a card its color. */
     color: 'Card color',
     colors: { clay: 'Clay', blue: 'Blue', green: 'Green', yellow: 'Yellow', purple: 'Purple', teal: 'Teal' } satisfies Record<CardColor | 'clay', string>,
@@ -215,7 +216,14 @@ export const strings = {
         + (record ? `\n\nThen delete this file:\n${record}` : ''),
     },
   },
+  /** Short notices at the bottom of the window. */
+  shortcutCreated: (name: string) => `“${name}” is on your desktop`,
+  shortcutFailed: 'The shortcut could not be created',
   errors: {
+    gone: {
+      title: 'This card no longer exists',
+      body: 'The shortcut points to a card that was removed. You can delete the shortcut.',
+    },
     notInstalled: {
       title: 'Claude is not installed',
       body: 'Install the Claude desktop app, then try again.',

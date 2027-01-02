@@ -353,6 +353,8 @@ function openMenu(account: Account, owner: HTMLElement): void {
       ? item(strings.menu.close, () => void closeAccount(account))
       : item(strings.menu.close, null, { title: strings.menu.closeOff }),
   );
+  // Before "Close this account", which goes with Remove.
+  if (api.shortcuts) items.splice(items.length - 1, 0, item(strings.menu.createShortcut, () => void createShortcut(account)));
   if (api.cards) items.splice(items.length - 1, 0, colorRow(account));
   if (!isMain(account)) {
     items.push(state.simulated ? simulatedItem(strings.menu.remove, { class: 'danger' })
@@ -395,6 +397,18 @@ function showMenu(owner: HTMLElement, items: HTMLElement[], title?: string): voi
   menuOwner = owner;
   owner.setAttribute('aria-expanded', 'true');
   items[0]?.focus();
+}
+
+async function createShortcut(account: Account): Promise<void> {
+  const created = await api.shortcuts!.create(account.id).then(() => true, () => false);
+  toast(created ? strings.shortcutCreated(cardName(account)) : strings.shortcutFailed);
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(text: string): void {
+  byId('toast').textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3_000);
 }
 
 /** "Open at…": the menu turns into the screens of Claude that have a link (1.4.0). */
@@ -1180,6 +1194,17 @@ async function showResult(result: ActionResult): Promise<void> {
   }
 }
 
+/** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
+async function openRequested(): Promise<void> {
+  const request = await api.shortcuts?.takeRequest();
+  // Something is being asked or done here: the launcher came to the front and that goes first.
+  if (!request || document.querySelector('dialog[open]')) return;
+  const index = state.accounts.findIndex((a) => a.id === request.id);
+  const error = index < 0 ? 'gone' : request.error;
+  if (error) return showResult({ state, error });
+  await openAccount(state.accounts[index]!, byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[index]!);
+}
+
 // ---------- Self-update (Phase 5.2, 0.6.2): What's new / Later / Install; nothing is ever forced ----------
 
 const updateDialog = byId<HTMLDialogElement>('update');
@@ -1411,4 +1436,5 @@ setTimeout(() => void api.cardsShown(), 0);
 setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot boundaries
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
-void showWhatsNew();
+api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined));
+void openRequested().catch(() => undefined).then(showWhatsNew);

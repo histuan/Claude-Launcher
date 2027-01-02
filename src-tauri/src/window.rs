@@ -196,7 +196,7 @@ fn show_window_once(app: &AppHandle, window: &WebviewWindow) -> bool {
 
 /// Builds the main window from tauri.conf.json with navigation/popup restrictions, DWM dark titlebar,
 /// and a 5-second fallback that guarantees the window becomes visible even if JavaScript never runs.
-pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
+pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let win_cfg = app
         .config()
         .app
@@ -206,7 +206,7 @@ pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> 
         .ok_or_else(|| tauri::Error::WindowNotFound)?
         .clone();
 
-    let win = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
+    let win = WebviewWindowBuilder::from_config(app, &win_cfg)?
         .on_navigation(is_allowed_navigation)
         .on_new_window(|_url, _features| NewWindowResponse::Deny)
         .build()?;
@@ -214,7 +214,7 @@ pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> 
     dwm::style_titlebar(&win, true, (0x26, 0x26, 0x24), (0xF5, 0xF4, 0xEE));
     app.state::<WindowState>().record_window_created();
 
-    let handle = app.handle().clone();
+    let handle = app.clone();
     let _ = std::thread::Builder::new()
         .name("window-show-fallback".to_string())
         .spawn(move || {

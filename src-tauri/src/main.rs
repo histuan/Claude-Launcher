@@ -8,8 +8,10 @@ mod clipboard;
 mod diagnostics;
 mod dwm;
 mod log;
+mod open_request;
 mod self_check;
 mod settings;
+mod shortcuts;
 mod sign_in;
 mod signed_in;
 mod store;
@@ -51,7 +53,12 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
     app.manage(timings_log);
     app.manage(accounts_state);
 
-    window::create_main_window(app).map_err(|e| e.to_string())?;
+    match open_request::from_args(std::env::args()) {
+        Some(id) => open_request::open_without_window(app.handle(), id),
+        None => {
+            window::create_main_window(app.handle()).map_err(|e| e.to_string())?;
+        }
+    }
     Ok(())
 }
 
@@ -68,12 +75,14 @@ fn main() {
 
     let built = tauri::Builder::default()
         // single-instance MUST be registered first, before reading config or markers.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            window::reveal_existing_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            open_request::second_launch(app, args);
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(updates_state)
         .manage(window::WindowState::new(started))
+        .manage(open_request::OpenRequests::default())
+        .manage(shortcuts::JumpList::default())
         .setup(move |app| {
             // Tauri panics if setup() returns Err inside the Windows Ready handler; handle startup
             // failures here so the user always sees a native error dialog and gets exit code 1.
@@ -96,6 +105,8 @@ fn main() {
             accounts::set_details,
             accounts::set_photo,
             accounts::open_account,
+            open_request::take_open_request,
+            shortcuts::create_shortcut,
             accounts::close_account,
             accounts::remove_account,
             accounts::running_accounts,

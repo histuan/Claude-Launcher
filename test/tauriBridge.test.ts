@@ -98,6 +98,8 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
   await api.settings!.setAtLogin(true);
   await api.settings!.copyEmail('work');
   await api.settings!.openLogFolder();
+  await api.shortcuts!.takeRequest();
+  await api.shortcuts!.create('work');
   await api.cards!.setColor('work', 'blue');
   await api.cards!.setColor('work', null);
   await api.cards!.move('work', 2);
@@ -148,6 +150,8 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     { cmd: 'set_at_login', args: { on: true } },
     { cmd: 'copy_email', args: { id: 'work' } },
     { cmd: 'open_log_folder', args: undefined },
+    { cmd: 'take_open_request', args: undefined },
+    { cmd: 'create_shortcut', args: { id: 'work' } },
     { cmd: 'set_card_color', args: { id: 'work', color: 'blue' } },
     { cmd: 'set_card_color', args: { id: 'work', color: null } },
     { cmd: 'move_card', args: { id: 'work', to: 2 } },

@@ -1,7 +1,7 @@
 // Typed fake window.launcher implementing LauncherApi for Edge/Playwright UI tests.
 // Checked by `npm run typecheck` (`tsc -p ui-tests`) so missing or mismatched methods fail at compile time.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, SignInStatus, SignInTarget, TitleBarColours,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, OpenRequest, SignInStatus, SignInTarget, TitleBarColours,
   UpdateStatus,
 } from '../src/core/api.js';
 import type { Settings } from '../src/core/settings.js';
@@ -14,7 +14,8 @@ export type NextErrorKey =
   | 'install'
   | 'memoriesBegin'
   | 'memoriesOpenClaude'
-  | 'settings';
+  | 'settings'
+  | 'shortcut';
 
 export interface FakeLauncherConfig {
   state: LauncherState;
@@ -23,6 +24,8 @@ export interface FakeLauncherConfig {
   whatsNew: ChangelogEntry[];
   holdWhatsNew?: boolean;
   randomValue?: number;
+  /** Waiting since before the page opened. */
+  openRequest?: OpenRequest;
 }
 
 export interface FakeLauncherCallLog {
@@ -46,6 +49,7 @@ export interface FakeLauncherCallLog {
   openLogFolder: number;
   openAccount: [id: string, at?: OpenAt][];
   move: [id: string, to: number][];
+  shortcuts: string[];
 }
 
 export interface FakeLauncherMock {
@@ -53,6 +57,7 @@ export interface FakeLauncherMock {
   update(status: UpdateStatus): void;
   setState(patch: Partial<LauncherState>): void;
   setRunning(ids: string[]): void;
+  openRequest(request: OpenRequest): void;
   nextError(key: NextErrorKey, error: ActionError | null): void;
   nextCopyDiagnostics(ok: boolean): void;
   resolveStart(error?: ActionError | null): void;
@@ -101,6 +106,8 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
 
   const nextErrors: Partial<Record<NextErrorKey, ActionError | null>> = {};
   let nextDiagnosticsResult: boolean | undefined;
+  let openRequest = config.openRequest ?? null;
+  let openRequestListener: (() => void) | undefined;
 
   const calls: FakeLauncherCallLog = {
     whatsNewSeen: 0,
@@ -123,6 +130,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     openLogFolder: 0,
     openAccount: [],
     move: [],
+    shortcuts: [],
   };
 
   const takeError = (key: NextErrorKey): ActionError | null => {
@@ -245,6 +253,20 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
         return Promise.resolve();
       },
     },
+    shortcuts: {
+      takeRequest: () => {
+        const request = openRequest;
+        openRequest = null;
+        return Promise.resolve(request);
+      },
+      onRequest: (listener) => {
+        openRequestListener = listener;
+      },
+      create: (id) => {
+        calls.shortcuts.push(id);
+        return takeError('shortcut') ? Promise.reject(new Error('refused')) : Promise.resolve();
+      },
+    },
     cards: {
       setColor: (id, color) => {
         state = { ...state, accounts: state.accounts.map((a) => (a.id === id ? { ...a, color: color ?? undefined } : a)) };
@@ -326,6 +348,10 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     setRunning: (ids) => {
       running = [...ids];
     },
+    openRequest: (request) => {
+      openRequest = request;
+      openRequestListener?.();
+    },
     nextError: (key, error) => {
       nextErrors[key] = error;
     },
@@ -363,6 +389,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
   if (!state.settings) { // like the Electron shell
     delete launcher.settings;
     delete launcher.cards;
+    delete launcher.shortcuts;
   }
   window.launcher = launcher;
   window.__mock = mock;

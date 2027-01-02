@@ -1,7 +1,7 @@
 // Typed window.launcher bridge for Tauri 2 (matches LauncherApi in src/core/api.ts).
 // Loaded before app.js in the Tauri web bundle; uses no Node.js built-ins.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, SignInStatus, SignInTarget,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, OpenRequest, SignInStatus, SignInTarget,
   UpdateStatus,
 } from '../core/api.js';
 import type { ClaudeCheck } from '../core/config.js';
@@ -130,6 +130,11 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
     setDetails: (id: string, email: string, realName: string) =>
       invoke<LauncherState>('set_details', { id, email, realName }),
     setPhoto: (id: string, dataUrl: string | null) => invoke<LauncherState>('set_photo', { id, dataUrl }),
+    shortcuts: {
+      takeRequest: () => invoke<OpenRequest | null>('take_open_request'),
+      onRequest: (listener) => listen<unknown>('launcher:open-request', () => listener()),
+      create: (accountId) => invoke<void>('create_shortcut', { id: accountId }),
+    },
     cards: {
       setColor: (id, color) => invoke<LauncherState>('set_card_color', { id, color }),
       move: (id, to) => invoke<LauncherState>('move_card', { id, to }),

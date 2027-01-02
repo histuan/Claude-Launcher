@@ -114,6 +114,7 @@ pub enum ActionError {
     ProfileInUse,
     Disk,
     NotSignedIn,
+    Gone,
     Simulated,
 }
 

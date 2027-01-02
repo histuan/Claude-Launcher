@@ -3,6 +3,8 @@
 use std::path::Path;
 
 pub const APP_NAME: &str = "Multi-Account Launcher for AI";
+/// Same as in src/renderer/strings.ts.
+pub const MAIN_ACCOUNT: &str = "Main";
 pub const CORRUPT_CONFIG_TITLE: &str = "Your cards could not be read";
 pub const STARTUP_FAILED_TITLE: &str = APP_NAME;
 pub const SELF_CHECK_TITLE: &str = APP_NAME;

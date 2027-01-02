@@ -756,6 +756,8 @@ pub fn delete_photo(dir: &Path, id: &str) -> io::Result<()> {
     let Some(name) = photo_file_name(id) else {
         return Ok(());
     };
+    // The copy a desktop shortcut uses (shortcuts.rs); without it Windows shows a plain icon.
+    let _ = fs::remove_file(dir.join(format!("{id}.ico")));
     match fs::remove_file(dir.join(name)) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -1565,17 +1567,36 @@ mod tests {
         let order = |c: &LauncherConfig| -> Vec<String> {
             c.accounts.iter().map(|a| a.id.clone()).collect()
         };
-        assert_eq!(order(&move_account(&cfg, "club", 1)), ["main", "club", "work", "home"]);
-        assert_eq!(order(&move_account(&cfg, "work", 2)), ["main", "home", "work", "club"]);
+        assert_eq!(
+            order(&move_account(&cfg, "club", 1)),
+            ["main", "club", "work", "home"]
+        );
+        assert_eq!(
+            order(&move_account(&cfg, "work", 2)),
+            ["main", "home", "work", "club"]
+        );
         // Never before Main, never past the end, never Main itself.
-        assert_eq!(order(&move_account(&cfg, "home", 0)), ["main", "home", "work", "club"]);
-        assert_eq!(order(&move_account(&cfg, "work", 99)), ["main", "home", "club", "work"]);
+        assert_eq!(
+            order(&move_account(&cfg, "home", 0)),
+            ["main", "home", "work", "club"]
+        );
+        assert_eq!(
+            order(&move_account(&cfg, "work", 99)),
+            ["main", "home", "club", "work"]
+        );
         assert_eq!(move_account(&cfg, "main", 2), cfg);
         assert_eq!(move_account(&cfg, "nobody", 2), cfg);
 
         let colors: Vec<_> = cfg.accounts.iter().map(|a| a.color).collect();
-        assert_eq!(colors, [Some(CardColor::Teal), None, Some(CardColor::Blue), None]);
-        let changed = set_color(&set_color(&cfg, "home", None), "club", Some(CardColor::Purple));
+        assert_eq!(
+            colors,
+            [Some(CardColor::Teal), None, Some(CardColor::Blue), None]
+        );
+        let changed = set_color(
+            &set_color(&cfg, "home", None),
+            "club",
+            Some(CardColor::Purple),
+        );
         let saved = serde_json::to_value(&changed).unwrap();
         assert!(saved["accounts"][2].get("color").is_none());
         assert_eq!(saved["accounts"][3]["color"], "purple");

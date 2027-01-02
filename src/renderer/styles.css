@@ -199,6 +199,16 @@ main {
 }
 .menu button { display: block; width: 100%; padding: 8px 10px; border-radius: 6px; text-align: left; font-size: 14px; }
 
+/* A short notice (1.4.0). Always in the page, so a screen reader speaks it. */
+.toast {
+  position: fixed; bottom: 44px; left: 50%; z-index: 9; max-width: calc(100vw - 32px); margin: 0; padding: 9px 16px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 13px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .35); transform: translate(-50%, 0); pointer-events: none;
+  transition: opacity .18s, transform .18s;
+}
+.toast:empty { opacity: 0; transform: translate(-50%, 8px); transition: none; }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
 /* Rename / remove dialog */
 dialog {
   width: 340px; padding: 20px; border: 1px solid var(--border); border-radius: 14px;
