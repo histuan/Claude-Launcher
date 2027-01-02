@@ -56,10 +56,13 @@ newest release, so **every** later release needs both files.
 The Tauri launcher installs only what was signed with the release key, and only the version the signature names. The key
 is made once:
 
-1. `npx tauri signer generate -w <a folder outside the repository>\launcher.key`, with a password.
-2. The text of `launcher.key.pub` goes to `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. It is public.
-3. `launcher.key` and its password go to the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and to a password manager.
+1. In the repository folder: `npx tauri signer generate -w "<a folder outside the repository>\launcher.key"`. It asks for
+   a password. Type it there, not on the command line, which PowerShell keeps in its history.
+2. The text inside `launcher.key.pub` goes to `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, in one line, with no
+   space or line break at the end (one is enough for every update to be refused). It is public.
+3. On GitHub, Settings → Secrets and variables → Actions gets two secrets: `TAURI_SIGNING_PRIVATE_KEY`, with the text
+   inside `launcher.key` (not its path), and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. The file and the password also go to a password manager.
 
 Losing the key means that installed launchers refuse every later version, and each person has to install by hand. With no
 public key in the build, the launcher does not look for updates.

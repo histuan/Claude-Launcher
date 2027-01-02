@@ -329,6 +329,11 @@ impl AccountsState {
     }
 
     /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
+    /// An account is being opened, closed, removed or signed in.
+    pub fn is_action_busy(&self) -> bool {
+        self.action_busy.load(Ordering::SeqCst) != ACTION_IDLE
+    }
+
     pub fn allow_actions(&self) {
         self.action_busy.store(ACTION_IDLE, Ordering::SeqCst);
     }

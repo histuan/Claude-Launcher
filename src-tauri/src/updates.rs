@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::accounts::AccountsState;
 use crate::api::{ActionError, ChangelogContext};
 use crate::claude::cookies;
 use crate::log::TimingsLog;
@@ -94,6 +95,11 @@ fn can_update(exe: &Path, updater_config: Option<&serde_json::Value>) -> bool {
     key.is_some_and(|k| !k.is_empty()) && exe.with_file_name("uninstall.exe").is_file()
 }
 
+/// Only the test builds of installer.yml, whose server is on the same PC.
+fn allows_http(updater_config: Option<&serde_json::Value>) -> bool {
+    updater_config.is_some_and(|c| c["dangerousInsecureTransportProtocol"] == true)
+}
+
 /// Called once the cards are on screen: the page is listening and the check competes with nothing.
 pub fn start_check(app: &AppHandle) {
     let exe = std::env::current_exe().unwrap_or_default();
@@ -126,22 +132,23 @@ fn percent(received: u64, total: Option<u64>) -> u8 {
 impl UpdateSystem for LiveUpdates {
     fn check(&self) -> Result<Option<String>, Failed> {
         let app = self.app.clone();
+        let https_only = !allows_http(app.config().plugins.0.get("updater"));
         let found = run("check", async {
             self.app
                 .updater_builder()
                 // No limit on the whole download, which may be slow; only on silence.
-                .configure_client(|client| {
+                .configure_client(move |client| {
                     client
+                        .https_only(https_only)
                         .connect_timeout(Duration::from_secs(15))
                         .read_timeout(Duration::from_secs(30))
                 })
                 // Our own restart arguments: by default the new version gets this launch's, `--open` included.
                 .restart_after_install(false)
                 .installer_args(["/R", "/ARGS", "--updated"])
-                .on_before_exit(move || {
-                    crate::before_exit(&app);
-                    app.cleanup_before_exit();
-                })
+                // Not Tauri's own clean-up, which hides the window and lets go of the single instance: when Windows
+                // refuses to open the installer, the launcher goes on and says so.
+                .on_before_exit(move || crate::before_exit(&app))
                 .build()?
                 .check()
                 .await
@@ -192,8 +199,10 @@ impl UpdateSystem for LiveUpdates {
 
     fn install_blocked(&self) -> bool {
         self.busy()
+            // Installing ends the launcher, and a folder being deleted would stay half there.
+            || self.app.state::<AccountsState>().is_action_busy()
             || sign_in::marker::Paths::from_env()
-                .is_some_and(|paths| sign_in::blocks_update(&paths, false))
+                .is_none_or(|paths| sign_in::blocks_update(&paths, false))
     }
 
     fn wait(&self) {
@@ -282,6 +291,7 @@ mod tests {
         assert!(can_update(&exe, Some(&with_key)));
         assert!(!can_update(&exe, Some(&no_key)));
         assert!(!can_update(&exe, None));
+        assert!(!allows_http(Some(&with_key)) && !allows_http(None));
         let _ = fs::remove_dir_all(&dir);
     }
 
