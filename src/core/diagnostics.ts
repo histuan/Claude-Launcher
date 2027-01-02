@@ -76,21 +76,22 @@ function folderPattern(dir: string): RegExp {
 
 const plain = (s: string): string => s.normalize('NFKD').replace(/\p{M}/gu, '');
 
-/** Words of the report itself: of a person called "Claude Doe", only "Doe" is hidden when it stands alone. */
+/** Words of the report itself, never hidden alone: of a person called "Claude Doe", "Doe" and the whole name are. */
 const REPORT_WORDS = /^(claude|windows|launcher|main|accounts?|profiles?|home|users?|data|program|files|log|app|open|check|card)$/i;
 
 /** Names as whole words (letters and digits around them do not count), in any case, with or without the accents. */
 function hideNames(text: string, names: string[]): string {
   // "John Doe" can show up as "John" alone. Two letters is too short for a part: "de", "da".
-  const parts = names.flatMap((n) => n.split(/[^\p{L}\p{M}\p{N}]+/u)).filter((p) => p.length >= 3 && !REPORT_WORDS.test(p));
-  const words = [...new Set([...names, ...parts].flatMap((n) => [n, plain(n)]))]
-    .filter((n) => n.length >= 2)
+  const whole = names.map(plain).filter((n) => n.length >= 2);
+  const parts = whole.flatMap((n) => n.split(/[^\p{L}\p{N}]+/u)).filter((p) => p.length >= 3);
+  const words = [...new Set([...whole, ...parts])]
+    .filter((w) => !REPORT_WORDS.test(w))
     .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp);
+    .map((w) => [...w].map((c) => `${escapeRegExp(c)}\\p{M}*`).join(''));
   if (words.length === 0) return text;
   // What is already a placeholder is matched first and stays: a person can be called "Name".
-  const pattern = new RegExp(`<e-mail>|%(?:LOCALAPPDATA|APPDATA|USERPROFILE)%|(?<![\\p{L}\\p{M}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'giu');
-  return text.replace(pattern, (found) => (/^[<%]/.test(found) ? found : '<name>'));
+  const pattern = new RegExp(`(<e-mail>|%(?:LOCALAPPDATA|APPDATA|USERPROFILE)%)|(?<![\\p{L}\\p{M}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'giu');
+  return text.normalize('NFD').replace(pattern, (_, placeholder?: string) => placeholder ?? '<name>').normalize('NFC');
 }
 
 /**
@@ -100,12 +101,12 @@ function hideNames(text: string, names: string[]): string {
 export function redact(text: string, env: DiagnosticsInput['env'], personal: DiagnosticsInput['personal']): string {
   let out = text.normalize('NFC');
   const folders = (['LOCALAPPDATA', 'APPDATA', 'USERPROFILE'] as const)
-    .map((name) => ({ name, dir: env[name]?.trim() ?? '' }))
+    .map((name) => ({ name, dir: env[name]?.trim().normalize('NFC') ?? '' }))
     .filter((f) => f.dir.length > 3) // never a bare drive such as "C:\"
     .sort((a, b) => b.dir.length - a.dir.length);
   for (const { name, dir } of folders) out = out.replace(folderPattern(dir), `%${name}%`);
   out = out.replace(EMAIL, '<e-mail>');
-  const names = [...personal, env.USERNAME].map((p) => (p ?? '').trim().normalize('NFC')).filter((p) => !p.includes('@'));
+  const names = [...personal, env.USERNAME].map((p) => (p ?? '').replace(EMAIL, ' ').trim());
   return hideNames(out, names).replace(LONG_VALUE, '<value>');
 }
 
