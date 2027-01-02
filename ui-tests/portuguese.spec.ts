@@ -50,6 +50,17 @@ test.describe('Portuguese', () => {
     await expectShot(page, 'pt-memories-720x480');
   });
 
+  for (const width of [720, 900]) {
+    test(`the tour offer and the links of the corner stay apart at ${width}`, async ({ page }) => {
+      await mountLauncher(page, { ...portuguese({ viewport: { width, height: 480 } }), offerTour: true });
+      await expect(page.locator('#tour-offer')).toBeVisible();
+      await mock.update(page, { phase: 'available', version: '1.12.10' });
+      await page.click('#update-later');
+      const [offer, links] = await page.evaluate(() => ['#tour-offer', '#update-link'].map((s) => document.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect));
+      expect(offer!.right).toBeLessThan(links!.left);
+    });
+  }
+
   test('another language is drawn at once, back in the settings', async ({ page }) => {
     await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
     await page.click('#settings-open');

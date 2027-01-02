@@ -122,10 +122,10 @@ export const portuguese: Strings = {
     tourButton: 'Começar',
   },
   tour: {
-    offerNew: 'Primeira vez aqui? Veja onde fica cada coisa.',
-    offerUpdated: 'Novidade: um tour de um minuto por tudo.',
+    offerNew: 'Primeira vez aqui?',
+    offerUpdated: 'Agora tem um tour.',
     offerLabel: 'Tour',
-    start: 'Me mostre',
+    start: 'Fazer o tour',
     refuse: 'Agora não',
     later: 'O tour fica em Configurações → Ajuda',
     skip: 'Pular',
