@@ -128,7 +128,10 @@ export async function expectShot(page: Page, name: string): Promise<void> {
 }
 
 export async function openCardMenu(page: Page, cardIndex: number): Promise<void> {
-  await page.locator('.card-menu').nth(cardIndex).click();
+  const button = page.locator('.card-menu').nth(cardIndex);
+  await button.scrollIntoViewIfNeeded();
+  await waitFontsAndFrame(page); // a menu closes when the cards scroll
+  await button.click();
   await expect(page.locator('#menu')).toBeVisible();
 }
 

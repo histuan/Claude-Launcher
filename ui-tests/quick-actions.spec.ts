@@ -43,7 +43,7 @@ test.describe('Quick actions', () => {
   test('keys 1 to 9 open the cards, but not while typing, in a menu, in a dialog or in Settings', async ({ page }) => {
     await mountLauncher(page, withSettings);
     const opened = async () => (await mock.getCalls(page)).openAccount;
-    await expect(page.locator('.card-open').nth(1)).toHaveAttribute('title', 'Press 2 to open');
+    await expect(page.locator('.card-open').nth(1)).toHaveAttribute('title', 'Press 2 to open\nDrag, or Alt + arrows, to move');
 
     await page.click('#name-wrap .name');
     await page.keyboard.type('R2');
