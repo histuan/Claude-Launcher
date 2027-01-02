@@ -532,12 +532,15 @@ function memoriesItem(target: Account, owner: HTMLElement): HTMLButtonElement {
     const why = isSignedOut(target) ? strings.menu.memoriesSignedOut : strings.menu.memoriesNoSource;
     return menuItem(strings.menu.receiveMemories, null, { title: why });
   }
+  const pick = (of: 'memories' | 'instructions'): HTMLButtonElement[] => sources.map((source) => menuItem(
+    source.email && !state.settings?.privacy ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
+    () => void receiveMemories(source, target, of),
+  ));
   return menuItem(strings.menu.receiveMemories, () => {
-    const items = sources.map((source) => menuItem(
-      source.email && !state.settings?.privacy ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
-      () => void receiveMemories(source, target),
-    ));
-    showMenu(owner, items, strings.menu.memoriesFrom);
+    // Only the Tauri version opens Claude on the page that has the instructions.
+    const more = api.memories.exported ? [menuItem(strings.menu.instructionsInstead,
+      () => showMenu(owner, pick('instructions'), strings.menu.instructionsFrom), { class: 'menu-last' })] : [];
+    showMenu(owner, [...pick('memories'), ...more], strings.menu.memoriesFrom);
   });
 }
 
@@ -800,7 +803,6 @@ const memoriesFiles = byId('memories-files');
 const memoriesTotal = byId('memories-total');
 const memoriesPart = byId('memories-part');
 const memoriesTip = byId('memories-tip');
-memoriesText.placeholder = strings.memories.copy.placeholder;
 byId('memories-cancel').textContent = strings.cancel;
 memoriesOpen.textContent = strings.memories.openClaude;
 memoriesSplit.textContent = strings.memories.import.splitSmaller;
@@ -809,6 +811,10 @@ const memoriesFileInput = byId<HTMLInputElement>('memories-file-input');
 memoriesFile.textContent = strings.memories.copy.chooseFile;
 /** Set while a transfer runs: what Next / Done / Cancel do. */
 let memoriesStep: 'copy' | 'import' | null = null;
+/** What goes from one account to the other. Instructions are pasted text: no .zip, no list of files. */
+let receiving: 'memories' | 'instructions' = 'memories';
+/** Grows with each step 1 and when it ends: what was still being read for an earlier one is dropped. */
+let copyRun = 0;
 /** The files of the exported .zip while step 1 shows their checklist (null = pasted text or a .txt / .md file). */
 let zipFiles: MemoryFile[] | null = null;
 const checkedPaths = new Set<string>();
@@ -822,22 +828,24 @@ let importTarget: Account | null = null;
 const characters = (n: number): string => n.toLocaleString(LOCALE);
 
 function copyTip(): string {
+  if (receiving === 'instructions') return '';
   return zipFiles
     ? strings.memories.copy.fromZip(zipFiles.length, zipFiles.some((f) => !checkedByDefault(f.path)))
     : strings.memories.copy.tip;
 }
 
-async function receiveMemories(source: Account, target: Account): Promise<void> {
+async function receiveMemories(source: Account, target: Account, of: typeof receiving): Promise<void> {
   const refused = await api.memories.begin(source.id, target.id);
   if (refused) return showResult({ state, error: refused });
   const ok = await ask({
-    title: strings.memories.warning.title,
-    body: strings.memories.warning.body(cardName(source), cardName(target)),
+    title: strings[of].warning.title,
+    body: strings[of].warning.body(cardName(source), cardName(target)),
     confirm: strings.memories.warning.proceed,
     cancelDanger: true,
   });
   if (ok === null) return api.memories.cancel();
   await api.memories.proceed();
+  receiving = of;
   showCopyStep(source, target);
 }
 
@@ -851,26 +859,42 @@ function showSteps(title: string, body: string, steps: readonly string[]): void 
 function showCopyStep(source: Account, target: Account): void {
   memoriesStep = 'copy';
   const text = strings.memories.copy;
-  showSteps(text.title(cardName(source)), text.body(cardName(source)), text.steps);
+  showSteps(text.title(cardName(source)), text.body(cardName(source)), strings[receiving].copy.steps);
   memoriesText.hidden = false;
-  memoriesFile.hidden = false;
+  memoriesText.placeholder = strings[receiving].copy.placeholder;
+  memoriesFile.hidden = receiving === 'instructions';
   memoriesOpen.hidden = false;
   memoriesCopy.hidden = true;
   memoriesSplit.hidden = true;
   memoriesPart.textContent = '';
-  memoriesTip.textContent = text.tip;
+  memoriesTip.textContent = copyTip();
   memoriesNext.textContent = text.next;
   memoriesNext.onclick = () => void useMemories(target);
   if (!memoriesDialog.open) openModal(memoriesDialog);
   memoriesOpen.focus();
+  copyRun += 1;
+  if (api.memories.exported && receiving === 'memories') void takeExport(copyRun);
+}
+
+/** The export that reaches Downloads comes in by itself, unless there is already something in the box. */
+async function takeExport(run: number): Promise<void> {
+  const free = (): boolean => run === copyRun && !zipFiles && memoriesText.value === '';
+  if (free()) {
+    const bytes = await api.memories.exported!().catch(() => null); // Downloads can be on a drive that is off
+    const result = bytes?.byteLength ? await readMemoryZip(new Uint8Array(bytes)) : null;
+    if (result && 'files' in result && free()) useZip(result.files);
+  }
+  if (run === copyRun) setTimeout(() => void takeExport(run), 1500);
 }
 
 function showImportStep(target: Account): void {
   memoriesStep = 'import';
+  copyRun += 1;
   const text = strings.memories.import;
   const name = cardName(target);
   const many = partCount > 1;
-  showSteps(text.title(name), many ? text.partsBody(name, partCount, characters(importLimit)) : text.body(name), text.steps);
+  const own = strings[receiving].import;
+  showSteps(own.title(name), many ? text.partsBody(name, partCount, characters(importLimit)) : own.body(name), own.steps);
   memoriesText.hidden = true;
   memoriesFile.hidden = true;
   memoriesFiles.hidden = true;
@@ -968,7 +992,7 @@ memoriesCopy.addEventListener('click', () => {
   void api.memories.copyPart(partIndex).then(() => {
     memoriesTip.textContent = partCount > 1
       ? strings.memories.import.partCopied(partIndex + 1, partCount)
-      : strings.memories.import.copied;
+      : strings[receiving].import.copied;
   });
 });
 
@@ -1035,6 +1059,11 @@ function renderChecklist(): void {
   memoriesError.textContent = 'error' in split && split.error === 'fileTooLong' ? tooLongFile(split.path) : '';
 }
 
+function tooLongText(text: string): string {
+  const chars = characters(text.trim().length);
+  return receiving === 'instructions' ? strings.instructions.tooLong(chars) : strings.memories.pastedTooLong(chars);
+}
+
 function tooLongFile(path: string): string {
   const file = zipFiles?.find((f) => f.path === path);
   return strings.memories.fileTooLong(path, characters(file ? memorySection(file).length : 0));
@@ -1060,8 +1089,8 @@ async function useMemories(target: Account): Promise<void> {
     const checked = checkMemoryText(memoriesText.value);
     if ('error' in checked) {
       memoriesError.textContent = checked.error === 'tooLong'
-        ? strings.memories.pastedTooLong(characters(memoriesText.value.trim().length))
-        : strings.memories.errors.empty;
+        ? tooLongText(memoriesText.value)
+        : receiving === 'instructions' ? strings.instructions.empty : strings.memories.errors.empty;
       memoriesText.focus();
       return;
     }
@@ -1088,6 +1117,7 @@ async function useMemories(target: Account): Promise<void> {
 async function closeMemories(done = false): Promise<void> {
   if (memoriesStep === null) return;
   memoriesStep = null;
+  copyRun += 1;
   memoriesText.value = '';
   leaveZip();
   importFiles = null;
@@ -1107,6 +1137,7 @@ memoriesDialog.addEventListener('close', () => void closeMemories()); // Esc
 // extracted to disk and nothing is logged. A drop anywhere else does nothing (Electron would otherwise open the
 // file in the window).
 async function loadMemoryFile(file: File): Promise<void> {
+  const run = copyRun;
   memoriesError.textContent = '';
   if (/\.zip$/i.test(file.name)) {
     if (file.size > MAX_ZIP_FILE_BYTES) {
@@ -1115,7 +1146,7 @@ async function loadMemoryFile(file: File): Promise<void> {
     }
     memoriesTip.textContent = strings.memories.copy.reading;
     const result = await readMemoryZip(new Uint8Array(await file.arrayBuffer()));
-    if (memoriesStep !== 'copy') return; // cancelled meanwhile
+    if (run !== copyRun) return; // cancelled meanwhile, maybe already receiving from another account
     if ('error' in result) {
       memoriesTip.textContent = zipFiles ? memoriesTip.textContent : strings.memories.copy.tip;
       memoriesError.textContent = strings.memories.zipErrors[result.error];
@@ -1128,8 +1159,10 @@ async function loadMemoryFile(file: File): Promise<void> {
       memoriesError.textContent = strings.memories.pastedTooLong(strings.memories.moreThan(characters(MAX_MEMORY_CHARS)));
       return;
     }
+    const text = await file.text();
+    if (run !== copyRun) return;
     leaveZip();
-    memoriesText.value = await file.text();
+    memoriesText.value = text;
     memoriesTip.textContent = strings.memories.copy.tip;
     const length = memoriesText.value.trim().length;
     if (length > MAX_MEMORY_CHARS) memoriesError.textContent = strings.memories.pastedTooLong(characters(length));
@@ -1149,13 +1182,13 @@ document.addEventListener('dragover', (e) => {
   if (dragged && e.dataTransfer && !byId('cards').contains(e.target as Node)) e.dataTransfer.dropEffect = 'none';
 });
 document.addEventListener('drop', (e) => e.preventDefault());
-memoriesText.addEventListener('dragenter', () => memoriesText.classList.add('drop'));
+memoriesText.addEventListener('dragenter', () => { if (receiving === 'memories') memoriesText.classList.add('drop'); });
 memoriesText.addEventListener('dragleave', () => memoriesText.classList.remove('drop'));
 memoriesText.addEventListener('drop', (e) => {
   e.preventDefault();
   memoriesText.classList.remove('drop');
   const file = e.dataTransfer?.files[0];
-  if (file) void loadMemoryFile(file);
+  if (file && receiving === 'memories') void loadMemoryFile(file);
 });
 
 // ---------- Sign-in (WINDOWS.md §4): the main process runs the flow, the window shows its progress ----------

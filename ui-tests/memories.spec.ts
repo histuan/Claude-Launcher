@@ -67,6 +67,84 @@ test.describe('Receive memories assistant', () => {
     await expectShot(page, '19-mem-step2-copied');
   });
 
+  test('the exported .zip comes in by itself from Downloads, and never over something in the box', async ({ page }) => {
+    await mountLauncher(page);
+    await page.evaluate((base64) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer;
+      const looks = { n: 0 };
+      const late: { arrive?: () => void } = {};
+      Object.assign(window, { looks, late });
+      window.launcher.memories.exported = () => new Promise((done) => {
+        looks.n += 1;
+        if (looks.n === 2) done(bytes);
+        else if (looks.n === 4) late.arrive = () => done(bytes); // a slow drive
+        else done(new ArrayBuffer(0));
+      });
+    }, SAMPLE_MEMORY_ZIP_BASE64);
+    const looks = () => page.evaluate(() => (window as unknown as { looks: { n: number } }).looks.n);
+    const arrive = () => page.evaluate(() => (window as unknown as { late: { arrive: () => void } }).late.arrive());
+    const begin = async (): Promise<void> => {
+      await openCardMenu(page, 1);
+      await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
+      await page.locator('#menu button').first().click();
+      await page.locator('#dialog-confirm').click();
+    };
+    await begin();
+    await page.locator('#memories-text').fill('pasted');
+    await page.waitForTimeout(3_500);
+    expect(await looks(), 'only the first look, that learns what is already there').toBe(1);
+    await page.locator('#memories-text').fill('');
+    await expect(page.locator('#memories-total')).toContainText('4 of 5 files');
+    await page.waitForTimeout(3_500);
+    expect(await looks(), 'nothing else is read once the list is there').toBe(2);
+    await page.locator('#memories-cancel').click();
+    await page.waitForTimeout(2_000);
+    expect(await looks()).toBe(2);
+    // An answer that was on its way when the copy was cancelled is not for the next one.
+    await begin();
+    await expect.poll(looks).toBe(4);
+    await page.locator('#memories-cancel').click();
+    await begin();
+    await arrive();
+    await page.waitForTimeout(300);
+    await expect(page.locator('#memories-text')).toHaveValue('');
+    await expect(page.locator('#memories-files')).toBeHidden();
+  });
+
+  test('instructions: pasted text, the same two steps, and nothing about a .zip', async ({ page }) => {
+    await mountLauncher(page);
+    const looks = await page.evaluateHandle(() => {
+      const count = { n: 0 };
+      window.launcher.memories.exported = () => { count.n += 1; return Promise.resolve(new ArrayBuffer(0)); };
+      return count;
+    });
+    await openCardMenu(page, 1);
+    await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
+    await expectShot(page, 'instructions-menu');
+    await page.locator('#menu button', { hasText: 'Instructions instead…' }).click();
+    await expect(page.locator('#menu .menu-title')).toHaveText('Receive instructions from');
+    await expect(page.locator('#menu button').first()).toBeFocused();
+    await page.locator('#menu button').first().click();
+    await expect(page.locator('#dialog-title')).toHaveText('Receive instructions?');
+    await expectShot(page, 'instructions-warning');
+    await page.locator('#dialog-confirm').click();
+    await expect(page.locator('#memories-file')).toBeHidden();
+    await expectShot(page, 'instructions-step1');
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-error')).toHaveText('Paste the instructions first.');
+    await page.locator('#memories-text').fill('Answer in short sentences.');
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-title')).toContainText('Step 2 of 2 · Paste into');
+    await expect(page.locator('#memories-split')).toBeHidden();
+    await expectShot(page, 'instructions-step2');
+    await page.locator('#memories-copy').click();
+    await expect(page.locator('#memories-tip')).toHaveText('The instructions are on the clipboard again.');
+    expect((await mock.getCalls(page)).memoriesUseParts).toEqual([['Answer in short sentences.']]);
+    expect(await looks.evaluate((count) => count.n), 'Downloads is not read').toBe(0);
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories')).toBeHidden();
+  });
+
   test('multi-part zip import and Split into smaller parts', async ({ page }) => {
     await mountLauncher(page);
 

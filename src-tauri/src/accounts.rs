@@ -1079,6 +1079,7 @@ pub enum OpenAt {
     Code,
     Cowork,
     Usage,
+    Memory,
 }
 
 impl OpenAt {
@@ -1088,6 +1089,7 @@ impl OpenAt {
             Self::Code => "claude://code/new",
             Self::Cowork => "claude://cowork/new",
             Self::Usage => "claude://claude.ai/settings/usage",
+            Self::Memory => "claude://claude.ai/customize/memory",
         }
     }
 }
@@ -1318,11 +1320,11 @@ pub fn asks_first(app: &AppHandle, id: &str) -> bool {
 }
 
 /// Opens the account's Claude and leaves the launcher open, so the next one must work too.
-pub fn open_and_stay(app: &AppHandle, id: &str) -> Option<ActionError> {
+pub fn open_and_stay(app: &AppHandle, id: &str, at: Option<OpenAt>) -> Option<ActionError> {
     if app.state::<ConfigStore>().current().find(id).is_none() {
         return Some(ActionError::Gone);
     }
-    let outcome = run_open_account(app, id, None);
+    let outcome = run_open_account(app, id, at);
     if outcome.should_exit {
         app.state::<AccountsState>().allow_actions();
     }

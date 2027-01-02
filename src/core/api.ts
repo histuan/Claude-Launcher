@@ -139,6 +139,8 @@ export interface LauncherApi {
     proceed(): Promise<void>;
     /** Opens the Claude account for the current step (source in step 1, target in step 2). */
     openClaude(): Promise<ActionError | null>;
+    /** Step 1: the .zip exported since the last call, from Downloads. Empty = not there yet. */
+    exported?(): Promise<ArrayBuffer>;
     /** The text in parts of whole files, each under the limit: part 1 goes on the clipboard, enters step 2. */
     useParts(parts: string[]): Promise<void>;
     /** Replaces the parts during step 2 (e.g. split smaller) and puts the new part 1 on the clipboard. */

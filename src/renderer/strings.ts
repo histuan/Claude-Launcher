@@ -101,6 +101,9 @@ const english = {
     receiveMemories: 'Receive memories from…',
     /** Title above the list of source accounts. */
     memoriesFrom: 'Receive memories from',
+    /** Last line of that list: the same list, for the instructions. */
+    instructionsInstead: 'Instructions instead…',
+    instructionsFrom: 'Receive instructions from',
     /** Tooltips of the greyed "Receive memories from…". */
     memoriesSignedOut: 'Sign in to this account first',
     memoriesNoSource: 'No other signed-in account to copy from',
@@ -421,9 +424,9 @@ const english = {
       title: (source: string) => `Step 1 of 2 · Copy from “${source}”`,
       body: (source: string) => `Open “${source}” in Claude when you're ready, then:`,
       steps: [
-        'Settings → Memory',
-        'Export memory → Export (a .zip of your memory files downloads)',
-        'Drop the .zip below, or choose it with “Choose a file…”, then check the files to bring',
+        'Settings → Your Claude → Memory (“Open Claude” goes there)',
+        'Export memory → Export, and save the .zip in Downloads',
+        'It comes in here by itself: check the files to bring. Saved somewhere else? Drop the .zip below',
       ],
       opening: 'Opening Claude…',
       placeholder: 'Drop the exported .zip here, or paste the memories (a .txt or .md file works too)',
@@ -445,9 +448,9 @@ const english = {
       title: (target: string) => `Step 2 of 2 · Import into “${target}”`,
       body: (target: string) => `The memories are on the clipboard. Open “${target}” in Claude when you're ready, then:`,
       steps: [
-        'Settings → Memory → Import memory from other AI providers → Start import',
-        'Claude shows a prompt for the other provider: you already have the memories, so paste them (Ctrl+V)',
-        'Confirm',
+        'Settings → Your Claude → Memory → Import (“Open Claude” goes straight to the page)',
+        'Skip the prompt for the other provider: paste the memories (Ctrl+V), then Add to memory',
+        'Read the new entries there and delete the repeated ones',
       ],
       /** Over the limit: whole files in parts, one Start import each. */
       partsBody: (target: string, parts: number, limit: string) => `The memories are in ${parts} parts `
@@ -490,6 +493,36 @@ const english = {
       unsupported: 'This .zip uses a format the launcher cannot read (encrypted or Zip64). Paste the memories instead.',
     } satisfies Record<MemoryZipError, string>,
     fileType: 'Use the exported .zip, or a .txt or .md file.',
+  },
+  /** The same steps for the instructions Claude follows in every chat. Plain text: nothing to export. */
+  instructions: {
+    warning: {
+      title: 'Receive instructions?',
+      body: (source: string, target: string) => `You will copy the instructions of “${source}”, the ones Claude follows in every `
+        + `chat, and paste them into “${target}”.\n\n`
+        + `• Each account has one box of instructions. You choose there: after the ones “${target}” already has, or in their place.\n`
+        + '• For work accounts, check your organization\'s rules before moving instructions between accounts.',
+    },
+    copy: {
+      steps: [
+        'Settings → Your Claude → Instructions (“Open Claude” goes there)',
+        'Click in the box, select everything (Ctrl+A) and copy (Ctrl+C)',
+        'Paste it below (Ctrl+V)',
+      ],
+      placeholder: 'Paste the instructions here',
+    },
+    import: {
+      title: (target: string) => `Step 2 of 2 · Paste into “${target}”`,
+      body: (target: string) => `The instructions are on the clipboard. Open “${target}” in Claude when you're ready, then:`,
+      steps: [
+        'Settings → Your Claude → Instructions (“Open Claude” goes there)',
+        'Paste (Ctrl+V) after what is already there, or select everything first (Ctrl+A) to replace it',
+        'Save, if Claude shows a button for it',
+      ],
+      copied: 'The instructions are on the clipboard again.',
+    },
+    empty: 'Paste the instructions first.',
+    tooLong: (chars: string) => `This text has ${chars} characters, over the limit of ${MEMORY_LIMIT}. Nothing was cut: shorten it.`,
   },
   /** Self-update (Phase 5.2, 0.6.2): asked once per start; nothing is ever forced. */
   update: {

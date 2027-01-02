@@ -105,6 +105,17 @@ test('more than the maximum number of entries is refused', async () => {
   assert.deepEqual(await readMemoryZip(zip(many)), { error: 'tooManyEntries' });
 });
 
+test('entries that all point at the same bytes are refused', async () => {
+  const names = ['a.md', 'b.md', 'c.md'];
+  const bytes = zip(names.map((name, i) => ({ name, data: i === 0 ? 'x'.repeat(1000) : '', stored: true })));
+  const view = new DataView(bytes.buffer);
+  const first = view.getUint32(bytes.length - 6, true);
+  for (let p = first; p < bytes.length - 22; p += 50) { // 46 + a name of 4
+    for (const field of [20, 24, 42]) view.setUint32(p + field, view.getUint32(first + field, true), true);
+  }
+  assert.deepEqual(await readMemoryZip(bytes), { error: 'broken' });
+});
+
 test('broken zips', async () => {
   const good = zip([{ name: 'a.md', data: 'hello hello hello hello' }]);
   assert.deepEqual(await readMemoryZip(new Uint8Array([1, 2, 3, 4])), { error: 'broken' });

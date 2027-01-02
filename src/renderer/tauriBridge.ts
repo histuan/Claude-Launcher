@@ -173,6 +173,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
         invoke<ActionError | null>('memories_begin', { sourceId, targetId }),
       proceed: () => invoke<void>('memories_proceed'),
       openClaude: () => invoke<ActionError | null>('memories_open_claude'),
+      exported: () => invoke<ArrayBuffer>('memories_exported'),
       useParts: (parts: string[]) => invoke<void>('memories_use_parts', { parts }),
       replaceParts: (parts: string[]) => invoke<void>('memories_replace_parts', { parts }),
       copyPart: (index: number) => invoke<void>('memories_copy_part', { index }),

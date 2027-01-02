@@ -81,6 +81,8 @@ export const portuguese: Strings = {
     closeOff: 'Esta conta não está aberta',
     receiveMemories: 'Receber memórias de…',
     memoriesFrom: 'Receber memórias de',
+    instructionsInstead: 'Instruções em vez disso…',
+    instructionsFrom: 'Receber instruções de',
     memoriesSignedOut: 'Entre nesta conta primeiro',
     memoriesNoSource: 'Nenhuma outra conta conectada para copiar',
   },
@@ -378,9 +380,9 @@ export const portuguese: Strings = {
       title: (source) => `Passo 1 de 2 · Copiar de “${source}”`,
       body: (source) => `Abra “${source}” no Claude quando quiser e depois:`,
       steps: [
-        'Settings → Memory (Configurações → Memória)',
-        'Export memory → Export (baixa um .zip com seus arquivos de memória)',
-        'Solte o .zip aqui embaixo, ou use “Escolher um arquivo…”, e marque os arquivos que quer levar',
+        'Configurações → Seu Claude → Memória (“Abrir o Claude” leva lá)',
+        'Exporte a memória e salve o .zip em Downloads',
+        'Ele entra aqui sozinho: marque os arquivos que quer levar. Salvou em outro lugar? Solte o .zip aqui embaixo',
       ],
       opening: 'Abrindo o Claude…',
       placeholder: 'Solte aqui o .zip exportado, ou cole as memórias (um arquivo .txt ou .md também serve)',
@@ -399,9 +401,9 @@ export const portuguese: Strings = {
       title: (target) => `Passo 2 de 2 · Importar em “${target}”`,
       body: (target) => `As memórias estão na área de transferência. Abra “${target}” no Claude quando quiser e depois:`,
       steps: [
-        'Settings → Memory → Import memory from other AI providers → Start import',
-        'O Claude mostra um texto para o outro provedor: você já tem as memórias, então cole (Ctrl+V)',
-        'Confirme',
+        'Configurações → Seu Claude → Memória → Importar (“Abrir o Claude” leva à página)',
+        'Pule o texto para o outro provedor: cole as memórias (Ctrl+V) e confirme',
+        'Leia as entradas novas lá e apague as repetidas',
       ],
       partsBody: (target, parts, limit) => `As memórias estão em ${parts} partes (arquivos inteiros, cada uma com menos de ${limit} `
         + `caracteres). Abra “${target}” no Claude e importe uma de cada vez:`,
@@ -439,6 +441,35 @@ export const portuguese: Strings = {
       unsupported: 'Este .zip usa um formato que o launcher não consegue ler (criptografado ou Zip64). Cole as memórias no lugar dele.',
     },
     fileType: 'Use o .zip exportado, ou um arquivo .txt ou .md.',
+  },
+  instructions: {
+    warning: {
+      title: 'Receber instruções?',
+      body: (source, target) => `Você vai copiar as instruções de “${source}”, as que o Claude segue em todas as conversas, `
+        + `e colar em “${target}”.\n\n`
+        + `• Cada conta tem uma caixa só de instruções. Você escolhe lá: depois das que “${target}” já tem, ou no lugar delas.\n`
+        + '• Em contas de trabalho, confira as regras da sua organização antes de levar instruções de uma conta para outra.',
+    },
+    copy: {
+      steps: [
+        'Configurações → Seu Claude → Instruções (“Abrir o Claude” leva lá)',
+        'Clique na caixa, selecione tudo (Ctrl+A) e copie (Ctrl+C)',
+        'Cole aqui embaixo (Ctrl+V)',
+      ],
+      placeholder: 'Cole as instruções aqui',
+    },
+    import: {
+      title: (target) => `Passo 2 de 2 · Colar em “${target}”`,
+      body: (target) => `As instruções estão na área de transferência. Abra “${target}” no Claude quando quiser e depois:`,
+      steps: [
+        'Configurações → Seu Claude → Instruções (“Abrir o Claude” leva lá)',
+        'Cole (Ctrl+V) depois do que já está lá, ou selecione tudo antes (Ctrl+A) para substituir',
+        'Salve, se o Claude mostrar um botão para isso',
+      ],
+      copied: 'As instruções estão de novo na área de transferência.',
+    },
+    empty: 'Cole as instruções primeiro.',
+    tooLong: (chars) => `Este texto tem ${chars} caracteres, acima do limite de ${MEMORY_LIMIT}. Nada foi cortado: encurte o texto.`,
   },
   update: {
     title: (version) => `A versão ${version} está disponível. Instalar agora?`,

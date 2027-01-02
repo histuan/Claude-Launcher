@@ -47,13 +47,22 @@ test.describe('Portuguese', () => {
     await page.keyboard.press('Escape');
     await openCardMenu(page, 0);
     await page.getByRole('menuitem', { name: 'Receber memórias de…' }).click();
-    await page.locator('#menu [role=menuitem]').last().click();
+    await page.locator('#menu [role=menuitem]').first().click();
     await page.click('#dialog-confirm');
     await dropMemoryZip(page, SAMPLE_MEMORY_ZIP_BASE64);
     expect(await cutOff(page)).toEqual([]);
     await expectShot(page, 'pt-memories-720x480');
     await page.locator('#memories-file-input, #memories input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(400_000, 'a') });
     await expect(page.locator('#memories-error')).toContainText(/^Este texto tem mais de [\d.]+ caracteres/);
+    await page.click('#memories-cancel');
+    await page.evaluate(() => { window.launcher.memories.exported = () => Promise.resolve(new ArrayBuffer(0)); });
+    await openCardMenu(page, 0);
+    await page.getByRole('menuitem', { name: 'Receber memórias de…' }).click();
+    await page.getByRole('menuitem', { name: 'Instruções em vez disso…' }).click();
+    await page.locator('#menu [role=menuitem]').first().click();
+    await page.click('#dialog-confirm');
+    expect(await cutOff(page)).toEqual([]);
+    await expectShot(page, 'pt-instructions-720x480');
   });
 
   test('without a name the greeting stands alone, and it can still be written', async ({ page }) => {
