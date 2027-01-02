@@ -577,7 +577,6 @@ fn is_windows_device(id: &str) -> bool {
 
 /// New account with its own profile folder. `folder_taken` skips ids whose folder is already on the disk.
 /// None for an empty name.
-#[cfg_attr(not(test), allow(dead_code))] // Called by the sign-in of step 7.
 pub fn add_account(
     cfg: &LauncherConfig,
     label: &str,

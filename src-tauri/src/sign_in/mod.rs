@@ -1,10 +1,12 @@
-// The folder work of a sign-in: set the Main profile aside, put the new session in its card, bring the Main profile
-// back, and recover from an interruption at any point (docs/WINDOWS.md §4). Closing, opening and watching Claude during a
-// sign-in come in step 7 of #83.
+// Sign-in by snapshot (docs/WINDOWS.md §4): folder operations, startup recovery, the live flow
+// state machine (`flow.rs`) and Tauri commands.
 //
 // Above everything else: the Main profile is never deleted and there is always exactly one copy of it. It only ever
 // moves by rename, and the folder in its place is deleted only while the Main profile is known to be set aside.
 mod disk;
+pub mod flow;
+#[cfg(test)]
+mod flow_tests;
 pub mod marker;
 #[cfg(test)]
 mod recovery_tests;
@@ -14,18 +16,56 @@ mod test_world;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::api::{Account, ActionError, MarkerAccount, SignInStatus};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::accounts::{self, AccountsState};
+use crate::api::{Account, ActionError, ActionResult, MarkerAccount, SignInStatus, SignInTarget};
 use crate::claude;
-use crate::claude::profile::{validate_main_path, MainProfileGuardError, STASH_SUFFIX};
+use crate::claude::cookies::claude_version;
+use crate::claude::profile::{
+    resolve_default_profile_live, validate_main_path, MainProfileGuardError, STASH_SUFFIX,
+};
+use crate::claude::ClaudeLookup;
 use crate::log::TimingsLog;
 use crate::store::{self, ConfigStore};
 use crate::text;
 use crate::window;
 
 use disk::{exists, real_dir_exists, Disk};
+use flow::{DefaultWindows, FlowSystem, FlowTimings, SignInFlow};
 use marker::{Marker, MarkerRead, Paths, State};
+
+/// Master switch keeping sign-in off for the user during step 7A.
+/// Step 7B flips this to `true` together with window-close guards (F15 T2/T6) and update refusal (T15).
+pub const SIGN_IN_ENABLED: bool = false;
+
+fn sign_in_enabled() -> bool {
+    std::hint::black_box(SIGN_IN_ENABLED)
+}
+
+/// Set while the live Tauri app has a sign-in starting or active in memory (even before the marker
+/// hits disk). Never touched by unit tests calling `refuses(&paths, ...)` directly.
+static ACTIVE_LIVE_FLOW: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryChoice {
+    Restore,
+    Continue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartupOutcome {
+    /// Nothing left to show or resume.
+    Done,
+    /// Show this warning notice to the person.
+    Notice(Notice),
+    /// Resume this verified signing-in marker (Main profile is proven set aside as a real folder).
+    Continue(Marker),
+}
 
 /// The card's previous session waits here until the new one is in place.
 const OLD_SUFFIX: &str = ".launcher-old";
@@ -71,7 +111,6 @@ impl SignIn<'_> {
 
     /// Saves the marker and sets the Main profile aside. The Main Claude must be closed already. On an error nothing
     /// was moved.
-    #[cfg_attr(not(test), allow(dead_code))] // Called by the sign-in of step 7.
     pub fn set_aside_main(
         &self,
         slot: &str,
@@ -99,11 +138,17 @@ impl SignIn<'_> {
 
         // Something from another sign-in is still there: never write over it.
         if marker::read(self.paths) != MarkerRead::Missing
-            || exists(&marker.stash).map_err(io_folder)?
             || exists(&format!("{slot}{STASH_SUFFIX}")).map_err(io_folder)?
             || !set_aside_folders(self.paths).map_err(io_folder)?.is_empty()
         {
             return Err(ActionError::Pending);
+        }
+        // Even a loose file at the stash path (skipped by `set_aside_folders`) must stop start:
+        // after a crash, recovery could mistake it for a set-aside Main profile (1.0.6 lesson 2).
+        if exists(&marker.stash).map_err(io_folder)? {
+            return Err(folder(
+                "the Main profile's waiting place is already taken".to_string(),
+            ));
         }
         // Also asked for a card that is signed in again: its drive may be disconnected.
         if exists(card).map_err(io_folder)? && marker.account.is_new {
@@ -144,9 +189,35 @@ impl SignIn<'_> {
 
     /// Moves the signed-in session from the Main folder to its card, brings the Main profile back and saves the card.
     /// The sign-in Claude must be closed and its session saved to disk already.
-    #[cfg_attr(not(test), allow(dead_code))] // Called by the sign-in of step 7.
     pub fn adopt(&self, marker: Marker) -> SignInStatus {
         let result = self.try_adopt(marker.clone());
+        self.settled(&marker, result)
+    }
+
+    /// Undoes an active sign-in (Cancel or failed launch). The sign-in Claude must be closed already.
+    pub(super) fn cancel_session(&self, mut marker: Marker) -> SignInStatus {
+        let result = (|| {
+            let card = marker.account.profile_dir.clone();
+            let mut touched = old_folders(&card)?;
+            let main_touched = real_dir_exists(&marker.stash)?;
+            if main_touched {
+                touched.extend([marker.slot.clone(), marker.stash.clone()]);
+            }
+            let touched_refs: Vec<_> = touched.iter().map(String::as_str).collect();
+            self.require_free(main_touched, &touched_refs)?;
+            self.undo(&mut marker)?;
+            Ok(SignInStatus::Cancelled)
+        })();
+        self.settled(&marker, result)
+    }
+
+    /// Called when `finish` finds that the Main profile is already back in its slot (no stash):
+    /// never closes Claude or deletes the slot, only cleans up the marker and any leftover `.launcher-old`.
+    pub(super) fn abort_main_in_slot(&self, mut marker: Marker) -> SignInStatus {
+        let result = (|| {
+            self.undo(&mut marker)?;
+            Ok(SignInStatus::Failed { stash_path: None })
+        })();
         self.settled(&marker, result)
     }
 
@@ -413,7 +484,8 @@ fn next_old_folder(card: &str) -> io::Result<String> {
 }
 
 /// Main profiles that are set aside right now, here or in the 1.0.x place.
-fn set_aside_folders(paths: &Paths) -> io::Result<Vec<String>> {
+/// Skips plain non-link files (like `desktop.ini`); directories and links are always reported.
+pub(super) fn set_aside_folders(paths: &Paths) -> io::Result<Vec<String>> {
     let mut found = Vec::new();
     let claude_data = claude::win32_join(&paths.local_appdata, "Claude-Data");
     for (root, suffix) in [(paths.stash_root(), ""), (claude_data, STASH_SUFFIX)] {
@@ -426,13 +498,29 @@ fn set_aside_folders(paths: &Paths) -> io::Result<Vec<String>> {
             other => other.map_err(io::Error::other)?,
         };
         for entry in fs::read_dir(&root)? {
-            let name = entry?.file_name().to_string_lossy().into_owned();
+            let entry = entry?;
+            let meta = fs::symlink_metadata(entry.path())?;
+            if meta.is_file() && !claude::is_reparse_point(&meta) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
             if name.to_lowercase().ends_with(suffix) {
                 found.push(claude::win32_join(&root, &name));
             }
         }
     }
     Ok(found)
+}
+
+/// Whether `Continue sign-in` is safe at startup: ONLY when the marker is still `signing-in`,
+/// the card's drive is reachable, 1.0.x did not already move the session, and the Main profile
+/// is proven to be set aside as a real folder (never when `stashed == false` or stash is missing/link).
+pub fn can_continue(marker: &Marker) -> bool {
+    marker.state == State::SigningIn
+        && marker.stashed
+        && matches!(real_dir_exists(&marker.stash), Ok(true))
+        && exists(&marker.account.profile_dir).is_ok()
+        && !matches!(moved_by_1_0_x(marker), Ok(true))
 }
 
 /// Each folder with the place it came from, for the person to move it back. An MSIX Main folder is just named `Claude`,
@@ -462,8 +550,13 @@ pub struct Notice {
     pub body: String,
 }
 
-/// Runs before the window and before anything reads the Main profile. `ask` returns when the person agreed to restore.
-pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
+/// Runs before the window and before anything reads the Main profile.
+/// `ask` receives `(notice, can_continue)` and returns the person's choice; `Continue` is honored
+/// ONLY when `can_continue` is true (Main profile proven set aside as a real folder).
+pub fn recover_pending(
+    flow: &SignIn,
+    ask: &dyn Fn(Notice, bool) -> RecoveryChoice,
+) -> StartupOutcome {
     let marker = match marker::read(flow.paths) {
         MarkerRead::Valid(marker) => marker,
         MarkerRead::Missing => {
@@ -471,13 +564,13 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
                 Ok(folders) if folders.is_empty() => {
                     flow.disk.remove_empty_dir(&flow.paths.stash_root());
                     flow.remove_discard();
-                    None
+                    StartupOutcome::Done
                 }
                 Ok(folders) => {
                     (flow.log)(
                         "recovery: a Main profile is set aside without a marker".to_string(),
                     );
-                    Some(notice(text::set_aside_without_marker(&with_places(
+                    StartupOutcome::Notice(notice(text::set_aside_without_marker(&with_places(
                         flow.paths, &folders,
                     ))))
                 }
@@ -485,13 +578,13 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
                     (flow.log)(format!(
                         "recovery: could not look for set-aside folders: {err}"
                     ));
-                    Some(notice(text::set_aside_unknown(&err.to_string())))
+                    StartupOutcome::Notice(notice(text::set_aside_unknown(&err.to_string())))
                 }
             };
         }
         MarkerRead::Unreadable(reason) => {
             (flow.log)(format!("recovery: unreadable marker: {reason}"));
-            return Some(notice(text::unreadable_marker(
+            return StartupOutcome::Notice(notice(text::unreadable_marker(
                 &flow.paths.marker_file(),
                 set_aside_folders(flow.paths)
                     .ok()
@@ -506,7 +599,17 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
         && exists(&marker.account.profile_dir).is_ok()
         && !matches!(moved_by_1_0_x(&marker), Ok(true))
     {
-        ask(notice(text::sign_in_interrupted(&marker.account.label)));
+        let allow_continue = can_continue(&marker);
+        let choice = ask(
+            notice(text::sign_in_interrupted(
+                &marker.account.label,
+                allow_continue,
+            )),
+            allow_continue,
+        );
+        if choice == RecoveryChoice::Continue && allow_continue {
+            return StartupOutcome::Continue(marker);
+        }
     }
     let status = flow.recover(marker.clone());
     (flow.log)(format!(
@@ -519,26 +622,30 @@ pub fn recover_pending(flow: &SignIn, ask: &dyn Fn(Notice)) -> Option<Notice> {
         }
     ));
     let SignInStatus::Failed { stash_path } = status else {
-        return None;
+        return StartupOutcome::Done;
     };
+    StartupOutcome::Notice(failed_recovery_notice(flow.paths, &marker, stash_path))
+}
+
+fn failed_recovery_notice(paths: &Paths, marker: &Marker, stash_path: Option<String>) -> Notice {
     let main_lost = marker.stashed
         && matches!(exists(&marker.stash), Ok(false))
         && matches!(exists(&marker.slot), Ok(false));
-    Some(notice(if main_lost {
+    notice(if main_lost {
         text::main_profile_not_found(&marker.slot, &marker.stash)
     } else if exists(&marker.account.profile_dir).is_err() {
         text::card_folder_unreachable(&marker.account.profile_dir, stash_path.as_deref())
     } else {
-        let unfinished = marker::read(flow.paths) != MarkerRead::Missing;
+        let unfinished = marker::read(paths) != MarkerRead::Missing;
         text::sign_in_failed(stash_path.as_deref(), unfinished)
-    }))
+    })
 }
 
 fn notice((title, body): (&'static str, String)) -> Notice {
     Notice { title, body }
 }
 
-pub fn recover_at_startup(config: &ConfigStore, log: &TimingsLog) {
+pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &TimingsLog) {
     let write = |line: String| {
         eprintln!("{line}");
         log.write(line);
@@ -547,9 +654,11 @@ pub fn recover_at_startup(config: &ConfigStore, log: &TimingsLog) {
         write("recovery: LOCALAPPDATA or USERPROFILE is not set".to_string());
         return;
     };
-    let programs = LivePrograms {
-        known_exe: config.current().claude_app.map(|app| app.exe),
-    };
+    let known_exe = config.current().claude_app.map(|app| app.exe);
+    if let Some(exe) = known_exe.as_deref() {
+        manager.set_known_exe(exe);
+    }
+    let programs = LivePrograms { known_exe };
     let flow = SignIn {
         paths: &paths,
         disk: &Disk::new(),
@@ -562,8 +671,32 @@ pub fn recover_at_startup(config: &ConfigStore, log: &TimingsLog) {
         },
         log: &write,
     };
-    if let Some(notice) = recover_pending(&flow, &|n| window::show_warning_box(n.title, &n.body)) {
-        window::show_warning_box_async(notice.title, notice.body);
+    match recover_pending(&flow, &|n, allow_continue| {
+        let offer = allow_continue && sign_in_enabled();
+        let body = if offer {
+            n.body
+        } else {
+            // When Continue is disabled (step 7A), keep the Restore-only wording.
+            n.body.replace(
+                "Restore it now, or continue the sign-in.",
+                "Press OK to restore it now.",
+            )
+        };
+        if window::ask_recovery_choice(n.title, &body, offer) {
+            RecoveryChoice::Continue
+        } else {
+            RecoveryChoice::Restore
+        }
+    }) {
+        StartupOutcome::Done => {}
+        StartupOutcome::Notice(notice) => {
+            window::show_warning_box_async(notice.title, notice.body);
+        }
+        StartupOutcome::Continue(marker) => {
+            if let Some(notice) = manager.resume_continued(marker) {
+                window::show_warning_box_async(notice.title, notice.body);
+            }
+        }
     }
 }
 
@@ -600,6 +733,463 @@ fn refuses(paths: &Paths, action: Action, account: &Account) -> bool {
     }
 }
 
+/// Whether an update install must be refused (F15 T15): any active sign-in in memory, any marker on
+/// disk (valid or unreadable), or any set-aside Main profile (including "could not tell").
+#[cfg_attr(not(test), allow(dead_code))] // Wired into update commands in step 7B / 9.
+pub fn blocks_update(paths: &Paths, flow_active: bool) -> bool {
+    flow_active
+        || marker::read(paths) != MarkerRead::Missing
+        || !matches!(set_aside_folders(paths), Ok(folders) if folders.is_empty())
+}
+
 pub fn refuses_now(action: Action, account: &Account) -> bool {
+    if store::is_main(account) && ACTIVE_LIVE_FLOW.load(Ordering::SeqCst) {
+        return true;
+    }
     Paths::from_env().is_none_or(|paths| refuses(&paths, action, account))
+}
+
+// ---------- Live Tauri integration & IPC commands ----------
+
+struct LiveFlowSystem {
+    app: AppHandle,
+    paths: Paths,
+    disk: Disk,
+    known_exe: Mutex<Option<String>>,
+    origin: Instant,
+    poller_running: AtomicBool,
+}
+
+impl LiveFlowSystem {
+    fn known_exe(&self) -> Option<String> {
+        self.known_exe
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn resolve_exe_for_launch(&self) -> Result<String, String> {
+        if let Some(exe) = self.known_exe() {
+            if Path::new(&exe).exists() {
+                return Ok(exe);
+            }
+        }
+        let store = self.app.state::<ConfigStore>();
+        let log = self.app.state::<TimingsLog>();
+        match accounts::find_claude_logged(&store, &log) {
+            ClaudeLookup::Found { app, .. } => {
+                *self.known_exe.lock().unwrap_or_else(|e| e.into_inner()) = Some(app.exe.clone());
+                Ok(app.exe)
+            }
+            ClaudeLookup::NotInstalled => Err("Claude is not installed".to_string()),
+            ClaudeLookup::Failed { reason } => Err(reason),
+        }
+    }
+}
+
+impl FlowSystem for LiveFlowSystem {
+    fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    fn disk(&self) -> &Disk {
+        &self.disk
+    }
+
+    fn list_default_pids(&self) -> Result<Vec<u32>, String> {
+        let exe = self.known_exe();
+        let procs =
+            claude::query_claude_processes_strict(exe.as_deref()).map_err(|e| e.to_string())?;
+        Ok(claude::pids_for_profile(&procs, None))
+    }
+
+    fn list_default_windows(&self) -> Result<DefaultWindows, String> {
+        let exe = self.known_exe();
+        let procs =
+            claude::query_claude_windows_strict(exe.as_deref()).map_err(|e| e.to_string())?;
+        Ok(DefaultWindows {
+            pids: claude::pids_for_profile(&procs, None),
+            visible: claude::window_pid(&procs, None).is_some(),
+        })
+    }
+
+    fn close_gracefully(&self, pids: &[u32]) {
+        let exe = self.known_exe();
+        claude::request_close_profile_pids(None, exe.as_deref(), pids);
+    }
+
+    fn kill_default(&self, only_main_pids: Option<&[u32]>) -> Result<(), String> {
+        let exe = self.known_exe();
+        claude::force_close_profile_pids(None, exe.as_deref(), only_main_pids)
+            .map_err(|e| e.to_string())
+    }
+
+    fn is_alive(&self, pid: u32) -> bool {
+        claude::is_pid_alive(pid)
+    }
+
+    fn in_use(&self, main: bool, dirs: &[&str]) -> Result<bool, String> {
+        let exe = self.known_exe();
+        let main_running = main
+            && claude::is_profile_running_strict(None, exe.as_deref())
+                .map_err(|e| e.to_string())?;
+        Ok(main_running
+            || claude::is_folder_in_use(dirs, exe.as_deref()).map_err(|e| e.to_string())?)
+    }
+
+    fn launch_default(&self) -> Result<(), String> {
+        let exe = self.resolve_exe_for_launch()?;
+        claude::launch_claude(&exe, None).map_err(|e| e.to_string())
+    }
+
+    fn focus_default(
+        &self,
+        open_again: Arc<dyn Fn() + Send + Sync>,
+        is_stale: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) {
+        let exe = self.known_exe();
+        let start = Instant::now();
+        let mut launched_once = false;
+        let shown = claude::launch_until_window(
+            claude::WindowWaitConfig::default(),
+            || -> Result<(), &'static str> {
+                // First launch was done by `start()` / `recover()` / `notSaved`.
+                if launched_once {
+                    open_again();
+                }
+                launched_once = true;
+                Ok(())
+            },
+            || {
+                if is_stale() {
+                    return Some(0);
+                }
+                let procs = claude::query_claude_windows(exe.as_deref()).ok()?;
+                claude::window_pid(&procs, None)
+            },
+            std::thread::sleep,
+            || start.elapsed(),
+        )
+        .ok()
+        .flatten();
+
+        if is_stale() {
+            return;
+        }
+        match shown {
+            Some(pid) if pid != 0 => {
+                let res = if claude::bring_to_front(pid) {
+                    "done"
+                } else {
+                    "refused"
+                };
+                self.log(format!(
+                    "start: bring the sign-in window to the front: {res}"
+                ));
+            }
+            _ => {
+                self.log("start: no sign-in window after ~8 s".to_string());
+            }
+        }
+    }
+
+    fn save_card(&self, account: &MarkerAccount) -> Result<(), String> {
+        let store = self.app.state::<ConfigStore>();
+        store
+            .update(|c| store::after_sign_in(c, account))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn on_status(&self, status: SignInStatus) {
+        let final_status = matches!(
+            status,
+            SignInStatus::Done { .. } | SignInStatus::Cancelled | SignInStatus::Failed { .. }
+        );
+        if final_status {
+            ACTIVE_LIVE_FLOW.store(false, Ordering::SeqCst);
+        }
+        if let SignInStatus::Done { ref account } = status {
+            if let Some(accounts) = self.app.try_state::<AccountsState>() {
+                accounts.forget_signed_in(&account.id);
+            }
+        }
+        let _ = self.app.emit("launcher:sign-in", &status);
+    }
+
+    fn log(&self, line: String) {
+        eprintln!("[sign-in] {line}");
+        if let Some(log) = self.app.try_state::<TimingsLog>() {
+            log.write(line);
+        }
+    }
+
+    fn sleep(&self, dur: Duration) {
+        std::thread::sleep(dur);
+    }
+
+    fn now(&self) -> Duration {
+        self.origin.elapsed()
+    }
+}
+
+pub struct SignInManager {
+    flow: Option<Arc<SignInFlow<LiveFlowSystem>>>,
+}
+
+impl SignInManager {
+    pub fn new(app: AppHandle) -> Self {
+        let flow = Paths::from_env().map(|paths| {
+            SignInFlow::new(
+                LiveFlowSystem {
+                    app,
+                    paths,
+                    disk: Disk::new(),
+                    known_exe: Mutex::new(None),
+                    origin: Instant::now(),
+                    poller_running: AtomicBool::new(false),
+                },
+                FlowTimings::default(),
+            )
+        });
+        Self { flow }
+    }
+
+    fn set_known_exe(&self, exe: &str) {
+        if let Some(flow) = &self.flow {
+            *flow.sys.known_exe.lock().unwrap_or_else(|e| e.into_inner()) = Some(exe.to_string());
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.flow.as_ref().is_some_and(|f| f.is_active())
+    }
+
+    pub fn current_status(&self) -> Option<SignInStatus> {
+        self.flow.as_ref().and_then(|f| f.current_status())
+    }
+
+    fn ensure_poller(&self) {
+        let Some(flow) = self.flow.as_ref().map(Arc::clone) else {
+            return;
+        };
+        if flow.sys.poller_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("sign-in-poll".to_string())
+            .spawn(move || loop {
+                while flow.is_active() {
+                    std::thread::sleep(Duration::from_secs(1));
+                    if flow.is_active() {
+                        flow.poll();
+                    }
+                }
+                flow.sys.poller_running.store(false, Ordering::SeqCst);
+                if !flow.is_active() || flow.sys.poller_running.swap(true, Ordering::SeqCst) {
+                    break;
+                }
+            });
+    }
+
+    fn resume_continued(&self, marker: Marker) -> Option<Notice> {
+        let Some(flow) = &self.flow else {
+            return None;
+        };
+        ACTIVE_LIVE_FLOW.store(true, Ordering::SeqCst);
+        let status = flow.recover(marker.clone(), RecoveryChoice::Continue);
+        if flow.is_active() {
+            self.ensure_poller();
+            return None;
+        }
+        ACTIVE_LIVE_FLOW.store(false, Ordering::SeqCst);
+        if let SignInStatus::Failed { stash_path } = status {
+            return Some(failed_recovery_notice(
+                flow.sys.paths(),
+                &marker,
+                stash_path,
+            ));
+        }
+        None
+    }
+}
+
+fn run_start_sign_in(
+    store: &ConfigStore,
+    sign_in: &SignInManager,
+    log: &TimingsLog,
+    target: SignInTarget,
+) -> Option<ActionError> {
+    if !sign_in_enabled() {
+        return Some(ActionError::NoProfile);
+    }
+    let Some(flow) = &sign_in.flow else {
+        return Some(ActionError::NoProfile);
+    };
+    if sign_in.is_active() {
+        return Some(ActionError::Pending);
+    }
+
+    let t0 = Instant::now();
+    let kind = match &target {
+        SignInTarget::New { .. } => "Add account",
+        SignInTarget::Existing { .. } => "Sign in",
+    };
+    log.write(format!("--- {kind}"));
+
+    let claude = accounts::find_claude_logged(store, log);
+    let (exe, family) = match claude {
+        ClaudeLookup::Found { app, .. } => (app.exe, app.family),
+        other => return claude::lookup_error(&other),
+    };
+    let ver = claude_version(&exe).unwrap_or_else(|| "unknown".to_string());
+    log.write(format!("start: Claude version: {ver}"));
+
+    // Never use the cached profile path: only a fresh lookup is safe before moving the Main profile.
+    let t1 = Instant::now();
+    let local_appdata = flow.sys.paths().local_appdata.clone();
+    let found = resolve_default_profile_live(family.as_deref(), Some(&exe), Some(&local_appdata));
+    log.write(format!(
+        "start: find the main profile: {} ms",
+        t1.elapsed().as_millis()
+    ));
+    let Some(slot) = found.slot else {
+        return Some(ActionError::NoProfile);
+    };
+
+    let cfg = store.current();
+    let account = match target {
+        SignInTarget::New {
+            label,
+            email,
+            real_name,
+        } => {
+            let (_, added) =
+                store::add_account(&cfg, &label, &flow.sys.paths().user_profile, |dir| {
+                    fs::symlink_metadata(claude::to_extended_length_path(dir)).is_ok()
+                })?;
+            let Ok(details) = store::check_details(&email, &real_name) else {
+                return None;
+            };
+            let (Some(profile_dir), Some(clean_label)) = (added.profile_dir, added.label) else {
+                return None;
+            };
+            MarkerAccount {
+                id: added.id,
+                label: clean_label,
+                profile_dir,
+                is_new: true,
+                email: Some(details.email),
+                real_name: details.real_name,
+            }
+        }
+        SignInTarget::Existing { account_id } => {
+            let card = cfg.accounts.iter().find(|a| a.id == account_id)?;
+            let profile_dir = card.profile_dir.clone()?;
+            if !matches!(
+                claude::is_profile_running_strict(Some(&profile_dir), Some(&exe)),
+                Ok(false)
+            ) {
+                return Some(ActionError::Running);
+            }
+            MarkerAccount {
+                id: card.id.clone(),
+                label: card.label.clone().unwrap_or_else(|| card.id.clone()),
+                profile_dir,
+                is_new: false,
+                email: None,
+                real_name: None,
+            }
+        }
+    };
+
+    sign_in.set_known_exe(&exe);
+    ACTIVE_LIVE_FLOW.store(true, Ordering::SeqCst);
+    match flow.start(&slot, account) {
+        Ok(()) => {
+            sign_in.ensure_poller();
+            None
+        }
+        Err(err) => {
+            if !flow.is_active() {
+                ACTIVE_LIVE_FLOW.store(false, Ordering::SeqCst);
+            }
+            log.write(format!(
+                "start: stopped ({err:?}): {} ms",
+                t0.elapsed().as_millis()
+            ));
+            Some(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn start_sign_in(app: AppHandle, target: SignInTarget) -> ActionResult {
+    let app_task = app.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        let store = app_task.state::<ConfigStore>();
+        let accounts = app_task.state::<AccountsState>();
+        let sign_in = app_task.state::<SignInManager>();
+        let log = app_task.state::<TimingsLog>();
+        let error = run_start_sign_in(&store, &sign_in, &log, target);
+        let latest = store.current();
+        ActionResult {
+            state: accounts::build_state(&app_task, &store, &accounts, &latest),
+            error,
+        }
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("start_sign_in worker failed: {err}");
+            let store = app.state::<ConfigStore>();
+            let accounts = app.state::<AccountsState>();
+            let latest = store.current();
+            ActionResult {
+                state: accounts::build_state(&app, &store, &accounts, &latest),
+                error: Some(ActionError::Folder),
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn confirm_sign_in(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(flow) = app.state::<SignInManager>().flow.as_ref() {
+            flow.confirm();
+        }
+    })
+    .await;
+}
+
+#[tauri::command]
+pub async fn cancel_sign_in(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(flow) = app.state::<SignInManager>().flow.as_ref() {
+            flow.cancel();
+        }
+    })
+    .await;
+}
+
+#[tauri::command]
+pub async fn finish_sign_in(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(flow) = app.state::<SignInManager>().flow.as_ref() {
+            flow.finish_by_hand();
+        }
+    })
+    .await;
+}
+
+#[tauri::command]
+pub async fn wait_longer_sign_in(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(flow) = app.state::<SignInManager>().flow.as_ref() {
+            flow.wait_longer();
+        }
+    })
+    .await;
 }

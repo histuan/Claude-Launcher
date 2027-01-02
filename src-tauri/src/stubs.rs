@@ -1,41 +1,5 @@
-// Placeholder command implementations for features not yet ported (Steps 3b through 9 of #83).
-// Commands returning ActionResult return the real current state instead of sample placeholders.
-use tauri::{AppHandle, State};
-
-use crate::accounts::{self, AccountsState};
-use crate::api::{ActionError, ActionResult, SignInTarget};
-use crate::store::ConfigStore;
-
-fn ok_result(app: &AppHandle, store: &ConfigStore, accounts: &AccountsState) -> ActionResult {
-    let cfg = store.current();
-    ActionResult {
-        state: accounts::build_state(app, store, accounts, &cfg),
-        error: None,
-    }
-}
-
-#[tauri::command(async)]
-pub fn start_sign_in(
-    app: AppHandle,
-    store: State<'_, ConfigStore>,
-    accounts: State<'_, AccountsState>,
-    target: SignInTarget,
-) -> ActionResult {
-    let _ = target;
-    ok_result(&app, &store, &accounts)
-}
-
-#[tauri::command]
-pub fn confirm_sign_in() {}
-
-#[tauri::command]
-pub fn cancel_sign_in() {}
-
-#[tauri::command]
-pub fn finish_sign_in() {}
-
-#[tauri::command]
-pub fn wait_longer_sign_in() {}
+// Placeholder command implementations for features not yet ported (Steps 8 and 9 of #83).
+use crate::api::ActionError;
 
 #[tauri::command]
 pub fn update_later() {}

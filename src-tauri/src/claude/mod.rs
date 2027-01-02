@@ -18,9 +18,10 @@ use std::os::windows::process::CommandExt;
 
 pub use lookup::{find_claude_live, lookup_error, ClaudeLookup};
 pub use processes::{
-    bring_to_front, close_profile, is_folder_in_use, is_profile_running_strict,
-    query_claude_processes, query_claude_windows, running_account_ids, window_pid, ClaudeProcess,
-    ProcessQueryError,
+    bring_to_front, close_profile, force_close_profile_pids, is_folder_in_use, is_pid_alive,
+    is_profile_running_strict, pids_for_profile, query_claude_processes,
+    query_claude_processes_strict, query_claude_windows, query_claude_windows_strict,
+    request_close_profile_pids, running_account_ids, window_pid, ClaudeProcess, ProcessQueryError,
 };
 
 pub const DEFAULT_WINDOW_TIMEOUT: Duration = Duration::from_secs(8);

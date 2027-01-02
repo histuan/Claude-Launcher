@@ -33,21 +33,32 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
     let timings_log = log::TimingsLog::new(config_store.data_dir().join("sign-in-timings.log"));
     app.state::<window::WindowState>().record_config_loaded();
 
+    app.manage(config_store);
+    app.manage(timings_log);
+
+    let sign_in_manager = sign_in::SignInManager::new(app.handle().clone());
     // Before the window and before anything reads the Main profile: it may be set aside.
-    sign_in::recover_at_startup(&config_store, &timings_log);
+    sign_in::recover_at_startup(
+        &sign_in_manager,
+        &app.state::<store::ConfigStore>(),
+        &app.state::<log::TimingsLog>(),
+    );
 
     let version = app.package_info().version.to_string();
-    updates::record_fresh_install_version(&config_store, &version, updated_flag);
+    updates::record_fresh_install_version(
+        &app.state::<store::ConfigStore>(),
+        &version,
+        updated_flag,
+    );
     let accounts_state = accounts::AccountsState::with_app(
         app.handle().clone(),
-        &config_store.current(),
-        config_store.photos_dir(),
+        &app.state::<store::ConfigStore>().current(),
+        app.state::<store::ConfigStore>().photos_dir(),
         started,
     );
 
-    app.manage(config_store);
-    app.manage(timings_log);
     app.manage(accounts_state);
+    app.manage(sign_in_manager);
 
     window::create_main_window(app).map_err(|e| e.to_string())?;
     Ok(())
@@ -98,11 +109,11 @@ fn main() {
             window::cards_shown,
             window::open_repo,
             window::open_version_notes,
-            stubs::start_sign_in,
-            stubs::confirm_sign_in,
-            stubs::cancel_sign_in,
-            stubs::finish_sign_in,
-            stubs::wait_longer_sign_in,
+            sign_in::start_sign_in,
+            sign_in::confirm_sign_in,
+            sign_in::cancel_sign_in,
+            sign_in::finish_sign_in,
+            sign_in::wait_longer_sign_in,
             stubs::update_later,
             stubs::update_show,
             stubs::update_install,

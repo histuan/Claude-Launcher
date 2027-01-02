@@ -300,7 +300,7 @@ impl AccountsState {
         }
     }
 
-    fn forget_signed_in(&self, id: &str) {
+    pub fn forget_signed_in(&self, id: &str) {
         self.signed_in.forget(id);
     }
 
@@ -502,7 +502,9 @@ pub fn build_state(
         simulated: false,
         sign_in_log: store.sign_in_log_path(),
         timings_log: store.timings_log_path(),
-        sign_in: None,
+        sign_in: app
+            .try_state::<sign_in::SignInManager>()
+            .and_then(|s| s.current_status()),
         version: app.package_info().version.to_string(),
     }
 }

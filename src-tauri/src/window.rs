@@ -140,6 +140,216 @@ pub fn show_warning_box(title: &str, body: &str) {
     show_native_box(title, body, NoticeKind::Warning);
 }
 
+/// Asks whether to restore the Main profile (default, Enter, Esc and close X) or continue the
+/// sign-in. Only returns `true` (continue) when `can_continue` is true and the person explicitly
+/// chooses the Continue button.
+pub fn ask_recovery_choice(title: &str, body: &str, can_continue: bool) -> bool {
+    if !can_continue {
+        show_warning_box(title, body);
+        return false;
+    }
+    show_recovery_choice_dialog(title, body, text::RECOVERY_RESTORE, text::RECOVERY_CONTINUE)
+}
+
+/// Builds an in-memory Win32 `DLGTEMPLATE` for a native `#32770` dialog with a `Static` body
+/// control, a default `IDOK` Restore button (Enter), and an `IDNO` Continue button.
+/// `WM_CLOSE` and Esc map to `IDCANCEL` -> Restore.
+fn build_recovery_dialog_template(
+    title: &str,
+    body: &str,
+    restore_label: &str,
+    continue_label: &str,
+) -> Vec<u8> {
+    const DS_MODALFRAME: u32 = 0x80;
+    const DS_SETFONT: u32 = 0x40;
+    const DS_CENTER: u32 = 0x0800;
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_SYSMENU: u32 = 0x0008_0000;
+    const WS_CHILD: u32 = 0x4000_0000;
+    const WS_VISIBLE: u32 = 0x1000_0000;
+    const WS_TABSTOP: u32 = 0x0001_0000;
+    const SS_LEFT: u32 = 0x0000;
+    const BS_PUSHBUTTON: u32 = 0x0000;
+    const BS_DEFPUSHBUTTON: u32 = 0x0001;
+    const IDOK: u16 = 1;
+    const IDNO: u16 = 7;
+
+    let mut buf = Vec::with_capacity(512);
+    let push_u16 = |b: &mut Vec<u8>, v: u16| b.extend_from_slice(&v.to_le_bytes());
+    let push_i16 = |b: &mut Vec<u8>, v: i16| b.extend_from_slice(&v.to_le_bytes());
+    let push_u32 = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
+    let push_wstr = |b: &mut Vec<u8>, s: &str| {
+        for u in s.encode_utf16() {
+            push_u16(b, u);
+        }
+        push_u16(b, 0);
+    };
+    let align_dword = |b: &mut Vec<u8>| {
+        while !b.len().is_multiple_of(4) {
+            b.push(0);
+        }
+    };
+
+    // DLGTEMPLATE header
+    let dlg_style = DS_MODALFRAME | DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    push_u32(&mut buf, dlg_style);
+    push_u32(&mut buf, 0); // dwExtendedStyle
+    push_u16(&mut buf, 3); // cdit: body Static + Restore button + Continue button
+    push_i16(&mut buf, 0); // x
+    push_i16(&mut buf, 0); // y
+    push_i16(&mut buf, 268); // cx (DLUs)
+    push_i16(&mut buf, 92); // cy (DLUs)
+    push_u16(&mut buf, 0); // menu (none)
+    push_u16(&mut buf, 0); // window class (default #32770)
+    push_wstr(&mut buf, title);
+    push_u16(&mut buf, 9); // font point size (DS_SETFONT)
+    push_wstr(&mut buf, "Segoe UI");
+
+    let push_item = |b: &mut Vec<u8>,
+                     style: u32,
+                     x: i16,
+                     y: i16,
+                     cx: i16,
+                     cy: i16,
+                     id: u16,
+                     atom: u16,
+                     text: &str| {
+        align_dword(b);
+        push_u32(b, style);
+        push_u32(b, 0); // dwExtendedStyle
+        push_i16(b, x);
+        push_i16(b, y);
+        push_i16(b, cx);
+        push_i16(b, cy);
+        push_u16(b, id);
+        push_u16(b, 0xFFFF); // predefined system class atom
+        push_u16(b, atom);
+        push_wstr(b, text);
+        push_u16(b, 0); // creation data length
+    };
+
+    // Item 1: Static body text (class atom 0x0082 = Static, read by ChildStaticTexts)
+    push_item(
+        &mut buf,
+        WS_CHILD | WS_VISIBLE | SS_LEFT,
+        12,
+        12,
+        244,
+        46,
+        100,
+        0x0082,
+        body,
+    );
+    // Item 2: Default button "Restore main profile" (IDOK)
+    push_item(
+        &mut buf,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+        54,
+        66,
+        98,
+        16,
+        IDOK,
+        0x0080,
+        restore_label,
+    );
+    // Item 3: Secondary button "Continue sign-in" (IDNO)
+    push_item(
+        &mut buf,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        158,
+        66,
+        98,
+        16,
+        IDNO,
+        0x0080,
+        continue_label,
+    );
+    align_dword(&mut buf);
+    buf
+}
+
+#[cfg(target_os = "windows")]
+fn show_recovery_choice_dialog(
+    title: &str,
+    body: &str,
+    restore_label: &str,
+    continue_label: &str,
+) -> bool {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DialogBoxIndirectParamW, EndDialog, SetForegroundWindow, DLGTEMPLATE, IDCANCEL, IDNO, IDOK,
+        WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
+    };
+
+    unsafe extern "system" fn dlg_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> isize {
+        match msg {
+            WM_INITDIALOG => {
+                let _ = SetForegroundWindow(hwnd);
+                1 // let Windows focus the default button (Restore main profile)
+            }
+            WM_COMMAND => {
+                let id = (wparam & 0xFFFF) as i32;
+                if id == IDNO {
+                    let _ = EndDialog(hwnd, IDNO as isize);
+                    1
+                } else if id == IDOK || id == IDCANCEL {
+                    let _ = EndDialog(hwnd, IDCANCEL as isize);
+                    1
+                } else {
+                    0
+                }
+            }
+            WM_CLOSE => {
+                let _ = EndDialog(hwnd, IDCANCEL as isize);
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    let bytes = build_recovery_dialog_template(title, body, restore_label, continue_label);
+    // Align to 4 bytes on a u32 buffer as required by DialogBoxIndirectParamW.
+    let words: Vec<u32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
+        .collect();
+    // SAFETY: `words` is 4-byte aligned and holds a complete null-terminated DLGTEMPLATE.
+    let result = unsafe {
+        DialogBoxIndirectParamW(
+            ptr::null_mut(),
+            words.as_ptr() as *const DLGTEMPLATE,
+            ptr::null_mut(),
+            Some(dlg_proc),
+            0,
+        )
+    };
+    if result == -1 {
+        show_warning_box(title, body);
+        return false;
+    }
+    result == IDNO as isize
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_recovery_choice_dialog(
+    title: &str,
+    body: &str,
+    _restore_label: &str,
+    _continue_label: &str,
+) -> bool {
+    show_warning_box(title, body);
+    false
+}
+
 pub fn show_warning_box_async(title: &'static str, body: String) {
     let _ = std::thread::Builder::new()
         .name("sign-in-notice".to_string())
@@ -356,5 +566,29 @@ mod tests {
                 "navigation to {blocked} must be blocked"
             );
         }
+    }
+
+    #[test]
+    fn recovery_dialog_template_is_aligned_and_contains_body_and_both_buttons() {
+        let bytes = build_recovery_dialog_template(
+            "A sign-in was interrupted",
+            "Body mentioning Work",
+            text::RECOVERY_RESTORE,
+            text::RECOVERY_CONTINUE,
+        );
+        assert_eq!(bytes.len() % 4, 0, "DLGTEMPLATE must be DWORD-aligned");
+        // cdit (item count) at offset 8: Static + Restore + Continue = 3.
+        assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 3);
+        let utf16: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        let text_dump = String::from_utf16_lossy(&utf16);
+        assert!(text_dump.contains("A sign-in was interrupted"));
+        assert!(text_dump.contains("Body mentioning Work"));
+        assert!(text_dump.contains("Restore main profile"));
+        assert!(text_dump.contains("Continue sign-in"));
     }
 }
