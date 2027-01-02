@@ -147,6 +147,28 @@ test('the switch leaves with the last Antigravity account when the app is not in
   expect(await theme(page)).toBe('warm');
 });
 
+test('a state asked for before the last Antigravity account left does not bring its side back', async ({ page }) => {
+  await mountLauncher(page, both({ provider: 'antigravity' }, { running: [] }));
+  await page.evaluate(() => {
+    const { launcher } = window;
+    const remove = launcher.removeAccount.bind(launcher);
+    launcher.removeAccount = async (id, closeFirst) => {
+      const result = await remove(id, closeFirst);
+      return { ...result, state: { ...result.state, antigravity: undefined } };
+    };
+  });
+  await openCardMenu(page, 1);
+  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await page.locator('#dialog-confirm').click();
+  await expect(page.locator('.app-switch')).toHaveCount(0);
+  await openCardMenu(page, 1); // the answer of the mock to a rename still has the Antigravity accounts
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await page.locator('#dialog-input').fill('Job');
+  await page.locator('#dialog-confirm').click();
+  await expect(page.locator('.card .label').nth(1)).toHaveText('Job');
+  await expect(page.locator('.card')).toHaveCount(5);
+});
+
 test('an error names the app of its account, also after the switch changed sides', async ({ page }) => {
   await mountLauncher(page, both({}, { running: [] }));
   await page.evaluate(() => {

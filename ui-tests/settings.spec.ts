@@ -6,6 +6,18 @@ const withSettings = (change: Partial<Settings> = {}) => ({ state: { settings: {
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
 test.describe('Settings', () => {
+  test('a file refused after a shortcut closed the settings still says so', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await page.click('#settings-open');
+    const chooser = page.waitForEvent('filechooser');
+    await page.click('#setting-import');
+    const picker = await chooser;
+    await mock.openRequest(page, { id: 'studio', error: null });
+    await expect(page.locator('.settings')).toBeHidden();
+    await picker.setFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+    await expect(page.locator('#toast')).not.toBeEmpty();
+  });
+
   test('the gear is hidden in a shell without settings', async ({ page }) => {
     await mountLauncher(page);
     await expect(page.locator('#settings-open')).toBeHidden();

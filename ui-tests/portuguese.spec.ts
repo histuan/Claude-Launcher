@@ -109,7 +109,7 @@ test.describe('Portuguese', () => {
     });
   }
 
-  test('another language waits for a dialog that is open', async ({ page }) => {
+  test('leaving the settings waits for what is being saved, another language included', async ({ page }) => {
     await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
     await page.evaluate(() => {
       const set = window.launcher.settings!.set.bind(window.launcher.settings);
@@ -121,11 +121,27 @@ test.describe('Portuguese', () => {
     await page.click('#settings-open');
     await page.getByLabel('Language').selectOption('pt');
     await page.keyboard.press('Escape');
-    await page.locator('#whatsnew-link').click();
-    await page.waitForTimeout(800);
-    await expect(page.locator('#whatsnew')).toHaveAttribute('open', '');
-    await page.keyboard.press('Escape');
+    await expect(page.locator('#settings-title')).toBeVisible();
+    await expect(page.locator('#add-account')).toBeVisible();
     await expect(page.locator('#add-account')).toContainText('Adicionar conta');
+    await expect(page.locator('.settings')).toBeHidden();
+  });
+
+  test('another language waits for a dialog that is open', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await page.click('#settings-open');
+    await mock.update(page, { phase: 'available', version: '1.2.0' });
+    await expect(page.locator('#update')).toHaveAttribute('open', '');
+    // Under the dialog, like a file picked before it: a person cannot reach the list now.
+    await page.locator('#setting-language').evaluate((list: HTMLSelectElement) => {
+      list.value = 'pt';
+      list.dispatchEvent(new Event('change'));
+    });
+    await page.waitForTimeout(800);
+    await expect(page.locator('#update')).toHaveAttribute('open', '');
+    await expect(page.locator('#settings-title')).toHaveText('Settings');
+    await page.click('#update-later');
+    await expect(page.locator('#settings-title')).toHaveText('Configurações');
   });
 
   test('another language is drawn at once, back in the settings', async ({ page }) => {

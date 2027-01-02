@@ -44,6 +44,7 @@ export class SettingsPage {
   private last: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private failed = false;
+  private leaving = false;
 
   constructor(
     private readonly api: LauncherApi,
@@ -80,7 +81,12 @@ export class SettingsPage {
     });
   }
 
-  close(): void {
+  /** Once everything is saved: the main screen can close the launcher, and another language draws the page again. */
+  async close(): Promise<void> {
+    if (this.leaving || !this.isOpen) return;
+    this.leaving = true;
+    while (this.waiting > 0) await this.last;
+    this.leaving = false;
     this.page.hidden = true;
     this.closed();
   }
@@ -118,7 +124,7 @@ export class SettingsPage {
   private async speak(): Promise<void> {
     if (this.spoken === language) return;
     while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 500));
-    if (this.waiting === 0 && this.spoken !== language) location.replace(`?lang=${this.spoken}${this.isOpen ? '&settings' : ''}`);
+    if (this.waiting === 0 && this.spoken !== language) location.replace(`?lang=${this.spoken}${this.isOpen && !this.leaving ? '&settings' : ''}`);
   }
 
   private set(change: Partial<Settings>): Promise<boolean> {
@@ -131,7 +137,7 @@ export class SettingsPage {
         this.spoken = state.language ?? language;
         // The switch may have changed sides meanwhile: that is saved next.
         if (state.settings) this.settings = { ...state.settings, provider: this.settings.provider };
-        this.changed(state);
+        this.changed({ ...state, settings: this.settings });
       } catch (error) {
         this.settings = { ...before, provider: this.settings.provider };
         void applyTheme(this.api, this.settings).catch(() => undefined);
@@ -166,8 +172,9 @@ export class SettingsPage {
     this.page.querySelector<HTMLElement>('#setting-reset')?.focus();
   }
 
-  /** The message is at the top, so the page goes up to it. */
+  /** The message is at the top, so the page goes up to it. A file can be picked after a shortcut closed the page. */
   private fail(message: string): void {
+    if (!this.isOpen) return this.say(message);
     this.error.textContent = message;
     this.page.scrollTop = 0;
   }
@@ -228,7 +235,7 @@ export class SettingsPage {
     const s = this.settings;
     const back = h('button', { class: 'back', type: 'button', 'aria-label': text.back, title: text.back });
     back.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4 5 9l6 5M5 9h9"/></svg>';
-    back.addEventListener('click', () => this.close());
+    back.addEventListener('click', () => void this.close());
 
     const themes = h('div', { class: 'themes', role: 'radiogroup', 'aria-label': text.theme });
     for (const theme of THEMES) {
@@ -261,7 +268,7 @@ export class SettingsPage {
       row({ label: text.exportCards, hint: text.exportHint, control: this.button(text.exportButton, () => this.exportCards()) }, 'setting-export'),
       row({ label: text.importCards, hint: text.importHint, control: this.button(text.importButton, () => this.importCards()) }, 'setting-import'),
       h('h2', {}, text.help),
-      row({ label: text.tour, hint: text.tourHint, control: this.button(text.tourButton, async () => { this.close(); this.tour(); }) }, 'setting-tour'),
+      row({ label: text.tour, hint: text.tourHint, control: this.button(text.tourButton, async () => { await this.close(); this.tour(); }) }, 'setting-tour'),
       row({ label: text.report, hint: text.reportHint, control: this.button(text.reportButton, () => this.reportProblem()) }, 'setting-report'),
     ));
   }

@@ -44,8 +44,7 @@ const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 let appSwitch: AppSwitch | null = null;
 /** Set at the start, in a shell that has settings. */
 let settingsView: SettingsPage | null = null;
-const inAntigravity = (): boolean => (
-  (appSwitch?.side ?? state.settings?.provider) === 'antigravity' && state.antigravity !== undefined);
+const inAntigravity = (): boolean => appSwitch?.side === 'antigravity' && state.antigravity !== undefined;
 const shownAccounts = (): Account[] => (inAntigravity() ? state.antigravity! : state.accounts);
 /** The same message about the app whose cards are on screen. */
 const aboutApp = (text: string, antigravity = inAntigravity()): string => (antigravity ? text.replaceAll(strings.apps.claude, strings.apps.antigravity) : text);
@@ -116,6 +115,7 @@ function useState(next: LauncherState): void {
   appSwitch.element.remove();
   appSwitch = null;
   settingsView?.setProvider('claude');
+  renderSignInAvailability();
 }
 
 function renderName(): void {
@@ -624,6 +624,7 @@ let asked: Promise<void> | null = null;
  */
 function ask(opts: Parameters<typeof askNow>[0]): Promise<string | null> {
   const answer = asked ? asked.then(() => askNow(opts)) : askNow(opts);
+  // A turn after the answer: who asked still reads `dialog.returnValue` before the next question clears it.
   const over = (): void => { if (asked === mine) asked = null; };
   const mine: Promise<void> = answer.then(over, over);
   asked = mine;
@@ -797,7 +798,7 @@ async function remove(account: Account): Promise<void> {
   const isRunning = running.has(account.id);
   const ok = isRunning
     ? await askRunning()
-    : await ask({ title: strings.remove.title, body: aboutApp(strings.remove.body(name)), confirm: strings.remove.confirm, danger: true });
+    : await ask({ title: strings.remove.title, body: aboutApp(strings.remove.body(name), antigravity), confirm: strings.remove.confirm, danger: true });
   if (ok === null) return;
   let result = await api.removeAccount(account.id, isRunning);
   // The "Running" indicator is refreshed every ~3 s: the account may have started in between.
@@ -1444,7 +1445,7 @@ async function openRequested(): Promise<void> {
       // Something is being asked or done here: the launcher came to the front and that goes first.
       if (document.querySelector('dialog[open]:not(#tour)')) continue;
       tour.stop(); // it only shows
-      if (settingsView?.isOpen) settingsView.close(); // everything there is already saved
+      await settingsView?.close();
       await openRequest(request);
     }
   } finally {
@@ -1508,6 +1509,7 @@ async function installUpdate(): Promise<void> {
 /** The corner link: the same dialog again; during a sign-in or the memory assistant, the busy message. */
 async function reopenUpdate(): Promise<void> {
   if (!updateOffer) return;
+  clearTimeout(updateRetry);
   const error = await api.updates.show().catch(() => null);
   renderUpdate({ phase: 'available', version: updateOffer });
   if (error) updateError.textContent = strings.update.busy;
@@ -1752,7 +1754,7 @@ if (state.settings && api.settings) {
     if (e.key === ',' && e.ctrlKey && !e.altKey && !settingsPage.isOpen) {
       e.preventDefault();
       openSettings();
-    } else if (e.key === 'Escape' && settingsPage.isOpen) settingsPage.close();
+    } else if (e.key === 'Escape') void settingsPage.close();
   });
   // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
   await applyTheme(api, state.settings).catch(() => undefined);
