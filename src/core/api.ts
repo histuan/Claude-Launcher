@@ -80,6 +80,9 @@ export type ActionError =
   // 1.0.1: --simulate-claude-change keeps the config read-only, so nothing that changes folders or photos runs
   | 'simulated';
 
+/** Where in Claude an account opens. */
+export type OpenAt = 'chat' | 'code' | 'cowork' | 'usage';
+
 export interface ActionResult {
   state: LauncherState;
   error: ActionError | null;
@@ -96,8 +99,11 @@ export interface LauncherApi {
   setDetails(id: string, email: string, realName: string): Promise<LauncherState>;
   /** "Change photo": a square PNG data URL (cropped by the window); null = back to the initial. */
   setPhoto(id: string, dataUrl: string | null): Promise<LauncherState>;
-  /** Closes the launcher once the account's Claude window is visible; error noWindow keeps it open. */
-  openAccount(id: string): Promise<ActionResult>;
+  /**
+   * Closes the launcher once the account's Claude window is visible; error noWindow keeps it open.
+   * `at` (1.4.0) works only in a shell with settings.
+   */
+  openAccount(id: string, at?: OpenAt): Promise<ActionResult>;
   /** Ends only this account's Claude processes ("Close this account"). */
   closeAccount(id: string): Promise<ActionResult>;
   /** Closes the main Claude, stashes its profile and opens a blank Claude to sign in (WINDOWS.md §4). */

@@ -1,7 +1,8 @@
 // Typed window.launcher bridge for Tauri 2 (matches LauncherApi in src/core/api.ts).
 // Loaded before app.js in the Tauri web bundle; uses no Node.js built-ins.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, UpdateStatus,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, SignInStatus, SignInTarget,
+  UpdateStatus,
 } from '../core/api.js';
 import type { ClaudeCheck } from '../core/config.js';
 import { parseChangelog, whatsNewToShow } from '../core/changelog.js';
@@ -129,7 +130,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
     setDetails: (id: string, email: string, realName: string) =>
       invoke<LauncherState>('set_details', { id, email, realName }),
     setPhoto: (id: string, dataUrl: string | null) => invoke<LauncherState>('set_photo', { id, dataUrl }),
-    openAccount: (id: string) => invoke<ActionResult>('open_account', { id }),
+    openAccount: (id: string, at?: OpenAt) => invoke<ActionResult>('open_account', { id, at: at ?? null }),
     closeAccount: (id: string) => trackStateQuery(() => invoke<ActionResult>('close_account', { id })),
     startSignIn: (target: SignInTarget) => invoke<ActionResult>('start_sign_in', { target }),
     confirmSignIn: () => invoke<void>('confirm_sign_in'),

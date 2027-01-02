@@ -1,7 +1,7 @@
 // Typed fake window.launcher implementing LauncherApi for Edge/Playwright UI tests.
 // Checked by `npm run typecheck` (`tsc -p ui-tests`) so missing or mismatched methods fail at compile time.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, TitleBarColours,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, SignInStatus, SignInTarget, TitleBarColours,
   UpdateStatus,
 } from '../src/core/api.js';
 import type { Settings } from '../src/core/settings.js';
@@ -44,6 +44,7 @@ export interface FakeLauncherCallLog {
   atLogin: boolean[];
   copyEmail: string[];
   openLogFolder: number;
+  openAccount: [id: string, at?: OpenAt][];
 }
 
 export interface FakeLauncherMock {
@@ -119,6 +120,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     atLogin: [],
     copyEmail: [],
     openLogFolder: 0,
+    openAccount: [],
   };
 
   const takeError = (key: NextErrorKey): ActionError | null => {
@@ -162,7 +164,10 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       state = { ...state, photos };
       return Promise.resolve(snapshot());
     },
-    openAccount: (_id: string) => resultWith('openAccount'),
+    openAccount: (id: string, at?: OpenAt) => {
+      calls.openAccount.push(at ? [id, at] : [id]);
+      return resultWith('openAccount');
+    },
     closeAccount: (_id: string) => resultWith('closeAccount'),
     startSignIn: (_target: SignInTarget) => new Promise<ActionResult>((resolve) => {
       pendingStart = resolve;

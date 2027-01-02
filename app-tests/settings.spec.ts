@@ -43,8 +43,19 @@ test.describe('Tauri app: settings', () => {
       await expect(app.page.locator('.card').nth(1).locator('.running')).toHaveText('Running');
       expect(app.isAlive(), 'the launcher stays open').toBe(true);
       // The first open must not leave the launcher locked.
-      await app.page.locator('.card .card-open').nth(2).click();
+      await app.page.keyboard.press('3');
       await expect.poll(() => listProcessesInDir(env.root).filter(isFakeClaudeMain).length).toBe(2);
+
+      // A link goes to the right account, open or not, and only once.
+      const links = (dir: string): string[] => readFileSync(path.join(dir, 'fake-claude.log'), 'utf8')
+        .split(/\r?\n/).filter((line) => line.includes('link ')).map((line) => line.slice(line.indexOf('claude://')));
+      expect(links(workDir)).toEqual([]);
+      await expect(app.page.locator('.card .card-open').nth(2)).toBeEnabled();
+      await app.page.locator('.card .card-menu').nth(1).click();
+      await app.page.getByRole('menuitem', { name: 'Open at…' }).click();
+      await app.page.getByRole('menuitem', { name: 'Usage' }).click();
+      await expect.poll(() => links(workDir)).toEqual(['claude://claude.ai/settings/usage']);
+      expect(listProcessesInDir(env.root).filter(isFakeClaudeMain).length).toBe(2);
 
       await app.close();
       app = await launchTauriApp(env);

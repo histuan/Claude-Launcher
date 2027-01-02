@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::{Account, ActionError, ActionResult, LauncherState};
@@ -941,6 +942,27 @@ pub fn set_details(
     Ok(build_state(&app, &store, &accounts, &cfg))
 }
 
+/// Where in Claude to open an account. The page sends the name, never an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenAt {
+    Chat,
+    Code,
+    Cowork,
+    Usage,
+}
+
+impl OpenAt {
+    fn link(self) -> &'static str {
+        match self {
+            Self::Chat => "claude://claude.ai/new",
+            Self::Code => "claude://code/new",
+            Self::Cowork => "claude://cowork/new",
+            Self::Usage => "claude://claude.ai/settings/usage",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OpenOutcome {
     error: Option<ActionError>,
@@ -1059,6 +1081,7 @@ pub fn open_account(
     accounts: State<'_, AccountsState>,
     log: State<'_, TimingsLog>,
     id: String,
+    at: Option<OpenAt>,
 ) -> ActionResult {
     let cfg = store.current();
     let outcome = execute_open_account(
@@ -1072,7 +1095,7 @@ pub fn open_account(
             })?;
             claude::create_profile_dir(dir, &user_profile)
         },
-        claude::launch_and_wait_for_window,
+        |exe, dir| claude::launch_and_wait_for_window(exe, dir, at.map(OpenAt::link)),
         claude::bring_to_front,
     );
 

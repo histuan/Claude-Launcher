@@ -217,6 +217,13 @@ Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\clau
    and photos stay.
 7. With **Copy the e-mail when signing in** on, **Sign in again** on an account with an e-mail puts it on the clipboard.
 
+### Quick actions and number keys (#37, Tauri version only)
+
+1. Card menu > **Open at…** > **New chat**, **New Code session**, **New Cowork task** and **Usage**, once with the account
+   closed and once with it already open: that account's Claude comes up on the chosen screen, and no other account moves.
+2. Press **2** on the main screen: the second account opens. Nothing opens while typing a name, in a menu, in a dialog or
+   in Settings.
+
 ### Automated UI screens and accessibility (step 2 of #83)
 
 These tests open `out/web/` in headless Microsoft Edge with a typed fake `window.launcher`, fixed clock, fixed greeting

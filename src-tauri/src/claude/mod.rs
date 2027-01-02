@@ -351,9 +351,18 @@ pub fn delete_profile_dir(dir: &str, user_profile: &str) -> io::Result<()> {
 /// Starts Claude detached from the launcher, with no console window and stdio ignored.
 /// Main receives no flags; extra accounts receive `--user-data-dir=<profile_dir>`.
 pub fn launch_claude(exe: &str, profile_dir: Option<&str>) -> io::Result<()> {
+    launch_claude_at(exe, profile_dir, None)
+}
+
+/// Like `launch_claude`, on the screen of a `claude://` link. Claude keeps one instance per profile, so the link
+/// reaches the right account even when it is already open (docs/perf/README.md, question 1).
+fn launch_claude_at(exe: &str, profile_dir: Option<&str>, link: Option<&str>) -> io::Result<()> {
     let mut cmd = Command::new(exe);
     if let Some(dir) = profile_dir {
         cmd.arg(format!("--user-data-dir={dir}"));
+    }
+    if let Some(link) = link {
+        cmd.arg(link);
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -424,14 +433,16 @@ where
 }
 
 /// Production helper that runs `launch_until_window` with real wall clock and thread sleep.
+/// The link goes only with the first launch: the second one just brings up a window that did not show.
 pub fn launch_and_wait_for_window(
     exe: &str,
     profile_dir: Option<&str>,
+    mut link: Option<&str>,
 ) -> Result<Option<u32>, io::Error> {
     let origin = Instant::now();
     launch_until_window(
         WindowWaitConfig::default(),
-        || launch_claude(exe, profile_dir),
+        || launch_claude_at(exe, profile_dir, link.take()),
         || {
             let procs = query_claude_windows(Some(exe)).ok()?;
             window_pid(&procs, profile_dir)

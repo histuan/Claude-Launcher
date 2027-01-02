@@ -1,6 +1,6 @@
 import {
   START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type SignInStatus, type SignInTarget, type StartStep,
-  type UpdateStatus, type ChangelogEntry,
+  type UpdateStatus, type ChangelogEntry, type OpenAt,
 } from '../core/api.js';
 import { cardBadge, cardStatus } from '../core/card.js';
 import type { Account } from '../core/config.js';
@@ -131,7 +131,7 @@ function editName(): void {
 function renderCards(): void {
   const hide = state.settings?.privacy === true;
   byId('cards').classList.toggle('private', hide);
-  const cards = state.accounts.map((account) => {
+  const cards = state.accounts.map((account, i) => {
     const name = cardName(account);
     const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
       avatar(account, name),
@@ -139,6 +139,10 @@ function renderCards(): void {
       h('span', { class: 'email clip' }, hide ? '' : account.email ?? ''),
       h('span', { class: 'real-name clip' }, hide ? '' : account.realName ?? ''),
     );
+    if (state.settings && i < 9) {
+      open.title = strings.openKey(i + 1);
+      open.setAttribute('aria-keyshortcuts', String(i + 1));
+    }
     // 1.0.1: a click always opens the account (a signed-out one shows Claude's own sign-in); Sign in again is in ⋯.
     open.addEventListener('click', () => void openAccount(account, open));
     const shown = cardStatus(running.has(account.id), isSignedOut(account), state.checking.includes(account.id));
@@ -165,15 +169,22 @@ function avatar(account: Account, name: string): HTMLElement {
     : h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial(name));
 }
 
-async function openAccount(account: Account, button: HTMLButtonElement): Promise<void> {
+async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
   try {
-    await showResult(await api.openAccount(account.id)); // on success the launcher closes by itself
+    await showResult(await api.openAccount(account.id, at)); // on success the launcher closes by itself
   } finally {
     button.disabled = false;
   }
 }
+
+/** Keys 1 to 9 open the first nine cards (1.4.0), only on the main screen and never while typing. */
+document.addEventListener('keydown', (e) => {
+  if (!state.settings || !/^[1-9]$/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  if (menuOwner || !byId('cards').offsetParent || document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement) return;
+  byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[Number(e.key) - 1]?.click();
+});
 
 // ---------- "Running" indicator: every ~3 s while the window is visible ----------
 // When an account starts or stops running, the cards are drawn again with a fresh "Not signed in" check. A running
@@ -255,6 +266,7 @@ function openMenu(account: Account, owner: HTMLElement): void {
   const item = menuItem;
   const items = isMain(account) ? []
     : [signInOff() ? item(strings.menu.signIn, null, { title: signInOffText() }) : item(strings.menu.signIn, () => void signIn(account))];
+  if (state.settings && !isSignedOut(account)) items.unshift(openAtItem(account, owner));
   items.push(
     item(strings.menu.rename, () => void rename(account)),
     item(strings.menu.editDetails, () => void editDetails(account)),
@@ -281,10 +293,21 @@ function showMenu(owner: HTMLElement, items: HTMLElement[], title?: string): voi
   const box = owner.getBoundingClientRect();
   const left = Math.min(box.left, window.innerWidth - menu.offsetWidth - 8);
   menu.style.left = `${Math.max(8, left)}px`;
-  menu.style.top = `${box.bottom + 4}px`;
+  // A long menu goes up, over its button, instead of off the smallest window.
+  menu.style.top = `${Math.max(8, Math.min(box.bottom + 4, window.innerHeight - menu.offsetHeight - 8))}px`;
   menuOwner = owner;
   owner.setAttribute('aria-expanded', 'true');
   items[0]?.focus();
+}
+
+/** "Open at…": the menu turns into the screens of Claude that have a link (1.4.0). */
+function openAtItem(account: Account, owner: HTMLElement): HTMLButtonElement {
+  return menuItem(strings.menu.openAt, () => {
+    const card = owner.parentElement?.querySelector<HTMLButtonElement>('.card-open');
+    const places = Object.entries(strings.menu.openAtPlaces) as [OpenAt, string][];
+    showMenu(owner, places.map(([at, text]) => menuItem(text, () => { if (card) void openAccount(account, card, at); })),
+      strings.menu.openAtTitle);
+  });
 }
 
 /** "Receive memories from…": the menu turns into the list of the other signed-in accounts (Phase 5.1). */

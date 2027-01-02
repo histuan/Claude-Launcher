@@ -13,6 +13,8 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - **Settings** (the gear in the top-right corner, or Ctrl+,): theme, privacy mode, greeting, whether the launcher closes
   after opening an account, opening it when Windows starts, the log folder, and a reset. Only in the Tauri version.
 - **Sign in again** copies the account's e-mail, ready to paste. It can be turned off in Settings.
+- **Open at…** in the card menu opens the account on a new chat, a new Code session, a new Cowork task or the usage page.
+- Keys **1** to **9** open the first nine cards.
 - Three new looks: **Light**, **Graphite** and **System**, which follows Windows. Today's look stays the default.
 - **Privacy mode** hides e-mails, photos and real names, for screenshots and shared screens.
 

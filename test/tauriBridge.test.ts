@@ -99,6 +99,7 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
   await api.settings!.copyEmail('work');
   await api.settings!.openLogFolder();
   await api.openAccount('main');
+  await api.openAccount('work', 'usage');
   await api.closeAccount('work');
   await api.startSignIn({ label: 'Work', email: 'johndoe@email.com', realName: 'John Doe' });
   await api.startSignIn({ accountId: 'work' });
@@ -144,7 +145,8 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     { cmd: 'set_at_login', args: { on: true } },
     { cmd: 'copy_email', args: { id: 'work' } },
     { cmd: 'open_log_folder', args: undefined },
-    { cmd: 'open_account', args: { id: 'main' } },
+    { cmd: 'open_account', args: { id: 'main', at: null } },
+    { cmd: 'open_account', args: { id: 'work', at: 'usage' } },
     { cmd: 'close_account', args: { id: 'work' } },
     { cmd: 'start_sign_in', args: { target: { label: 'Work', email: 'johndoe@email.com', realName: 'John Doe' } } },
     { cmd: 'start_sign_in', args: { target: { accountId: 'work' } } },
