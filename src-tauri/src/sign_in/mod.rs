@@ -17,7 +17,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -636,12 +636,15 @@ pub(super) fn set_aside_folders(paths: &Paths) -> io::Result<Vec<String>> {
     Ok(found)
 }
 
-/// Whether `Continue sign-in` is safe at startup: ONLY when the marker is still `signing-in`,
+/// Whether `Continue sign-in` is safe at startup: ONLY when this version wrote the marker (one from
+/// 1.0.x is always restored: `moving` does not exist there, and 1.0.5 kept the Main profile inside
+/// `Claude-Data`, which Claude reports as renamed), it is still `signing-in`,
 /// the card's drive is reachable, 1.0.x is proven not to have moved the session (`Ok(false)`),
 /// and the Main profile is proven to be set aside as a real folder (never when `stashed == false`
 /// or stash is missing/link).
 pub fn can_continue(marker: &Marker) -> bool {
-    marker.state == State::SigningIn
+    marker.version == marker::VERSION
+        && marker.state == State::SigningIn
         && marker.stashed
         && matches!(real_dir_exists(&marker.stash), Ok(true))
         && exists(&marker.account.profile_dir).is_ok()
@@ -946,11 +949,15 @@ struct LiveFlowSystem {
     known_exe: Mutex<Option<String>>,
     origin: Instant,
     poller_running: Arc<AtomicBool>,
-    window_ready: Arc<AtomicBool>,
+    window_gate: WindowGate,
     live_slot: &'static LiveSignInSlot,
 }
 
 impl LiveFlowSystem {
+    fn emit(&self, status: &SignInStatus) {
+        let _ = self.app.emit("launcher:sign-in", status);
+    }
+
     fn known_exe(&self) -> Option<String> {
         self.known_exe
             .lock()
@@ -1104,9 +1111,7 @@ impl FlowSystem for LiveFlowSystem {
                 accounts.forget_signed_in(&account.id);
             }
         }
-        if self.window_ready.load(Ordering::SeqCst) {
-            let _ = self.app.emit("launcher:sign-in", &status);
-        }
+        self.window_gate.deliver(status, |s| self.emit(s));
     }
 
     fn log(&self, line: String) {
@@ -1141,7 +1146,7 @@ impl SignInManager {
                     known_exe: Mutex::new(None),
                     origin: Instant::now(),
                     poller_running: Arc::new(AtomicBool::new(false)),
-                    window_ready: Arc::new(AtomicBool::new(false)),
+                    window_gate: WindowGate::default(),
                     live_slot: &ACTIVE_LIVE_SIGN_IN,
                 },
                 FlowTimings::default(),
@@ -1192,14 +1197,19 @@ impl SignInManager {
         let Some(flow) = &self.flow else {
             return;
         };
-        on_window_ready_with(flow, &flow.sys.window_ready, || self.ensure_poller());
+        on_window_ready_with(
+            flow,
+            &flow.sys.window_gate,
+            |status| flow.sys.emit(status),
+            || self.ensure_poller(),
+        );
     }
 
     fn resume_continued(&self, marker: Marker) -> Option<Notice> {
         let Some(flow) = &self.flow else {
             return None;
         };
-        resume_continued_with(flow, self.live_slot, &flow.sys.window_ready, marker, || {
+        resume_continued_with(flow, self.live_slot, &flow.sys.window_gate, marker, || {
             self.ensure_poller()
         })
     }
@@ -1239,15 +1249,60 @@ fn ensure_poller_with<S, FSpawn>(
     }
 }
 
-fn on_window_ready_with<S, FStartPoller>(
+/// Statuses reach the interface only once it listens. The last one from before that waits here: without
+/// it, a Cancel pressed on a window shown early would leave the sign-in dialog open for good.
+#[derive(Default)]
+struct WindowGate(Mutex<WindowGateState>);
+
+#[derive(Default)]
+struct WindowGateState {
+    open: bool,
+    missed: Option<SignInStatus>,
+}
+
+impl WindowGate {
+    fn lock(&self) -> MutexGuard<'_, WindowGateState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Emits under the lock, so a status kept by `deliver` never arrives after a newer one.
+    fn deliver(&self, status: SignInStatus, emit: impl FnOnce(&SignInStatus)) {
+        let mut gate = self.lock();
+        if gate.open {
+            emit(&status);
+        } else {
+            gate.missed = Some(status);
+        }
+    }
+
+    fn open(&self, emit: impl FnOnce(&SignInStatus)) {
+        let mut gate = self.lock();
+        gate.open = true;
+        if let Some(status) = gate.missed.take() {
+            emit(&status);
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.lock().open
+    }
+
+    fn forget_missed(&self) {
+        self.lock().missed = None;
+    }
+}
+
+fn on_window_ready_with<S, FEmit, FStartPoller>(
     flow: &Arc<SignInFlow<S>>,
-    window_ready: &AtomicBool,
+    window_gate: &WindowGate,
+    emit: FEmit,
     start_poller: FStartPoller,
 ) where
     S: FlowSystem,
+    FEmit: FnOnce(&SignInStatus),
     FStartPoller: FnOnce(),
 {
-    window_ready.store(true, Ordering::SeqCst);
+    window_gate.open(emit);
     if flow.is_active() {
         start_poller();
     }
@@ -1256,7 +1311,7 @@ fn on_window_ready_with<S, FStartPoller>(
 fn resume_continued_with<S, FStartPoller>(
     flow: &Arc<SignInFlow<S>>,
     live_slot: &LiveSignInSlot,
-    window_ready: &AtomicBool,
+    window_gate: &WindowGate,
     marker: Marker,
     start_poller: FStartPoller,
 ) -> Option<Notice>
@@ -1266,11 +1321,13 @@ where
 {
     let live_guard = live_slot.try_reserve(Some(marker.account.id.clone()))?;
     let status = flow.recover(marker.clone(), RecoveryChoice::Continue);
+    // No window exists yet: it reads the current status when it loads, and a failure becomes a notice.
+    window_gate.forget_missed();
     if flow.is_active() {
         live_guard.commit();
-        // Do not start polling before `cards_shown` (`window_ready`): `AccountsState`,
+        // Do not start polling before `cards_shown` (an open `window_gate`): `AccountsState`,
         // `SignInManager`, the main window and JS listeners do not exist yet.
-        if window_ready.load(Ordering::SeqCst) {
+        if window_gate.is_open() {
             start_poller();
         }
         return None;
@@ -1320,9 +1377,10 @@ where
         Some(guard) => guard,
         None => return Some(ActionError::Pending),
     };
-    if flow.is_active() {
+    // Also before the lookups: closing the launcher waits for this start, or stops it (F15 T2).
+    let Some(reserved_start) = flow.reserve_start() else {
         return Some(ActionError::Pending);
-    }
+    };
     let initial_target_id = match &target {
         SignInTarget::Existing { account_id } => Some(account_id.clone()),
         SignInTarget::New { .. } => None,
@@ -1411,7 +1469,7 @@ where
 
     live_guard.set_target_card(account.id.clone());
     on_before_start(&exe);
-    match flow.start(&slot, account) {
+    match flow.start_reserved(reserved_start, &slot, account) {
         Ok(()) => {
             live_guard.commit();
             on_started();
@@ -1450,7 +1508,7 @@ fn run_start_sign_in(
         |exe| {
             sign_in.set_known_exe(exe);
             if let Some(flow) = &sign_in.flow {
-                flow.sys.window_ready.store(true, Ordering::SeqCst);
+                flow.sys.window_gate.open(|status| flow.sys.emit(status));
             }
         },
         || sign_in.ensure_poller(),
