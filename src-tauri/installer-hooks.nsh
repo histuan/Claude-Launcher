@@ -13,6 +13,8 @@
     ${IfNot} ${FileExists} "$R0\${OLD_NAME}.exe"
       Delete "$R0\Uninstall ${OLD_NAME}.exe"
       RMDir "$R0"
+      ; Only installers it downloaded, about 90 MB each. The running one, if it came from there, stays.
+      RMDir /r "$LOCALAPPDATA\claude-launcher-updater"
     ${EndIf}
   ${EndIf}
 
@@ -22,5 +24,12 @@
   ${IfNot} ${Errors}
     Delete "$DESKTOP\${PRODUCTNAME}.lnk"
     nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "--updated"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; WebView2's own cache. The cards, the photos and the settings are in another folder and stay.
+  ${If} $UpdateMode <> 1
+    RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
 !macroend
