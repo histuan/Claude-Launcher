@@ -295,11 +295,12 @@ let opening: Promise<ActionResult> | null = null;
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
+  const mine = api.openAccount(account.id, at);
+  opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
-    opening = api.openAccount(account.id, at);
-    await showResult(await opening); // on success the launcher closes by itself
+    await showResult(await mine); // on success the launcher closes by itself
   } finally {
-    opening = null;
+    if (opening === mine) opening = null;
     button.disabled = false;
   }
 }

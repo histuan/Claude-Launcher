@@ -49,6 +49,26 @@ test.describe('Shortcuts', () => {
     await expect.poll(async () => (await mock.getCalls(page)).openAccount.map(([id]) => id)).toEqual(['main', 'studio', 'work']);
   });
 
+  test('a click on another card while one opens does not lose the next shortcut', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await page.evaluate(() => {
+      const open = window.launcher.openAccount.bind(window.launcher);
+      let busy = false;
+      // The shell: a second one is refused at once, without a message.
+      window.launcher.openAccount = async (id, at) => {
+        if (busy) return { state: await window.launcher.getState(), error: null };
+        busy = true;
+        await new Promise((r) => { setTimeout(r, 300); });
+        busy = false;
+        return open(id, at);
+      };
+    });
+    await page.locator('.card-open').nth(0).click();
+    await page.locator('.card-open').nth(1).click();
+    await mock.openRequest(page, { id: 'studio', error: null });
+    await expect.poll(async () => (await mock.getCalls(page)).openAccount.map(([id]) => id)).toEqual(['main', 'studio']);
+  });
+
   test('a shortcut to a removed card, or that failed without a window, explains it', async ({ page }) => {
     await mountLauncher(page, { ...withSettings, openRequest: { id: 'removed', error: 'gone' } });
     await expect(page.locator('#dialog-title')).toHaveText('This card no longer exists');
