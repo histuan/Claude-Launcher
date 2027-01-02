@@ -109,6 +109,7 @@ export const strings = {
     open: 'Settings (Ctrl+,)',
     back: 'Back (Esc)',
     notSaved: 'The setting could not be saved. Nothing was changed.',
+    logsFailed: 'The folder could not be opened.',
     appearance: 'Appearance',
     theme: 'Theme',
     themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,

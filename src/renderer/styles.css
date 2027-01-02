@@ -90,6 +90,7 @@ main {
 #greeting-suffix:empty { display: none; }
 .name-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .name { cursor: text; border-radius: 6px; min-width: 0; }
+.name.private { cursor: inherit; }
 .pencil {
   position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%);
   display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
@@ -433,7 +434,7 @@ dialog .text-link { color: var(--accent-text); }
 @media (max-width: 760px) {
   .settings .heading { margin-left: 0; }
   /* A long greeting with its pencil ends before the gear */
-  body:has(.gear:not([hidden])) .greeting { padding: 0 60px; }
+  body:has(nav:not([hidden])) .greeting { padding: 0 60px; }
 }
 @media (prefers-reduced-motion: reduce) { .gear, .settings .back, .setting button, .switch, .switch::before, .pictures { transition: none; } }
 @media (forced-colors: active) {

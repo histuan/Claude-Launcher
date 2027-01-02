@@ -88,9 +88,17 @@ function updateGreetingForTime(now: Date = new Date()): void {
   renderGreetingText();
 }
 
+/** Only the settings page changes the settings: an answer asked for before a change would bring the old ones back. */
+function useState(next: LauncherState): void {
+  state = { ...next, settings: state.settings };
+}
+
 function renderName(): void {
-  const name = state.settings?.privacy ? strings.greetingNoName
-    : state.greetingName ?? (state.defaultName || strings.greetingNoName);
+  if (state.settings?.privacy) { // not editable: the field would show the name
+    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, strings.greetingNoName));
+    return;
+  }
+  const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
   }, name);
@@ -112,7 +120,7 @@ function editName(): void {
   const finish = async (save: boolean): Promise<void> => {
     if (done) return;
     done = true;
-    if (save) state = await api.setGreetingName(input.value);
+    if (save) useState(await api.setGreetingName(input.value));
     renderName();
     byId('name-wrap').querySelector<HTMLElement>('.name')?.focus();
   };
@@ -285,7 +293,7 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   const availabilityChanged = fresh.signInAvailable !== state.signInAvailable;
   if (cardsSame && !nameChanged && !availabilityChanged) return;
   running = nextRunning;
-  state = { ...fresh, settings: state.settings }; // only this window changes them, and this read may be older
+  useState(fresh);
   if (!cardsSame) {
     closeMenu(); // its card is about to be replaced
     renderCards();
@@ -520,7 +528,7 @@ function ask(opts: {
 async function rename(account: Account): Promise<void> {
   const label = await ask({ title: strings.rename.title, value: cardName(account), confirm: strings.rename.save });
   if (label === null) return;
-  state = await api.renameAccount(account.id, label);
+  useState(await api.renameAccount(account.id, label));
   renderCards();
 }
 
@@ -585,7 +593,7 @@ async function editDetails(account: Account): Promise<void> {
     email: account.email ?? '', realName: account.realName ?? '',
   });
   if (!details) return;
-  state = await api.setDetails(account.id, details.email, details.realName ?? '');
+  useState(await api.setDetails(account.id, details.email, details.realName ?? ''));
   renderCards();
 }
 
@@ -631,7 +639,7 @@ async function usePhoto(account: Account, file: File): Promise<void> {
 }
 
 async function setPhoto(account: Account, dataUrl: string | null): Promise<void> {
-  state = await api.setPhoto(account.id, dataUrl);
+  useState(await api.setPhoto(account.id, dataUrl));
   renderCards();
 }
 
@@ -1166,7 +1174,7 @@ function showSignIn(status: SignInStatus): void {
 }
 
 async function signInFinished(status: SignInStatus): Promise<void> {
-  state = await api.getState();
+  useState(await api.getState());
   renderCards();
   renderSignInAvailability();
   if (status.phase === 'done') {
@@ -1184,7 +1192,7 @@ api.onSignIn(showSignIn);
 
 /** Shows the new cards, or the error message in the dialog. */
 async function showResult(result: ActionResult): Promise<void> {
-  state = result.state;
+  useState(result.state);
   renderCards();
   renderSignInAvailability();
   if (result.error) {
@@ -1388,7 +1396,7 @@ diagnostics.addEventListener('click', async () => {
 // Settings (1.2.0): only in a shell that has them.
 const gear = byId<HTMLButtonElement>('settings-open');
 if (state.settings && api.settings) {
-  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear];
+  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear.parentElement!];
   const settingsPage = new SettingsPage(api, state.settings, (next) => {
     const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
     state = next;
@@ -1412,7 +1420,7 @@ if (state.settings && api.settings) {
     for (const el of mainView) el.hidden = true;
     settingsPage.open();
   };
-  gear.hidden = false;
+  gear.parentElement!.hidden = false; // an empty landmark is not announced
   gear.title = strings.settings.open;
   gear.setAttribute('aria-label', strings.settings.title);
   gear.addEventListener('click', openSettings);
