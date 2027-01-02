@@ -23,7 +23,7 @@ use crate::accounts::{
 use crate::api::{Account, ActionError, MarkerAccount, SignInStatus, SignInTarget, StartStep};
 use crate::claude::lookup::ClaudeSource;
 use crate::claude::profile::{DefaultProfile, STASH_SUFFIX};
-use crate::claude::ClaudeLookup;
+use crate::claude::{ClaudeLookup, SelectedProcess};
 use crate::log::TimingsLog;
 use crate::store::{self, CachedClaude, ConfigStore};
 
@@ -56,6 +56,8 @@ struct FakeState {
     inside_pids: Vec<u32>,
     kill_works: bool,
     graceful_works: bool,
+    /// What Claude leaves running when it closes by itself.
+    helpers: Vec<SelectedProcess>,
     launches: usize,
     calls: Vec<String>,
     sleeps: Vec<Duration>,
@@ -88,6 +90,7 @@ impl Default for FakeState {
             inside_pids: Vec::new(),
             kill_works: true,
             graceful_works: false,
+            helpers: Vec::new(),
             launches: 0,
             calls: Vec::new(),
             sleeps: Vec::new(),
@@ -318,7 +321,7 @@ impl FlowSystem for FakeSys {
         Ok(DefaultWindows { pids, visible })
     }
 
-    fn close_gracefully(&self, pids: &[u32]) {
+    fn close_gracefully(&self, pids: &[u32]) -> Vec<SelectedProcess> {
         let hook = {
             let mut g = self.state.lock().unwrap();
             let list = pids
@@ -340,6 +343,17 @@ impl FlowSystem for FakeSys {
             h(pids);
             self.state.lock().unwrap().graceful_hook = Some(h);
         }
+        self.state.lock().unwrap().helpers.clone()
+    }
+
+    fn end_helpers(&self, helpers: &[SelectedProcess]) -> usize {
+        if !helpers.is_empty() {
+            let mut g = self.state.lock().unwrap();
+            g.calls.push(format!("helpers:{}", helpers.len()));
+            // They hold the Main folder until they are ended.
+            g.helpers.clear();
+        }
+        helpers.len()
     }
 
     fn kill_default(&self, only_main_pids: Option<&[u32]>) -> Result<(), String> {
@@ -1286,6 +1300,54 @@ fn start_emits_steps_in_order_and_respects_graceful_vs_forced_close() {
         .count();
     assert_eq!(exit_polls, 4, "exit polled every 250 ms for 1 s");
     assert_eq!(forced.sys.state.lock().unwrap().other_pids, vec![44]);
+}
+
+/// An extension server that outlives Claude keeps a file of the Main profile open, and Windows then refuses to move it.
+#[test]
+fn what_claude_leaves_running_is_ended_before_the_main_profile_moves() {
+    let helper = SelectedProcess {
+        pid: 21,
+        parent_pid: 11,
+        created_at: 1,
+        image_name: "node.exe".into(),
+        exe: None,
+        command_line: None,
+        is_main: false,
+    };
+    for graceful_works in [true, false] {
+        let flow = make_flow(
+            "helpers",
+            WorldOpts {
+                graceful_works,
+                ..WorldOpts::default()
+            },
+        );
+        flow.sys.state.lock().unwrap().helpers = vec![helper.clone()];
+        let state = Arc::clone(&flow.sys.state);
+        flow.sys.state.lock().unwrap().in_use_hook = Some(Box::new(move |_, _| {
+            let g = state.lock().unwrap();
+            assert!(g.helpers.is_empty(), "checked and moved only after them");
+            Ok(false)
+        }));
+        assert_eq!(
+            flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+            Ok(())
+        );
+        assert_eq!(flow.sys.calls().last().unwrap(), "helpers:1");
+    }
+
+    // Claude opened again meanwhile: nothing more is ended, the new one may be using them.
+    let flow = make_flow("helpers-reopened", WorldOpts::default());
+    flow.sys.state.lock().unwrap().helpers = vec![helper];
+    let state = Arc::clone(&flow.sys.state);
+    flow.sys.state.lock().unwrap().graceful_hook = Some(Box::new(move |_| {
+        state.lock().unwrap().pids = vec![99];
+    }));
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Reopened)
+    );
+    assert_eq!(flow.sys.calls(), vec!["graceful:11"]);
 }
 
 #[test]
