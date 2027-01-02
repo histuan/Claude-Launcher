@@ -112,7 +112,7 @@ a serif greeting, a row of account cards, one primary button, and a discreet cor
 dialog over that screen.
 
 **Key Characteristics:**
-- Dark warm greys, one clay accent, no gradients.
+- Dark warm greys by default, one clay accent, no gradients. Light and Graphite are the same roles in other values.
 - Serif for names and titles, sans for everything you read or click.
 - Flat surfaces with 1px borders; the only shadow is the floating card menu.
 - Short plain English; every text lives in `src/renderer/strings.ts`.
@@ -141,6 +141,11 @@ Warm charcoal neutrals with a single clay accent.
 
 **The One Accent Rule.** Clay is the only saturated colour on screen besides the running dot and danger red. A new
 element gets a neutral first; clay only if it is the main action or a link.
+
+### Palettes (1.2.0)
+`[data-theme]` on `<html>` picks Warm dark (the default), Graphite or Light. A palette only gives other values to the
+variables above, so never write a colour in a component. Text on a clay or red fill uses `--on-accent` / `--on-danger`,
+not `--bg`. `test/themes.test.ts` checks the contrast of every pair; add new pairs there.
 
 ## Typography
 
@@ -190,9 +195,18 @@ Reuse these before writing new CSS.
 - Button rows are right-aligned with 8px gaps; the primary is last (rightmost).
 - **Text link** (`.text-link`): no background, clay text, underline on hover.
 
+### Settings page (`.settings`)
+A second view in the same window, not a dialog: one centred column of 600px with section titles, and rows (`.setting`)
+with the name on the left and one control on the right. A change applies and is saved at once. Controls: `.switch`
+(a checkbox), a plain `select`, a secondary button for actions, and `.theme` pictures (radio buttons). Resetting asks
+first in a danger dialog.
+
 ### Cards (`.card`)
 160 x 216, surface with border, clay border on hover. "Running" top-left, ⋯ menu top-right, Main badge at the
 bottom.
+
+A card can have one of six colors (`[data-color]`, the same in every palette, dark text on top): it fills the initial,
+or rings the photo. The color never carries a meaning of its own.
 
 ### Pills (`.badge`, `.tag`)
 1px `--border` outline, 999px radius, 10-11px text in muted grey. A pill that marks the current item uses

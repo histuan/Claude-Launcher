@@ -1,8 +1,8 @@
 import {
-  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type SignInStatus, type SignInTarget, type StartStep,
-  type UpdateStatus, type ChangelogEntry,
+  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type OpenRequest, type SignInStatus, type SignInTarget, type StartStep,
+  type UpdateStatus, type ChangelogEntry, type OpenAt,
 } from '../core/api.js';
-import { cardBadge, cardStatus } from '../core/card.js';
+import { CARD_COLORS, cardBadge, cardStatus, type CardColor } from '../core/card.js';
 import type { Account } from '../core/config.js';
 import { checkDetails, type Details } from '../core/details.js';
 import {
@@ -14,6 +14,7 @@ import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
 import { pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
 import { updateView } from '../core/updateView.js';
 import { h } from './dom.js';
+import { applyTheme, SettingsPage } from './settings.js';
 import { strings } from './strings.js';
 import { releaseList } from './whatsNew.js';
 
@@ -80,12 +81,23 @@ function updateGreetingForTime(now: Date = new Date()): void {
   if (nextSlot === greetingSlot && greetingTemplate !== null) return;
   const last = greetingTemplate ?? readLastGreeting();
   greetingSlot = nextSlot;
-  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, { last });
+  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, {
+    last, varied: state.settings?.greeting !== 'classic',
+  });
   saveLastGreeting(greetingTemplate);
   renderGreetingText();
 }
 
+/** Only the settings page changes the settings: an answer asked for before a change would bring the old ones back. */
+function useState(next: LauncherState): void {
+  state = { ...next, settings: state.settings };
+}
+
 function renderName(): void {
+  if (state.settings?.privacy) { // not editable: the field would show the name
+    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, strings.greetingNoName));
+    return;
+  }
   const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
@@ -108,7 +120,7 @@ function editName(): void {
   const finish = async (save: boolean): Promise<void> => {
     if (done) return;
     done = true;
-    if (save) state = await api.setGreetingName(input.value);
+    if (save) useState(await api.setGreetingName(input.value));
     renderName();
     byId('name-wrap').querySelector<HTMLElement>('.name')?.focus();
   };
@@ -125,14 +137,23 @@ function editName(): void {
 // ---------- Cards (SCOPE §2.2) ----------
 
 function renderCards(): void {
-  const cards = state.accounts.map((account) => {
+  if (dragged) return; // drawn when it is dropped
+  const hide = state.settings?.privacy === true;
+  byId('cards').classList.toggle('private', hide);
+  const cards = state.accounts.map((account, i) => {
     const name = cardName(account);
     const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
       avatar(account, name),
       h('span', { class: 'label clip' }, name),
-      h('span', { class: 'email clip' }, account.email ?? ''),
-      h('span', { class: 'real-name clip' }, account.realName ?? ''),
+      h('span', { class: 'email clip' }, hide ? '' : account.email ?? ''),
+      h('span', { class: 'real-name clip' }, hide ? '' : account.realName ?? ''),
     );
+    if (state.settings && i < 9) {
+      open.title = strings.openKey(i + 1);
+      open.setAttribute('aria-keyshortcuts', String(i + 1));
+    }
+    const movable = api.cards !== undefined && !isMain(account);
+    if (movable) open.title = [open.title, strings.moveCard].filter(Boolean).join('\n');
     // 1.0.1: a click always opens the account (a signed-out one shows Claude's own sign-in); Sign in again is in ⋯.
     open.addEventListener('click', () => void openAccount(account, open));
     const shown = cardStatus(running.has(account.id), isSignedOut(account), state.checking.includes(account.id));
@@ -146,28 +167,119 @@ function renderCards(): void {
       'aria-label': strings.accountOptions(name), title: strings.accountOptions(name), 'data-focus-key': `menu:${account.id}`,
     }, '⋯');
     more.addEventListener('click', () => openMenu(account, more));
-    return h('div', { class: 'card' }, open, status, ...extra, more);
+    const card = h('div', { class: 'card', 'data-id': account.id }, open, status, ...extra, more);
+    if (account.color) card.dataset.color = account.color;
+    card.draggable = movable;
+    return card;
   });
   byId('cards').replaceChildren(...cards);
 }
 
+// ---------- Card order (1.4.0): drag, or Alt + arrows on a card. Main stays first. ----------
+
+let dragged: HTMLElement | null = null;
+let dropped = false;
+let moving = false;
+
+/** Puts a card before another one; the cards that gave way slide to their new place. */
+function slideBefore(card: HTMLElement, next: Node | null): void {
+  const others = [...byId('cards').children].filter((c): c is HTMLElement => c !== card && c instanceof HTMLElement);
+  const before = others.map((c) => c.offsetLeft);
+  byId('cards').insertBefore(card, next);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  others.forEach((c, i) => {
+    const moved = before[i]! - c.offsetLeft;
+    if (moved !== 0) c.animate([{ transform: `translateX(${moved}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  });
+}
+
+async function moveCard(id: string, to: number): Promise<void> {
+  useState(await api.cards!.move(id, to));
+  renderCards();
+}
+
+byId('cards').addEventListener('dragstart', (e) => {
+  const card = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"]');
+  if (!card || !e.dataTransfer) return e.preventDefault();
+  closeMenu();
+  e.dataTransfer.effectAllowed = 'move';
+  dragged = card;
+  dropped = false;
+  setTimeout(() => card.classList.add('dragged'), 0); // after Windows took the picture that follows the mouse
+});
+byId('cards').addEventListener('dragover', (e) => {
+  if (!dragged) return;
+  e.preventDefault();
+  const over = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"]');
+  if (!over || over === dragged) return;
+  const box = over.getBoundingClientRect();
+  const next = e.clientX > box.left + box.width / 2 ? over.nextSibling : over;
+  if (next !== dragged && next !== dragged.nextSibling) slideBefore(dragged, next);
+});
+byId('cards').addEventListener('drop', (e) => {
+  if (!dragged) return;
+  e.preventDefault();
+  dropped = true;
+});
+byId('cards').addEventListener('dragend', () => {
+  if (!dragged) return;
+  const id = dragged.dataset.id!;
+  const to = [...byId('cards').children].indexOf(dragged);
+  dragged = null;
+  // Esc, or dropped outside the cards: they go back to where they were.
+  if (!dropped || state.accounts[to]?.id === id) return renderCards();
+  void moveCard(id, to).catch(renderCards);
+});
+byId('cards').addEventListener('keydown', (e) => {
+  const open = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"] .card-open');
+  if (!open || !e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  if (moving || e.repeat) return;
+  const id = open.parentElement!.dataset.id!;
+  const to = state.accounts.findIndex((a) => a.id === id) + (e.key === 'ArrowLeft' ? -1 : 1);
+  if (to < 1 || to >= state.accounts.length) return;
+  moving = true;
+  void moveCard(id, to).then(() => {
+    focusCard(id, '.card-open');
+    const place = state.accounts.findIndex((a) => a.id === id);
+    if (place >= 0) toast(strings.cardMoved(cardName(state.accounts[place]!), place + 1, state.accounts.length));
+  }, () => undefined).finally(() => { moving = false; });
+});
+
+/** The cards are drawn again after a change: the keyboard stays on the same one. */
+function focusCard(id: string, part: string): void {
+  byId('cards').querySelector<HTMLElement>(`.card[data-id="${CSS.escape(id)}"] ${part}`)?.focus();
+}
+
 /** The chosen photo (shown as a circle) or the card name's initial. */
 function avatar(account: Account, name: string): HTMLElement {
-  const photo = state.photos[account.id];
+  const photo = state.settings?.privacy ? undefined : state.photos[account.id];
   return photo
     ? h('img', { class: 'avatar', src: photo, alt: '', 'aria-hidden': 'true' })
     : h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial(name));
 }
 
-async function openAccount(account: Account, button: HTMLButtonElement): Promise<void> {
+/** The account being opened now, if any: one from a shortcut waits for it. */
+let opening: Promise<ActionResult> | null = null;
+
+async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
   try {
-    await showResult(await api.openAccount(account.id)); // on success the launcher closes by itself
+    opening = api.openAccount(account.id, at);
+    await showResult(await opening); // on success the launcher closes by itself
   } finally {
+    opening = null;
     button.disabled = false;
   }
 }
+
+/** Keys 1 to 9 open the first nine cards (1.4.0), only on the main screen and never while typing. */
+document.addEventListener('keydown', (e) => {
+  if (!state?.settings || dragged || !/^[1-9]$/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  if (menuOwner || !byId('cards').offsetParent || document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement) return;
+  byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[Number(e.key) - 1]?.click();
+});
 
 // ---------- "Running" indicator: every ~3 s while the window is visible ----------
 // When an account starts or stops running, the cards are drawn again with a fresh "Not signed in" check. A running
@@ -193,7 +305,7 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   const availabilityChanged = fresh.signInAvailable !== state.signInAvailable;
   if (cardsSame && !nameChanged && !availabilityChanged) return;
   running = nextRunning;
-  state = fresh;
+  useState(fresh);
   if (!cardsSame) {
     closeMenu(); // its card is about to be replaced
     renderCards();
@@ -247,8 +359,9 @@ function openMenu(account: Account, owner: HTMLElement): void {
   if (menuOwner === owner) return closeMenu();
   closeMenu();
   const item = menuItem;
-  const items = isMain(account) ? []
+  const items: HTMLElement[] = isMain(account) ? []
     : [signInOff() ? item(strings.menu.signIn, null, { title: signInOffText() }) : item(strings.menu.signIn, () => void signIn(account))];
+  if (state.settings && !isSignedOut(account)) items.unshift(openAtItem(account, owner));
   items.push(
     item(strings.menu.rename, () => void rename(account)),
     item(strings.menu.editDetails, () => void editDetails(account)),
@@ -260,11 +373,35 @@ function openMenu(account: Account, owner: HTMLElement): void {
       ? item(strings.menu.close, () => void closeAccount(account))
       : item(strings.menu.close, null, { title: strings.menu.closeOff }),
   );
+  // Before "Close this account", which goes with Remove.
+  if (api.shortcuts) items.splice(items.length - 1, 0, item(strings.menu.createShortcut, () => void createShortcut(account)));
+  if (api.cards) items.splice(items.length - 1, 0, colorRow(account));
   if (!isMain(account)) {
     items.push(state.simulated ? simulatedItem(strings.menu.remove, { class: 'danger' })
       : item(strings.menu.remove, () => void remove(account), { class: 'danger' }));
   }
   showMenu(owner, items);
+}
+
+/** The colors of a card, in one line. The first one is the launcher's own. */
+function colorRow(account: Account): HTMLElement {
+  const choices: (CardColor | null)[] = [null, ...CARD_COLORS];
+  return h('div', { class: 'colors', role: 'group', 'aria-label': strings.menu.color }, ...choices.map((color) => {
+    const name = strings.menu.colors[color ?? 'clay'];
+    const dot = h('button', {
+      type: 'button', role: 'menuitemradio', 'aria-checked': String((account.color ?? null) === color), 'aria-label': name, title: name,
+    });
+    if (color) dot.dataset.color = color;
+    dot.addEventListener('click', () => {
+      closeMenu(true);
+      void api.cards!.setColor(account.id, color).then((next) => {
+        useState(next);
+        renderCards();
+        focusCard(account.id, '.card-menu');
+      }).catch(() => undefined);
+    });
+    return dot;
+  }));
 }
 
 /** Puts the items in the menu under the card's ⋯ button. */
@@ -275,10 +412,37 @@ function showMenu(owner: HTMLElement, items: HTMLElement[], title?: string): voi
   const box = owner.getBoundingClientRect();
   const left = Math.min(box.left, window.innerWidth - menu.offsetWidth - 8);
   menu.style.left = `${Math.max(8, left)}px`;
-  menu.style.top = `${box.bottom + 4}px`;
+  // A long menu goes up, over its button, instead of off the smallest window.
+  menu.style.top = `${Math.max(8, Math.min(box.bottom + 4, window.innerHeight - menu.offsetHeight - 8))}px`;
   menuOwner = owner;
   owner.setAttribute('aria-expanded', 'true');
   items[0]?.focus();
+}
+
+async function createShortcut(account: Account): Promise<void> {
+  const created = await api.shortcuts!.create(account.id).then(() => true, () => false);
+  toast(created ? strings.shortcutCreated(cardName(account)) : strings.shortcutFailed);
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(text: string): void {
+  clearTimeout(toastTimer);
+  // Empty for a moment: a screen reader does not speak the same words twice in a row.
+  byId('toast').textContent = '';
+  toastTimer = setTimeout(() => {
+    byId('toast').textContent = text;
+    toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3_000);
+  }, 50);
+}
+
+/** "Open at…": the menu turns into the screens of Claude that have a link (1.4.0). */
+function openAtItem(account: Account, owner: HTMLElement): HTMLButtonElement {
+  return menuItem(strings.menu.openAt, () => {
+    const card = owner.parentElement?.querySelector<HTMLButtonElement>('.card-open');
+    const places = Object.entries(strings.menu.openAtPlaces) as [OpenAt, string][];
+    showMenu(owner, places.map(([at, text]) => menuItem(text, () => { if (card) void openAccount(account, card, at); })),
+      strings.menu.openAtTitle);
+  });
 }
 
 /** "Receive memories from…": the menu turns into the list of the other signed-in accounts (Phase 5.1). */
@@ -290,7 +454,7 @@ function memoriesItem(target: Account, owner: HTMLElement): HTMLButtonElement {
   }
   return menuItem(strings.menu.receiveMemories, () => {
     const items = sources.map((source) => menuItem(
-      source.email ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
+      source.email && !state.settings?.privacy ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
       () => void receiveMemories(source, target),
     ));
     showMenu(owner, items, strings.menu.memoriesFrom);
@@ -306,11 +470,12 @@ function closeMenu(focusOwner = false): void {
 }
 
 menu.addEventListener('keydown', (e) => {
-  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
   const index = items.indexOf(document.activeElement as HTMLElement);
   if (e.key === 'Escape') closeMenu(true);
-  if (e.key === 'ArrowDown') items[(index + 1) % items.length]?.focus();
-  if (e.key === 'ArrowUp') items[(index - 1 + items.length) % items.length]?.focus();
+  const sideways = document.activeElement?.closest('.colors') != null;
+  if (e.key === 'ArrowDown' || (sideways && e.key === 'ArrowRight')) items[(index + 1) % items.length]?.focus();
+  if (e.key === 'ArrowUp' || (sideways && e.key === 'ArrowLeft')) items[(index - 1 + items.length) % items.length]?.focus();
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {
@@ -380,7 +545,7 @@ function ask(opts: {
 async function rename(account: Account): Promise<void> {
   const label = await ask({ title: strings.rename.title, value: cardName(account), confirm: strings.rename.save });
   if (label === null) return;
-  state = await api.renameAccount(account.id, label);
+  useState(await api.renameAccount(account.id, label));
   renderCards();
 }
 
@@ -445,7 +610,7 @@ async function editDetails(account: Account): Promise<void> {
     email: account.email ?? '', realName: account.realName ?? '',
   });
   if (!details) return;
-  state = await api.setDetails(account.id, details.email, details.realName ?? '');
+  useState(await api.setDetails(account.id, details.email, details.realName ?? ''));
   renderCards();
 }
 
@@ -491,7 +656,7 @@ async function usePhoto(account: Account, file: File): Promise<void> {
 }
 
 async function setPhoto(account: Account, dataUrl: string | null): Promise<void> {
-  state = await api.setPhoto(account.id, dataUrl);
+  useState(await api.setPhoto(account.id, dataUrl));
   renderCards();
 }
 
@@ -881,7 +1046,10 @@ memoriesFileInput.addEventListener('change', () => {
   memoriesFileInput.value = ''; // the same file can be chosen again
   if (file) void loadMemoryFile(file);
 });
-document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (dragged && e.dataTransfer && !byId('cards').contains(e.target as Node)) e.dataTransfer.dropEffect = 'none';
+});
 document.addEventListener('drop', (e) => e.preventDefault());
 memoriesText.addEventListener('dragenter', () => memoriesText.classList.add('drop'));
 memoriesText.addEventListener('dragleave', () => memoriesText.classList.remove('drop'));
@@ -923,15 +1091,20 @@ async function signIn(account: Account): Promise<void> {
   if (await explainSignInOff()) return;
   const ok = await ask({ title: strings.signIn.title(cardName(account)), body: strings.signIn.body, confirm: strings.signIn.start });
   if (ok === null) return;
-  await startSignIn({ accountId: account.id });
+  const copied = account.email && state.settings?.copyEmail
+    ? await api.settings?.copyEmail(account.id).catch(() => false) : false;
+  await startSignIn({ accountId: account.id }, copied);
 }
 
 /** True between the click and the reply: "starting" steps are shown only then (never a stale one later). */
 let starting = false;
+/** The e-mail of the account that is signing in is on the clipboard. */
+let emailCopied = false;
 
 /** The dialog shows at once with its steps; the main process moves them on while it works. */
-async function startSignIn(target: SignInTarget): Promise<void> {
+async function startSignIn(target: SignInTarget, copied = false): Promise<void> {
   starting = true;
+  emailCopied = copied;
   showSignIn({ phase: 'starting', step: 'closing' });
   let result: ActionResult;
   try {
@@ -1007,7 +1180,8 @@ function showSignIn(status: SignInStatus): void {
   if (status.phase === 'waiting' || status.phase === 'saving') {
     const text = strings.signIn[status.phase];
     byId('signin-title').textContent = text.title;
-    byId('signin-body').textContent = text.body;
+    byId('signin-body').textContent = text.body
+      + (status.phase === 'waiting' && emailCopied ? strings.signIn.waiting.emailCopied : '');
     const saving = status.phase === 'saving';
     signInConfirm.disabled = saving;
     signInCancel.disabled = saving;
@@ -1020,7 +1194,7 @@ function showSignIn(status: SignInStatus): void {
 }
 
 async function signInFinished(status: SignInStatus): Promise<void> {
-  state = await api.getState();
+  useState(await api.getState());
   renderCards();
   renderSignInAvailability();
   if (status.phase === 'done') {
@@ -1038,13 +1212,44 @@ api.onSignIn(showSignIn);
 
 /** Shows the new cards, or the error message in the dialog. */
 async function showResult(result: ActionResult): Promise<void> {
-  state = result.state;
+  useState(result.state);
   renderCards();
   renderSignInAvailability();
   if (result.error) {
     const text = strings.errors[result.error];
     const body = result.error === 'noProfile' ? `${text.body}\n\n${state.signInLog}` : text.body;
     await ask({ title: text.title, body, confirm: strings.ok, cancel: false });
+  }
+}
+
+/** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
+async function openRequest(request: OpenRequest): Promise<void> {
+  const account = state.accounts.find((a) => a.id === request.id);
+  const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
+  const error = account && button ? request.error : 'gone';
+  if (error) return showResult({ state, error });
+  await openAccount(account!, button!);
+}
+
+let serving = false;
+let askedAgain = false;
+/** One at a time. The launcher does not close while there is another one to take. */
+async function openRequested(): Promise<void> {
+  askedAgain = true;
+  if (serving || !api.shortcuts) return;
+  serving = true;
+  try {
+    while (askedAgain) {
+      askedAgain = false;
+      await opening?.catch(() => undefined);
+      const request = await api.shortcuts.takeRequest();
+      if (!request) continue;
+      askedAgain = true;
+      // Something is being asked or done here: the launcher came to the front and that goes first.
+      if (!document.querySelector('dialog[open]')) await openRequest(request);
+    }
+  } finally {
+    serving = false;
   }
 }
 
@@ -1210,8 +1415,10 @@ add.addEventListener('click', () => void addNew());
 
 state = await api.getState();
 const version = byId('version');
+/** The path has the Windows user name in it. */
+const renderVersionTip = (): void => { version.title = state.settings?.privacy ? '' : strings.logs(state.timingsLog); };
+renderVersionTip();
 version.textContent = strings.version(state.version);
-version.title = strings.logs(state.timingsLog);
 version.addEventListener('click', () => void api.openVersionNotes());
 const whatsNewLink = byId('whatsnew-link');
 whatsNewLink.textContent = strings.whatsNew.link;
@@ -1226,6 +1433,47 @@ diagnostics.addEventListener('click', async () => {
   clearTimeout(diagnosticsTimer);
   diagnosticsTimer = setTimeout(() => { diagnostics.textContent = strings.diagnostics.link; }, 1_000);
 });
+// Settings (1.2.0): only in a shell that has them.
+const gear = byId<HTMLButtonElement>('settings-open');
+if (state.settings && api.settings) {
+  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear.parentElement!];
+  const settingsPage = new SettingsPage(api, state.settings, (next) => {
+    const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
+    state = next;
+    renderCards();
+    renderName();
+    renderVersionTip();
+    if (greetingChanged) {
+      greetingTemplate = null;
+      updateGreetingForTime();
+    }
+  }, () => {
+    for (const el of mainView) el.hidden = false;
+    (openedFrom?.isConnected ? openedFrom : gear).focus();
+  }, async () => await ask({
+    title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
+  }) !== null);
+  let openedFrom: HTMLElement | null = null;
+  const openSettings = (): void => {
+    closeMenu();
+    openedFrom = document.activeElement === document.body ? null : document.activeElement as HTMLElement | null;
+    for (const el of mainView) el.hidden = true;
+    settingsPage.open();
+  };
+  gear.parentElement!.hidden = false; // an empty landmark is not announced
+  gear.title = strings.settings.open;
+  gear.setAttribute('aria-label', strings.settings.title);
+  gear.addEventListener('click', openSettings);
+  document.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === ',' && e.ctrlKey && !e.altKey && !settingsPage.isOpen) {
+      e.preventDefault();
+      openSettings();
+    } else if (e.key === 'Escape' && settingsPage.isOpen) settingsPage.close();
+  });
+  // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
+  await applyTheme(api, state.settings).catch(() => undefined);
+}
 updateGreetingForTime();
 renderName();
 renderCards();
@@ -1236,4 +1484,5 @@ setTimeout(() => void api.cardsShown(), 0);
 setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot boundaries
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
-void showWhatsNew();
+void Promise.resolve(api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined))).catch(() => undefined)
+  .then(openRequested).catch(() => undefined).then(showWhatsNew);

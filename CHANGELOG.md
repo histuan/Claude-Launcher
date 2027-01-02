@@ -8,6 +8,19 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+### Added
+
+- **Settings** (the gear in the top-right corner, or Ctrl+,): theme, privacy mode, greeting, whether the launcher closes
+  after opening an account, opening it when Windows starts, the log folder, and a reset. Only in the Tauri version.
+- **Sign in again** copies the account's e-mail, ready to paste. It can be turned off in Settings.
+- **Open at…** in the card menu opens the account on a new chat, a new Code session, a new Cowork task or the usage page.
+- Keys **1** to **9** open the first nine cards.
+- **Create desktop shortcut** in the card menu, and the accounts in the list of the launcher's taskbar button: both open
+  the account without showing the launcher.
+- Each card can have its own **color**, and the cards can be **put in another order**: drag them, or press Alt + arrows.
+- Three new looks: **Light**, **Graphite** and **System**, which follows Windows. Today's look stays the default.
+- **Privacy mode** hides e-mails, photos and real names, for screenshots and shared screens.
+
 ### Fixed
 
 - Recent Claude versions stopped with **Claude's data folder was renamed or moved** while an account was being added. The

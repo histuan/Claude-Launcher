@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import { dropMemoryZip, mock, mountLauncher, openCardMenu } from './app.js';
 import { LARGE_MEMORY_ZIP_BASE64, SAMPLE_CHANGELOG } from './fixtures.js';
 
@@ -14,12 +15,17 @@ const MAIN_SCREENS = [
   'main-900x600',
   'main-720x480',
   'main-signin-off',
+  'main-warm',
+  'main-graphite',
+  'main-light',
   'menu-running',
+  'menu-settings',
   'menu-signed-out',
   'menu-sources',
+  'notice',
 ] as const;
 
-const MENU_SCREENS = ['menu-running', 'menu-signed-out', 'menu-sources'] as const;
+const MENU_SCREENS = ['menu-running', 'menu-settings', 'menu-signed-out', 'menu-sources'] as const;
 
 // Known pre-existing axe-core findings on the untouched Electron/Tauri UI (step 2 must not edit src/**).
 // Any violation not listed here fails the suite immediately.
@@ -106,6 +112,17 @@ test.describe('Accessibility audit (axe-core)', () => {
     await expectAccessible(page, 'menu-signed-out');
   });
 
+  test('card menu, notice and settings page of a shell with settings', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await openCardMenu(page, 1);
+    await expectAccessible(page, 'menu-settings');
+    await page.getByRole('menuitem', { name: 'Create desktop shortcut' }).click();
+    await expect(page.getByRole('status')).not.toBeEmpty();
+    await expectAccessible(page, 'notice');
+    await page.keyboard.press('Control+,');
+    await expectAccessible(page, 'settings');
+  });
+
   test('main screen with sign-in unavailable', async ({ page }) => {
     await mountLauncher(page, { state: { signInAvailable: false } });
     await expect(page.locator('#signin-note')).toBeVisible();
@@ -147,6 +164,19 @@ test.describe('Accessibility audit (axe-core)', () => {
     await page.locator('#add-account').click();
     await expect(page.locator('#details')).toHaveAttribute('open', '');
     await expectAccessible(page, 'dialog-add-account');
+  });
+
+  test('settings in every palette', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    for (const theme of ['warm', 'graphite', 'light']) {
+      await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+      await expectAccessible(page, `main-${theme}`);
+    }
+    await page.click('#settings-open');
+    for (const theme of ['Light', 'Graphite', 'Warm dark']) {
+      await page.getByText(theme, { exact: true }).click();
+      await expectAccessible(page, `settings-${theme}`);
+    }
   });
 
   test('sign-in dialog phases', async ({ page }) => {

@@ -1,11 +1,12 @@
 // Every user-facing text lives here, so other languages can be added later.
-import type { ActionError, StartStep } from '../core/api.js';
-import type { CardBadge, CardStatus } from '../core/card.js';
+import type { ActionError, OpenAt, StartStep } from '../core/api.js';
+import type { CardBadge, CardColor, CardStatus } from '../core/card.js';
 import type { DetailsError } from '../core/details.js';
 import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
 import type { DiagnosticsText } from '../core/diagnostics.js';
 import type { GreetingSlot } from '../core/greeting.js';
+import type { Settings, Theme } from '../core/settings.js';
 
 const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
 
@@ -70,6 +71,10 @@ export const strings = {
   /** Tooltip of the version label. */
   logs: (file: string) => `Logs: ${file}`,
   openAccount: (name: string) => `Open ${name}`,
+  /** Tooltip of the first nine cards. */
+  openKey: (key: number) => `Press ${key} to open`,
+  /** Tooltip of the cards that can change places. */
+  moveCard: 'Drag, or Alt + arrows, to move',
   accountOptions: (name: string) => `Options for ${name}`,
   menu: {
     rename: 'Rename',
@@ -80,6 +85,14 @@ export const strings = {
     remove: 'Remove',
     /** Every extra account (1.0.1): a click on the card always opens it. */
     signIn: 'Sign in again',
+    /** 1.4.0: opens the account on one of these screens of Claude. */
+    openAt: 'Open at…',
+    createShortcut: 'Create desktop shortcut',
+    /** 1.4.0: the dots that give a card its color. */
+    color: 'Card color',
+    colors: { clay: 'Clay', blue: 'Blue', green: 'Green', yellow: 'Yellow', purple: 'Purple', teal: 'Teal' } satisfies Record<CardColor | 'clay', string>,
+    openAtTitle: 'Open at',
+    openAtPlaces: { chat: 'New chat', code: 'New Code session', cowork: 'New Cowork task', usage: 'Usage' } satisfies Record<OpenAt, string>,
     close: 'Close this account',
     /** Tooltip of the greyed "Close this account". */
     closeOff: 'This account is not running',
@@ -89,6 +102,37 @@ export const strings = {
     /** Tooltips of the greyed "Receive memories from…". */
     memoriesSignedOut: 'Sign in to this account first',
     memoriesNoSource: 'No other signed-in account to copy from',
+  },
+  /** Settings page (1.2.0). */
+  settings: {
+    title: 'Settings',
+    open: 'Settings (Ctrl+,)',
+    back: 'Back (Esc)',
+    notSaved: 'The setting could not be saved. Nothing was changed.',
+    logsFailed: 'The folder could not be opened.',
+    appearance: 'Appearance',
+    theme: 'Theme',
+    themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,
+    privacy: 'Privacy mode',
+    privacyHint: 'Hides e-mails, photos, real names and your name in the greeting',
+    greeting: 'Greeting',
+    greetings: { varied: 'Changes through the day', classic: 'Always the classic one' } satisfies Record<Settings['greeting'], string>,
+    opening: 'Opening an account',
+    afterOpen: 'After it opens',
+    afterOpens: { close: 'Close the launcher', stay: 'Keep the launcher open' } satisfies Record<Settings['afterOpen'], string>,
+    copyEmail: 'Copy the e-mail when signing in',
+    copyEmailHint: 'From a card, ready to paste on the sign-in screen',
+    launcher: 'The launcher',
+    atLogin: 'Open when Windows starts',
+    logs: 'Log',
+    logsHint: 'What the launcher did and how long it took',
+    openLogs: 'Open folder',
+    reset: 'Reset settings',
+    resetHint: 'Accounts, names and photos stay as they are',
+    resetButton: 'Reset…',
+    resetTitle: 'Reset settings?',
+    resetBody: 'Every setting goes back to how it was at first. Your accounts, names and photos stay as they are.',
+    resetConfirm: 'Reset',
   },
   comingSoon: 'Available in a later version',
   rename: {
@@ -119,6 +163,7 @@ export const strings = {
       title: 'Use the new Claude window to sign in',
       body: 'A blank Claude window opened. Sign in there with the account for this card (email or Google). '
         + 'The launcher notices it by itself.',
+      emailCopied: ' This account\'s e-mail is already copied: just paste it there.',
     },
     /** Shown at once after the click, until the sign-in window is up. */
     starting: {
@@ -172,7 +217,15 @@ export const strings = {
         + (record ? `\n\nThen delete this file:\n${record}` : ''),
     },
   },
+  /** Short notices at the bottom of the window. */
+  shortcutCreated: (name: string) => `On your desktop: “${name}”`,
+  cardMoved: (name: string, place: number, cards: number) => `${place} of ${cards}: “${name}”`,
+  shortcutFailed: 'The shortcut could not be created',
   errors: {
+    gone: {
+      title: 'This card no longer exists',
+      body: 'The shortcut points to a card that was removed. You can delete the shortcut.',
+    },
     notInstalled: {
       title: 'Claude is not installed',
       body: 'Install the Claude desktop app, then try again.',

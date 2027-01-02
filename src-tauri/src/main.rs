@@ -2,13 +2,17 @@
 
 mod accounts;
 mod api;
+mod at_login;
 mod claude;
 mod clipboard;
 mod diagnostics;
 mod dwm;
 mod log;
 mod memories;
+mod open_request;
 mod self_check;
+mod settings;
+mod shortcuts;
 mod sign_in;
 mod signed_in;
 mod store;
@@ -39,7 +43,7 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
 
     let sign_in_manager = sign_in::SignInManager::new(app.handle().clone());
     // Before the window and before anything reads the Main profile: it may be set aside.
-    sign_in::recover_at_startup(
+    let notice = sign_in::recover_at_startup(
         &sign_in_manager,
         &app.state::<store::ConfigStore>(),
         &app.state::<log::TimingsLog>(),
@@ -61,8 +65,8 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
     app.manage(accounts_state);
     app.manage(sign_in_manager);
 
-    window::create_main_window(app).map_err(|e| e.to_string())?;
-    Ok(())
+    let id = open_request::from_args(std::env::args());
+    open_request::start(app.handle(), id, notice).map_err(|e| e.to_string())
 }
 
 fn fail_startup(reason: &str) -> ! {
@@ -73,18 +77,22 @@ fn fail_startup(reason: &str) -> ! {
 
 fn main() {
     let started = Instant::now();
+    let context = tauri::generate_context!();
+    shortcuts::name_process(&context.config().identifier);
     let updates_state = updates::UpdatesState::from_args();
     let updated_flag = updates_state.updated;
 
     let built = tauri::Builder::default()
         // single-instance MUST be registered first, before reading config or markers.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            window::reveal_existing_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            open_request::second_launch(app, args);
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(updates_state)
         .manage(window::WindowState::new(started))
         .manage(memories::MemoryTransfer::default())
+        .manage(open_request::OpenRequests::default())
+        .manage(shortcuts::JumpList::default())
         .setup(move |app| {
             // Tauri panics if setup() returns Err inside the Windows Ready handler; handle startup
             // failures here so the user always sees a native error dialog and gets exit code 1.
@@ -97,10 +105,18 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             accounts::get_state,
             accounts::set_greeting_name,
+            accounts::set_settings,
+            accounts::copy_email,
+            at_login::get_at_login,
+            at_login::set_at_login,
             accounts::rename_account,
+            accounts::set_card_color,
+            accounts::move_card,
             accounts::set_details,
             accounts::set_photo,
             accounts::open_account,
+            open_request::take_open_request,
+            shortcuts::create_shortcut,
             accounts::close_account,
             accounts::remove_account,
             accounts::running_accounts,
@@ -108,8 +124,10 @@ fn main() {
             diagnostics::write_diagnostics_clipboard,
             updates::get_changelog_context,
             updates::whats_new_seen,
+            window::set_title_bar,
             window::cards_shown,
             window::open_repo,
+            window::open_log_folder,
             window::open_version_notes,
             sign_in::start_sign_in,
             sign_in::confirm_sign_in,
@@ -130,11 +148,19 @@ fn main() {
             memories::memories_finish,
             memories::memories_cancel,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
 
     match built {
         Ok(app) => {
             app.run(|app_handle, event| {
+                if let RunEvent::ExitRequested {
+                    code: Some(0), api, ..
+                } = &event
+                {
+                    if open_request::keep_running(app_handle) {
+                        api.prevent_exit();
+                    }
+                }
                 if matches!(event, RunEvent::Exit) {
                     app_handle.state::<memories::MemoryTransfer>().forget_on_exit();
                     claude::cookies::stop_new_copies();

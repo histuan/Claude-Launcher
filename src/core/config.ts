@@ -1,6 +1,7 @@
 // Launcher config (JSON in userData). Pure functions: they never mutate the input.
 // The Main account is the default Claude profile: profileDir null, always first, cannot be removed.
 import path from 'node:path';
+import type { CardColor } from './card.js';
 import { checkDetails } from './details.js';
 
 export const CONFIG_VERSION = 1;
@@ -17,6 +18,8 @@ export interface Account {
   profileDir: string | null;
   /** Last known signed-in state (shown at once on startup; the background cookie check updates it). null = unknown. */
   signedIn: boolean | null;
+  /** 1.4.0, only in the shell with settings. Absent = the launcher's own color. */
+  color?: CardColor;
 }
 
 /** Last resolved Claude.exe and its PackageFamilyName (saves a slow PowerShell start on every click). */

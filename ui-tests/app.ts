@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import type { ActionError, ChangelogEntry, LauncherState, SignInStatus, UpdateStatus } from '../src/core/api.js';
+import type { ActionError, ChangelogEntry, LauncherState, OpenRequest, SignInStatus, UpdateStatus } from '../src/core/api.js';
 import {
   installFakeLauncher, type FakeLauncherCallLog, type FakeLauncherConfig, type NextErrorKey,
 } from './fakeLauncher.js';
@@ -26,6 +26,10 @@ export interface MountOptions {
   history?: ChangelogEntry[];
   whatsNew?: ChangelogEntry[];
   holdWhatsNew?: boolean;
+  /** What Math.random answers: it picks the greeting. */
+  randomValue?: number;
+  /** An account a shortcut asked for before the page opened. */
+  openRequest?: OpenRequest;
   viewport?: { width: number; height: number };
 }
 
@@ -49,7 +53,8 @@ export async function mountLauncher(page: Page, options: MountOptions = {}): Pro
     history: options.history ?? SAMPLE_CHANGELOG,
     whatsNew: options.whatsNew ?? [],
     holdWhatsNew: options.holdWhatsNew ?? false,
-    randomValue: FIXED_RANDOM,
+    randomValue: options.randomValue ?? FIXED_RANDOM,
+    openRequest: options.openRequest,
   };
 
   await page.addInitScript(installFakeLauncher, config);
@@ -95,6 +100,8 @@ export const mock = {
     page.evaluate((p) => window.__mock!.setState(p), patch),
   setRunning: (page: Page, ids: string[]): Promise<void> =>
     page.evaluate((r) => window.__mock!.setRunning(r), ids),
+  openRequest: (page: Page, request: OpenRequest): Promise<void> =>
+    page.evaluate((r) => window.__mock!.openRequest(r), request),
   nextError: (page: Page, key: NextErrorKey, error: ActionError | null): Promise<void> =>
     page.evaluate(([k, e]) => window.__mock!.nextError(k, e), [key, error] as const),
   nextCopyDiagnostics: (page: Page, ok: boolean): Promise<void> =>
@@ -126,7 +133,10 @@ export async function expectShot(page: Page, name: string): Promise<void> {
 }
 
 export async function openCardMenu(page: Page, cardIndex: number): Promise<void> {
-  await page.locator('.card-menu').nth(cardIndex).click();
+  const button = page.locator('.card-menu').nth(cardIndex);
+  await button.scrollIntoViewIfNeeded();
+  await waitFontsAndFrame(page); // a menu closes when the cards scroll
+  await button.click();
   await expect(page.locator('#menu')).toBeVisible();
 }
 

@@ -1,7 +1,8 @@
 // Typed window.launcher bridge for Tauri 2 (matches LauncherApi in src/core/api.ts).
 // Loaded before app.js in the Tauri web bundle; uses no Node.js built-ins.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, UpdateStatus,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, OpenRequest, SignInStatus, SignInTarget,
+  UpdateStatus,
 } from '../core/api.js';
 import type { ClaudeCheck } from '../core/config.js';
 import { parseChangelog, whatsNewToShow } from '../core/changelog.js';
@@ -129,7 +130,18 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
     setDetails: (id: string, email: string, realName: string) =>
       invoke<LauncherState>('set_details', { id, email, realName }),
     setPhoto: (id: string, dataUrl: string | null) => invoke<LauncherState>('set_photo', { id, dataUrl }),
-    openAccount: (id: string) => invoke<ActionResult>('open_account', { id }),
+    shortcuts: {
+      takeRequest: () => invoke<OpenRequest | null>('take_open_request'),
+      onRequest: async (listener) => {
+        await tauri.event.listen<unknown>('launcher:open-request', () => listener());
+      },
+      create: (accountId) => invoke<void>('create_shortcut', { id: accountId }),
+    },
+    cards: {
+      setColor: (id, color) => invoke<LauncherState>('set_card_color', { id, color }),
+      move: (id, to) => invoke<LauncherState>('move_card', { id, to }),
+    },
+    openAccount: (id: string, at?: OpenAt) => invoke<ActionResult>('open_account', { id, at: at ?? null }),
     closeAccount: (id: string) => trackStateQuery(() => invoke<ActionResult>('close_account', { id })),
     startSignIn: (target: SignInTarget) => invoke<ActionResult>('start_sign_in', { target }),
     confirmSignIn: () => invoke<void>('confirm_sign_in'),
@@ -162,6 +174,14 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
       copyPart: (index: number) => invoke<void>('memories_copy_part', { index }),
       finish: () => invoke<void>('memories_finish'),
       cancel: () => invoke<void>('memories_cancel'),
+    },
+    settings: {
+      set: (change) => invoke<LauncherState>('set_settings', { change }),
+      titleBar: (colours) => invoke<void>('set_title_bar', { colours }),
+      atLogin: () => invoke<boolean>('get_at_login'),
+      setAtLogin: (on) => invoke<void>('set_at_login', { on }),
+      copyEmail: (id) => invoke<boolean>('copy_email', { id }),
+      openLogFolder: () => invoke<void>('open_log_folder'),
     },
     async cardsShown(): Promise<void> {
       // Tauri's listen() is async; wait for every registered listener so early Rust events are never missed.

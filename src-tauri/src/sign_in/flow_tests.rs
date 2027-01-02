@@ -2,32 +2,44 @@
 // Ports all non-folder tests from test/signInFlow.test.ts, 1.0.6 lessons 1-6, and F15 T2/T6/T7/T11/T15/T17.
 // Never opens or closes real Claude Desktop and never touches real launcher folders.
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use super::disk::Disk;
 use super::flow::{DefaultWindows, FlowSystem, FlowTimings, SignInFlow};
 use super::marker::{self, Marker, MarkerRead, Paths, State};
 use super::{
-    blocks_update, can_continue, recover_pending, refuses, set_aside_folders, Action,
-    RecoveryChoice, StartupOutcome, SIGN_IN_ENABLED,
+    blocks_update, can_continue, ensure_poller_with, moved_by_1_0_x, on_window_ready_with,
+    recover_at_startup_with, recover_pending, refuses, refuses_now, refuses_with_live,
+    resume_continued_with, run_start_sign_in_with, set_aside_folders, sign_in_enabled, Action,
+    LiveSignInSlot, RecoveryChoice, StartupOutcome, ACTIVE_LIVE_SIGN_IN, SIGN_IN_ENABLED,
 };
-use crate::api::{Account, ActionError, MarkerAccount, SignInStatus, StartStep};
-use crate::claude::profile::STASH_SUFFIX;
-use crate::store::{self, ConfigStore};
+use crate::accounts::{
+    execute_close_account, execute_open_account, execute_remove_account, AccountsState, OpenOutcome,
+};
+use crate::api::{Account, ActionError, MarkerAccount, SignInStatus, SignInTarget, StartStep};
+use crate::claude::lookup::ClaudeSource;
+use crate::claude::profile::{DefaultProfile, STASH_SUFFIX};
+use crate::claude::ClaudeLookup;
+use crate::log::TimingsLog;
+use crate::store::{self, CachedClaude, ConfigStore};
 
 static FLOW_SEQ: AtomicU64 = AtomicU64::new(0);
 
 type OpenAgainFn = Arc<dyn Fn() + Send + Sync>;
+type IsStaleFn = Arc<dyn Fn() -> bool + Send + Sync>;
 type SleepHook = Box<dyn Fn(Duration, Duration) + Send + Sync>;
-type FocusHook = Arc<dyn Fn(OpenAgainFn, Arc<dyn Fn() -> bool + Send + Sync>) + Send + Sync>;
+type FocusHook = Arc<dyn Fn(OpenAgainFn, IsStaleFn) + Send + Sync>;
 type LaunchHook = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
 type KillHook = Box<dyn Fn(Option<&[u32]>) -> Result<(), String> + Send + Sync>;
 type GracefulHook = Box<dyn Fn(&[u32]) + Send + Sync>;
 type ListPidsHook = Box<dyn Fn() -> Result<Vec<u32>, String> + Send + Sync>;
 type InUseHook = Box<dyn Fn(bool, &[&str]) -> Result<bool, String> + Send + Sync>;
+type StatusHook = Arc<dyn Fn(&SignInStatus) + Send + Sync>;
+type NowHook = Arc<dyn Fn() + Send + Sync>;
 
 struct TempRoot(PathBuf);
 
@@ -55,6 +67,7 @@ struct FakeState {
     fail_launch: bool,
     fail_save: bool,
     has_window_wait: bool,
+    fail_spawn_window_wait: bool,
     sleep_hook: Option<SleepHook>,
     focus_hook: Option<FocusHook>,
     launch_hook: Option<LaunchHook>,
@@ -62,6 +75,8 @@ struct FakeState {
     graceful_hook: Option<GracefulHook>,
     list_pids_hook: Option<ListPidsHook>,
     in_use_hook: Option<InUseHook>,
+    status_hook: Option<StatusHook>,
+    now_hook: Option<NowHook>,
 }
 
 impl Default for FakeState {
@@ -84,6 +99,7 @@ impl Default for FakeState {
             fail_launch: false,
             fail_save: false,
             has_window_wait: false,
+            fail_spawn_window_wait: false,
             sleep_hook: None,
             focus_hook: None,
             launch_hook: None,
@@ -91,6 +107,8 @@ impl Default for FakeState {
             graceful_hook: None,
             list_pids_hook: None,
             in_use_hook: None,
+            status_hook: None,
+            now_hook: None,
         }
     }
 }
@@ -407,6 +425,16 @@ impl FlowSystem for FakeSys {
         self.state.lock().unwrap().has_window_wait
     }
 
+    fn spawn_window_wait(&self, task: Box<dyn FnOnce() + Send + 'static>) -> io::Result<()> {
+        if self.state.lock().unwrap().fail_spawn_window_wait {
+            return Err(io::Error::other("simulated thread spawn failure"));
+        }
+        std::thread::Builder::new()
+            .name("sign-in-window-wait-test".to_string())
+            .spawn(task)
+            .map(|_| ())
+    }
+
     fn focus_default(
         &self,
         open_again: Arc<dyn Fn() + Send + Sync>,
@@ -429,9 +457,15 @@ impl FlowSystem for FakeSys {
     }
 
     fn on_status(&self, status: SignInStatus) {
-        let mut g = self.state.lock().unwrap();
-        g.statuses.push(status);
-        self.cv.notify_all();
+        let hook = {
+            let mut g = self.state.lock().unwrap();
+            g.statuses.push(status.clone());
+            self.cv.notify_all();
+            g.status_hook.clone()
+        };
+        if let Some(h) = hook {
+            h(&status);
+        }
     }
 
     fn log(&self, line: String) {
@@ -454,7 +488,14 @@ impl FlowSystem for FakeSys {
     }
 
     fn now(&self) -> Duration {
-        self.state.lock().unwrap().clock
+        let (clock, hook) = {
+            let g = self.state.lock().unwrap();
+            (g.clock, g.now_hook.clone())
+        };
+        if let Some(h) = hook {
+            h();
+        }
+        clock
     }
 }
 
@@ -1987,18 +2028,20 @@ fn lesson_4_second_launch_waits_for_in_flight_and_never_fires_when_closing_or_su
     open_again();
     assert_eq!(flow.sys.launches(), before);
 
-    // Part B: after NotSaved reopens Claude, only the latest window wait may relaunch.
+    // Part B: after NotSaved reopens Claude, only the latest window wait may relaunch and it must
+    // NOT see itself as stale when focus_default begins (BusyGuard was released before begin_window_wait).
     let flow2 = make_flow("lesson4-superseded", WorldOpts::default());
     seed_existing_card(&flow2, "claude.ai sessionKey old");
-    let waits: Arc<Mutex<Vec<OpenAgainFn>>> = Arc::new(Mutex::new(Vec::new()));
+    let waits: Arc<Mutex<Vec<(OpenAgainFn, IsStaleFn, bool)>>> = Arc::new(Mutex::new(Vec::new()));
     let waits_c = Arc::clone(&waits);
     let wait_cv = Arc::new(Condvar::new());
     let wait_cv_c = Arc::clone(&wait_cv);
     {
         let mut g = flow2.sys.state.lock().unwrap();
         g.has_window_wait = true;
-        g.focus_hook = Some(Arc::new(move |again, _| {
-            waits_c.lock().unwrap().push(again);
+        g.focus_hook = Some(Arc::new(move |again, stale| {
+            let stale_at_entry = stale();
+            waits_c.lock().unwrap().push((again, stale, stale_at_entry));
             wait_cv_c.notify_all();
         }));
     }
@@ -2021,13 +2064,36 @@ fn lesson_4_second_launch_waits_for_in_flight_and_never_fires_when_closing_or_su
     fs::write(flow2.sys.cookie_file(), "claude.ai otherCookie").unwrap();
     flow2.finish_by_hand();
     assert_eq!(flow2.sys.last_status(), Some(SignInStatus::NotSaved));
-    let (first_wait, second_wait) = {
+    let ((first_wait, first_stale, _), (second_wait, second_stale, second_stale_at_entry)) = {
+        let deadline = Instant::now() + Duration::from_secs(2);
         let mut g = waits.lock().unwrap();
         while g.len() < 2 {
-            g = wait_cv.wait(g).unwrap();
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !rem.is_zero(),
+                "timed out waiting for second window wait after NotSaved (got {} wait(s))",
+                g.len()
+            );
+            let (ng, _) = wait_cv.wait_timeout(g, rem).unwrap();
+            g = ng;
         }
-        (Arc::clone(&g[0]), Arc::clone(&g[1]))
+        (
+            (Arc::clone(&g[0].0), Arc::clone(&g[0].1), g[0].2),
+            (Arc::clone(&g[1].0), Arc::clone(&g[1].1), g[1].2),
+        )
     };
+    assert!(
+        first_stale(),
+        "older window wait must be stale after NotSaved starts a newer one"
+    );
+    assert!(
+        !second_stale_at_entry,
+        "second window wait must NOT see itself as stale when spawned after NotSaved"
+    );
+    assert!(
+        !second_stale(),
+        "newest window wait must stay active (!is_stale()) while waiting in NotSaved"
+    );
     let launches_before = flow2.sys.launches();
     first_wait();
     assert_eq!(
@@ -2042,6 +2108,10 @@ fn lesson_4_second_launch_waits_for_in_flight_and_never_fires_when_closing_or_su
         "newest window wait relaunches"
     );
     flow2.cancel();
+    assert!(
+        second_stale(),
+        "newest window wait becomes stale once the sign-in is cancelled"
+    );
 }
 
 // ---------- Main-profile protection during active finish & Continue recovery ----------
@@ -2230,7 +2300,7 @@ fn continue_is_refused_without_a_proven_real_stash_and_falls_back_to_restore() {
         RecoveryChoice::Continue
     });
     assert!(!saw_can_continue.load(Ordering::SeqCst));
-    assert_eq!(out, StartupOutcome::Done);
+    assert_eq!(out, StartupOutcome::Done { reopen_main: false });
     assert_eq!(
         fs::read_to_string(no_stash.sys.slot.join("main.txt")).unwrap(),
         "MAIN",
@@ -2384,6 +2454,7 @@ fn f15_t15_failed_sign_in_with_main_stashed_refuses_main_actions_and_updates() {
         photo: None,
         profile_dir: None,
         signed_in: None,
+        color: None,
     };
     let card = Account {
         id: "work".into(),
@@ -2393,6 +2464,7 @@ fn f15_t15_failed_sign_in_with_main_stashed_refuses_main_actions_and_updates() {
         photo: None,
         profile_dir: Some(flow.sys.card.to_string_lossy().into_owned()),
         signed_in: None,
+        color: None,
     };
     assert!(refuses(&flow.sys.paths, Action::Open, &main));
     assert!(refuses(&flow.sys.paths, Action::Close, &main));
@@ -2775,4 +2847,1454 @@ fn f15_t6_window_close_after_finish_hits_not_saved_still_cancels_and_restores_ma
     );
     assert!(!flow.sys.stash().exists());
     assert!(!flow.sys.paths.marker_file().exists());
+}
+
+// ---------- Hostile review fixes (concurrency, guards, parity, error paths) ----------
+
+fn fake_claude_lookup() -> ClaudeLookup {
+    ClaudeLookup::Found {
+        app: CachedClaude {
+            exe: r"C:\Temp\WindowsApps\Claude_9.9.9.0_x64__teste\app\Claude.exe".to_string(),
+            family: Some("Claude_teste".to_string()),
+        },
+        source: ClaudeSource::Cache,
+    }
+}
+
+fn fake_profile_found(slot: Option<String>) -> DefaultProfile {
+    DefaultProfile::for_test(slot, Vec::new())
+}
+
+fn make_account_record(id: &str, profile_dir: Option<String>) -> Account {
+    Account {
+        id: id.into(),
+        label: if id == "main" {
+            None
+        } else {
+            Some(id.to_string())
+        },
+        email: None,
+        real_name: None,
+        photo: None,
+        profile_dir,
+        signed_in: None,
+        color: None,
+    }
+}
+
+// Alto 1: RAII start reservation shared with accounts.action_busy (Pending in both directions)
+// and refuses_now blocking Open/Close/Remove for Main AND the target card while active.
+#[test]
+fn alto_1_start_sign_in_mutual_exclusion_with_concurrent_start_and_account_actions() {
+    let flow = make_flow(
+        "alto1-mutex",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    seed_existing_card(&flow, "claude.ai sessionKey old");
+    let work_acc_init =
+        make_account_record("work", Some(flow.sys.card.to_string_lossy().into_owned()));
+    flow.sys
+        .config
+        .update(|c| {
+            let mut next = c.clone();
+            next.accounts.push(work_acc_init.clone());
+            next
+        })
+        .unwrap();
+    let accounts = Arc::new(AccountsState::new(
+        &flow.sys.config.current(),
+        flow.sys.config.photos_dir(),
+        Instant::now(),
+    ));
+    let live_slot = Arc::new(LiveSignInSlot::new());
+    let log = Arc::new(TimingsLog::new(flow.sys.root.join("timings.log")));
+
+    // Part A: pause Thread 1 inside slow `find_claude` BEFORE `flow.start()`.
+    let in_lookup = Arc::new(Barrier::new(2));
+    let release_lookup = Arc::new(Barrier::new(2));
+    let b_in = Arc::clone(&in_lookup);
+    let b_rel = Arc::clone(&release_lookup);
+    let f1 = Arc::clone(&flow);
+    let acc1 = Arc::clone(&accounts);
+    let slot1 = Arc::clone(&live_slot);
+    let log1 = Arc::clone(&log);
+    let started_poller = Arc::new(AtomicUsize::new(0));
+    let sp1 = Arc::clone(&started_poller);
+    let t1 = std::thread::spawn(move || {
+        let store = ConfigStore::load(f1.sys.root.join("Config")).unwrap();
+        let slot_path = f1.sys.slot_str();
+        run_start_sign_in_with(
+            true,
+            &store,
+            &acc1,
+            Some(&f1),
+            &slot1,
+            &log1,
+            SignInTarget::Existing {
+                account_id: "work".into(),
+            },
+            move || {
+                b_in.wait();
+                b_rel.wait();
+                fake_claude_lookup()
+            },
+            move |_, _, _| fake_profile_found(Some(slot_path)),
+            |_, _| Ok(false),
+            |_| {},
+            move || {
+                sp1.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+    });
+
+    in_lookup.wait();
+
+    // While Thread 1 is in slow lookup:
+    // 1. A second start_sign_in is immediately refused with Pending without running lookups.
+    let second_lookups = AtomicUsize::new(0);
+    let second_err = run_start_sign_in_with(
+        true,
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::Existing {
+            account_id: "work".into(),
+        },
+        || {
+            second_lookups.fetch_add(1, Ordering::SeqCst);
+            fake_claude_lookup()
+        },
+        |_, _, _| panic!("second start_sign_in must not resolve profile"),
+        |_, _| panic!("second start_sign_in must not query processes"),
+        |_| panic!("second start_sign_in must not reach start"),
+        || panic!("second start_sign_in must not start poller"),
+    );
+    assert_eq!(second_err, Some(ActionError::Pending));
+    assert_eq!(second_lookups.load(Ordering::SeqCst), 0);
+
+    // 2. open_account (which would exit the launcher!), close_account and remove_account
+    // are ALL immediately refused with Pending without launching, closing or deleting.
+    let cfg = flow.sys.config.current();
+    let open_main = execute_open_account(
+        &accounts,
+        &cfg,
+        "main",
+        || panic!("open_account must not run during sign-in start"),
+        |_| panic!("must not create dir"),
+        |_, _| panic!("must not launch Claude"),
+        |_| panic!("must not focus"),
+    );
+    assert_eq!(
+        open_main,
+        OpenOutcome {
+            error: Some(ActionError::Pending),
+            should_exit: false,
+        }
+    );
+    let open_work = execute_open_account(
+        &accounts,
+        &cfg,
+        "work",
+        || panic!("open_account on target must not run during sign-in start"),
+        |_| panic!("must not create dir"),
+        |_, _| panic!("must not launch Claude"),
+        |_| panic!("must not focus"),
+    );
+    assert_eq!(
+        open_work,
+        OpenOutcome {
+            error: Some(ActionError::Pending),
+            should_exit: false,
+        }
+    );
+    let close_work = execute_close_account(&accounts, &cfg, "work", None, |_, _| {
+        panic!("close_account must not run during sign-in start")
+    });
+    assert_eq!(close_work, Some(ActionError::Pending));
+    let remove_work = execute_remove_account(
+        &flow.sys.config,
+        &accounts,
+        "work",
+        true,
+        None,
+        |_, _| panic!("remove_account must not run during sign-in start"),
+        |_, _| panic!("must not close"),
+        |_| panic!("must not delete"),
+    );
+    assert_eq!(remove_work, Some(ActionError::Pending));
+
+    // 3. refuses_with_live already blocks Open/Close/Remove on Main AND target card before any marker exists!
+    let main_acc = make_account_record("main", None);
+    let work_acc = make_account_record("work", Some(flow.sys.card.to_string_lossy().into_owned()));
+    let home_acc = make_account_record(
+        "home",
+        Some(
+            flow.sys
+                .card
+                .with_file_name("home")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    );
+    for action in [Action::Open, Action::Close, Action::Remove] {
+        assert!(
+            refuses_with_live(&live_slot, Some(&flow.sys.paths), action, &main_acc),
+            "Main must be refused for {action:?} during active sign-in"
+        );
+        assert!(
+            refuses_with_live(&live_slot, Some(&flow.sys.paths), action, &work_acc),
+            "Target card must be refused for {action:?} during active sign-in"
+        );
+        assert!(
+            !refuses_with_live(&live_slot, Some(&flow.sys.paths), action, &home_acc),
+            "Unrelated card is not refused by in-memory sign-in slot for {action:?}"
+        );
+    }
+
+    release_lookup.wait();
+    assert_eq!(t1.join().unwrap(), None);
+    assert_eq!(started_poller.load(Ordering::SeqCst), 1);
+
+    // After start succeeds, live_slot stays active until cancel/finish clears it.
+    for action in [Action::Open, Action::Close, Action::Remove] {
+        assert!(refuses_with_live(
+            &live_slot,
+            Some(&flow.sys.paths),
+            action,
+            &main_acc
+        ));
+        assert!(refuses_with_live(
+            &live_slot,
+            Some(&flow.sys.paths),
+            action,
+            &work_acc
+        ));
+    }
+    flow.cancel();
+    live_slot.clear();
+
+    // Part B: early failure in run_start_sign_in_with drops RAII guards cleanly.
+    let fail_err = run_start_sign_in_with(
+        true,
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::Existing {
+            account_id: "work".into(),
+        },
+        || ClaudeLookup::NotInstalled,
+        |_, _, _| panic!("must stop on NotInstalled"),
+        |_, _| Ok(false),
+        |_| {},
+        || {},
+    );
+    assert_eq!(fail_err, Some(ActionError::NotInstalled));
+    assert!(
+        !live_slot.is_active(),
+        "RAII guard must release live_slot on early error"
+    );
+
+    // Part C: while an account action (open/close/remove) holds action_busy (and after open keeps
+    // it locked for exit), start_sign_in MUST return Pending without running any lookup.
+    let in_close = Arc::new(Barrier::new(2));
+    let rel_close = Arc::new(Barrier::new(2));
+    let b_in_c = Arc::clone(&in_close);
+    let b_rel_c = Arc::clone(&rel_close);
+    let acc2 = Arc::clone(&accounts);
+    let cfg2 = flow.sys.config.current();
+    let t_close = std::thread::spawn(move || {
+        execute_close_account(&acc2, &cfg2, "work", None, move |_, _| {
+            b_in_c.wait();
+            b_rel_c.wait();
+            Ok(true)
+        })
+    });
+    in_close.wait();
+
+    let blocked_by_close = run_start_sign_in_with(
+        true,
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::Existing {
+            account_id: "work".into(),
+        },
+        || panic!("start_sign_in must not run lookups while close_account is active"),
+        |_, _, _| panic!("must not resolve profile"),
+        |_, _| Ok(false),
+        |_| {},
+        || {},
+    );
+    assert_eq!(blocked_by_close, Some(ActionError::Pending));
+    assert!(!live_slot.is_active());
+
+    rel_close.wait();
+    assert_eq!(t_close.join().unwrap(), None);
+
+    // After open_account succeeds (should_exit: true -> keep_locked), start_sign_in is also refused.
+    let open_ok = execute_open_account(
+        &accounts,
+        &cfg,
+        "work",
+        fake_claude_lookup,
+        |_| Ok(()),
+        |_, _| Ok(Some(777)),
+        |_| true,
+    );
+    assert_eq!(
+        open_ok,
+        OpenOutcome {
+            error: None,
+            should_exit: true,
+        }
+    );
+    let blocked_by_exit = run_start_sign_in_with(
+        true,
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::Existing {
+            account_id: "work".into(),
+        },
+        || panic!("start_sign_in must not start while launcher is exiting after open_account"),
+        |_, _, _| panic!("must not resolve profile"),
+        |_, _| Ok(false),
+        |_| {},
+        || {},
+    );
+    assert_eq!(blocked_by_exit, Some(ActionError::Pending));
+}
+
+#[test]
+fn alto_1_refuses_now_blocks_main_and_target_card_when_live_sign_in_is_active() {
+    let main_acc = make_account_record("main", None);
+    let work_acc = make_account_record("work", Some(r"C:\Users\John\ClaudeProfiles\work".into()));
+    let _guard = ACTIVE_LIVE_SIGN_IN
+        .try_reserve(Some("work".to_string()))
+        .expect("no other test holds ACTIVE_LIVE_SIGN_IN");
+    for action in [Action::Open, Action::Close, Action::Remove] {
+        assert!(
+            refuses_now(action, &main_acc),
+            "refuses_now must refuse Main for {action:?}"
+        );
+        assert!(
+            refuses_now(action, &work_acc),
+            "refuses_now must refuse target card for {action:?}"
+        );
+    }
+}
+
+// Alto 2: BusyGuard / CheckingGuard release BEFORE emitting NotSaved, NotFound and final statuses;
+// and start() refuses while g.busy is true.
+#[test]
+fn alto_2_guards_release_before_not_found_not_saved_and_final_statuses() {
+    // Case A: on NotFound, immediate finish_by_hand() is NOT dropped by g.checking.
+    let mut opts = WorldOpts::default();
+    opts.timings.check = Duration::from_millis(20);
+    opts.timings.poll = Duration::from_millis(10);
+    let flow = make_flow("alto2-notfound", opts);
+    let account = flow.sys.account(true);
+    assert_eq!(flow.start(&flow.sys.slot_str(), account.clone()), Ok(()));
+    flow.sys.blank_claude();
+    fs::write(flow.sys.cookie_file(), "startup").unwrap();
+
+    let triggered = Arc::new(AtomicBool::new(false));
+    let trig_c = Arc::clone(&triggered);
+    let f_cb = Arc::clone(&flow);
+    let cookie = flow.sys.cookie_file();
+    flow.sys.state.lock().unwrap().status_hook = Some(Arc::new(move |status| {
+        if *status == SignInStatus::NotFound && !trig_c.swap(true, Ordering::SeqCst) {
+            fs::write(&cookie, "claude.ai sessionKey immediate").unwrap();
+            f_cb.finish_by_hand();
+        }
+    }));
+    flow.confirm();
+    assert!(triggered.load(Ordering::SeqCst));
+    assert_eq!(
+        flow.sys.last_status(),
+        Some(SignInStatus::Done { account }),
+        "finish_by_hand called immediately on NotFound must not be ignored by CheckingGuard"
+    );
+
+    // Case B: on NotSaved (cookie-write cap), immediate wait_longer() is NOT dropped by g.busy.
+    let mut opts2 = WorldOpts::default();
+    opts2.timings.cookie_wait = Duration::from_millis(10);
+    opts2.timings.cookie_poll = Duration::from_millis(5);
+    let flow2 = make_flow("alto2-notsaved-cap", opts2);
+    let account2 = flow2.sys.account(true);
+    assert_eq!(flow2.start(&flow2.sys.slot_str(), account2.clone()), Ok(()));
+    flow2.sys.blank_claude();
+    fs::write(flow2.sys.cookie_file(), "startup").unwrap();
+    flow2.sys.write_keys();
+
+    let triggered2 = Arc::new(AtomicBool::new(false));
+    let trig2_c = Arc::clone(&triggered2);
+    let f2_cb = Arc::clone(&flow2);
+    let cookie2 = flow2.sys.cookie_file();
+    flow2.sys.state.lock().unwrap().status_hook = Some(Arc::new(move |status| {
+        if *status == SignInStatus::NotSaved && !trig2_c.swap(true, Ordering::SeqCst) {
+            fs::write(&cookie2, "claude.ai sessionKey after cap").unwrap();
+            f2_cb.wait_longer();
+        }
+    }));
+    flow2.poll();
+    assert!(triggered2.load(Ordering::SeqCst));
+    assert_eq!(
+        flow2.sys.last_status(),
+        Some(SignInStatus::Done { account: account2 }),
+        "wait_longer called immediately on NotSaved must not be ignored by BusyGuard"
+    );
+
+    // Case C: on NotSaved (Sign in again not signed in), immediate cancel() is NOT dropped by g.busy.
+    let flow3 = make_flow("alto2-notsaved-reopen", WorldOpts::default());
+    seed_existing_card(&flow3, "claude.ai sessionKey old");
+    assert_eq!(
+        flow3.start(&flow3.sys.slot_str(), flow3.sys.account(false)),
+        Ok(())
+    );
+    flow3.sys.blank_claude();
+    fs::write(flow3.sys.cookie_file(), "claude.ai otherCookie").unwrap();
+    flow3.sys.write_keys();
+
+    let triggered3 = Arc::new(AtomicBool::new(false));
+    let trig3_c = Arc::clone(&triggered3);
+    let f3_cb = Arc::clone(&flow3);
+    flow3.sys.state.lock().unwrap().status_hook = Some(Arc::new(move |status| {
+        if *status == SignInStatus::NotSaved && !trig3_c.swap(true, Ordering::SeqCst) {
+            f3_cb.cancel();
+        }
+    }));
+    flow3.poll();
+    assert!(triggered3.load(Ordering::SeqCst));
+    assert_eq!(
+        flow3.sys.last_status(),
+        Some(SignInStatus::Cancelled),
+        "cancel called immediately on Sign-in-again NotSaved must not be ignored by BusyGuard"
+    );
+
+    // Case D: on final status Cancelled, immediate start() succeeds (g.busy already false).
+    let flow4 = make_flow(
+        "alto2-final-restart",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    assert_eq!(
+        flow4.start(&flow4.sys.slot_str(), flow4.sys.account(true)),
+        Ok(())
+    );
+    let restart_res: Arc<Mutex<Option<Result<(), ActionError>>>> = Arc::new(Mutex::new(None));
+    let rr_c = Arc::clone(&restart_res);
+    let f4_cb = Arc::clone(&flow4);
+    let slot4 = flow4.sys.slot_str();
+    let acc4 = flow4.sys.account(true);
+    flow4.sys.state.lock().unwrap().status_hook = Some(Arc::new(move |status| {
+        if *status == SignInStatus::Cancelled {
+            let mut slot_res = rr_c.lock().unwrap();
+            if slot_res.is_none() {
+                *slot_res = Some(f4_cb.start(&slot4, acc4.clone()));
+            }
+        }
+    }));
+    flow4.cancel();
+    assert_eq!(
+        *restart_res.lock().unwrap(),
+        Some(Ok(())),
+        "start() called immediately on Cancelled must not be rejected by BusyGuard"
+    );
+    flow4.sys.state.lock().unwrap().status_hook = None;
+    flow4.cancel();
+}
+
+#[test]
+fn alto_2_start_refuses_when_busy_is_true_after_marker_cleared() {
+    let flow = make_flow("alto2-start-busy", WorldOpts::default());
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+
+    // Pause during `reopen_main_if_needed` inside `stop_session`: at this point `g.marker` is
+    // already `None` and `g.starting` is `false`, ONLY `g.busy` is still `true`.
+    let in_reopen = Arc::new(Barrier::new(2));
+    let rel_reopen = Arc::new(Barrier::new(2));
+    let b_in = Arc::clone(&in_reopen);
+    let b_rel = Arc::clone(&rel_reopen);
+    flow.sys.state.lock().unwrap().launch_hook = Some(Box::new(move || {
+        b_in.wait();
+        b_rel.wait();
+        Ok(())
+    }));
+
+    let f_cancel = Arc::clone(&flow);
+    let t_cancel = std::thread::spawn(move || f_cancel.cancel());
+    in_reopen.wait();
+
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Pending),
+        "start() must refuse while g.busy is true"
+    );
+
+    rel_reopen.wait();
+    t_cancel.join().unwrap();
+    flow.sys.state.lock().unwrap().launch_hook = None;
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+    flow.cancel();
+}
+
+// Alto 3: confirm() stops on g.not_saved (never kills reopened Claude), finish_session refuses
+// not_saved outside wait_longer, and Checking/NotFound never emit after Saving/NotSaved/Cancelled.
+#[test]
+fn alto_3_confirm_stops_on_not_saved_without_killing_reopened_claude() {
+    let mut opts = WorldOpts::default();
+    opts.timings.check = Duration::from_secs(5);
+    opts.timings.poll = Duration::from_millis(50);
+    let flow = make_flow("alto3-confirm-notsaved", opts);
+    seed_existing_card(&flow, "claude.ai sessionKey old");
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(false)),
+        Ok(())
+    );
+    flow.sys.blank_claude();
+    fs::write(flow.sys.cookie_file(), "claude.ai otherCookie").unwrap();
+
+    // Pause confirm() in its sleep loop (before any account key exists).
+    let in_confirm_sleep = Arc::new(Barrier::new(2));
+    let rel_confirm_sleep = Arc::new(Barrier::new(2));
+    let b_in = Arc::clone(&in_confirm_sleep);
+    let b_rel = Arc::clone(&rel_confirm_sleep);
+    let paused = Arc::new(AtomicBool::new(false));
+    flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+        if dur == Duration::from_millis(50) && !paused.swap(true, Ordering::SeqCst) {
+            b_in.wait();
+            b_rel.wait();
+        }
+    }));
+
+    let f_confirm = Arc::clone(&flow);
+    let t_confirm = std::thread::spawn(move || f_confirm.confirm());
+    in_confirm_sleep.wait();
+
+    // While confirm() is sleeping, keys appear and poll() runs finish_session -> Sign-in-again NotSaved
+    // (reopening Claude with g.not_saved = true, g.busy = false, and keys STILL in config.json!).
+    flow.sys.write_keys();
+    flow.poll();
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::NotSaved));
+    let kills_before_resume = flow
+        .sys
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("kill:"))
+        .count();
+    let phases_at_not_saved = flow.sys.phases().len();
+
+    // Resume confirm(): it MUST NOT kill the reopened sign-in Claude and MUST NOT emit Checking/NotFound.
+    rel_confirm_sleep.wait();
+    t_confirm.join().unwrap();
+
+    let kills_after_resume = flow
+        .sys
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("kill:"))
+        .count();
+    assert_eq!(
+        kills_after_resume, kills_before_resume,
+        "confirm() must not kill the reopened Claude when g.not_saved is true (F15 T11)"
+    );
+    assert_eq!(
+        flow.sys.phases().len(),
+        phases_at_not_saved,
+        "confirm() must emit nothing after NotSaved: {:?}",
+        flow.sys.phases()
+    );
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::NotSaved));
+
+    // poll(), finish_by_hand() and direct finish_session(Auto) must all refuse while not_saved is
+    // true (only wait_longer resumes — zero extra kills and zero extra Saving emissions).
+    flow.poll();
+    flow.finish_by_hand();
+    flow.test_finish_auto_current();
+    assert_eq!(
+        flow.sys
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("kill:"))
+            .count(),
+        kills_before_resume
+    );
+    assert_eq!(
+        flow.sys.phases().len(),
+        phases_at_not_saved,
+        "finish_session must refuse when not_saved is true (no Saving emitted): {:?}",
+        flow.sys.phases()
+    );
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::NotSaved));
+    flow.cancel();
+
+    // Also prove confirm()'s loop itself checks `g.not_saved` even when no account keys are on disk
+    // (keep check = 60 s so the fake clock is still well before deadline after poll()'s cookie wait).
+    let mut opts_nk = WorldOpts::default();
+    opts_nk.timings.check = Duration::from_secs(60);
+    opts_nk.timings.poll = Duration::from_millis(50);
+    let flow_nk = make_flow("alto3-confirm-notsaved-nokeys", opts_nk);
+    seed_existing_card(&flow_nk, "claude.ai sessionKey old");
+    assert_eq!(
+        flow_nk.start(&flow_nk.sys.slot_str(), flow_nk.sys.account(false)),
+        Ok(())
+    );
+    flow_nk.sys.blank_claude();
+    fs::write(flow_nk.sys.cookie_file(), "claude.ai otherCookie").unwrap();
+
+    let in_s = Arc::new(Barrier::new(2));
+    let rel_s = Arc::new(Barrier::new(2));
+    let b_in2 = Arc::clone(&in_s);
+    let b_rel2 = Arc::clone(&rel_s);
+    let paused2 = Arc::new(AtomicBool::new(false));
+    flow_nk.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+        if dur == Duration::from_millis(50) && !paused2.swap(true, Ordering::SeqCst) {
+            b_in2.wait();
+            b_rel2.wait();
+        }
+    }));
+    let f_c2 = Arc::clone(&flow_nk);
+    let t_c2 = std::thread::spawn(move || f_c2.confirm());
+    in_s.wait();
+
+    flow_nk.sys.write_keys();
+    flow_nk.poll();
+    assert_eq!(flow_nk.sys.last_status(), Some(SignInStatus::NotSaved));
+    // Remove config.json so confirm() takes the countdown/NotFound branch if it ignores g.not_saved.
+    let _ = fs::remove_file(flow_nk.sys.config_file());
+    let phases_before = flow_nk.sys.phases().len();
+    rel_s.wait();
+    t_c2.join().unwrap();
+    assert_eq!(
+        flow_nk.sys.phases().len(),
+        phases_before,
+        "confirm() must exit immediately on g.not_saved without emitting Checking/NotFound: {:?}",
+        flow_nk.sys.phases()
+    );
+    flow_nk.cancel();
+}
+
+#[test]
+fn alto_3_confirm_never_emits_checking_or_not_found_after_saving_or_cancelled() {
+    // Subcase 1: Cancelled during confirm() -> no Checking or NotFound emitted after Cancelled.
+    let mut opts = WorldOpts::default();
+    opts.timings.check = Duration::from_millis(50);
+    opts.timings.poll = Duration::from_millis(50);
+    let flow = make_flow("alto3-cancel-order", opts);
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+    flow.sys.blank_claude();
+
+    let in_sleep = Arc::new(Barrier::new(2));
+    let rel_sleep = Arc::new(Barrier::new(2));
+    let b_in = Arc::clone(&in_sleep);
+    let b_rel = Arc::clone(&rel_sleep);
+    let paused = Arc::new(AtomicBool::new(false));
+    flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+        if dur == Duration::from_millis(50) && !paused.swap(true, Ordering::SeqCst) {
+            b_in.wait();
+            b_rel.wait();
+        }
+    }));
+
+    let f_confirm = Arc::clone(&flow);
+    let t_confirm = std::thread::spawn(move || f_confirm.confirm());
+    in_sleep.wait();
+
+    flow.cancel();
+    rel_sleep.wait();
+    t_confirm.join().unwrap();
+
+    let phases = flow.sys.phases();
+    let cancel_idx = phases
+        .iter()
+        .position(|p| p == "cancelled")
+        .expect("cancelled emitted");
+    assert_eq!(
+        &phases[cancel_idx + 1..],
+        &[] as &[String],
+        "no Checking/NotFound may emit after Cancelled: {phases:?}"
+    );
+
+    // Subcase 2: Saving starts during confirm() -> no Checking/NotFound emitted after Saving.
+    let mut opts2 = WorldOpts::default();
+    opts2.timings.check = Duration::from_millis(50);
+    opts2.timings.poll = Duration::from_millis(50);
+    opts2.timings.cookie_wait = Duration::from_millis(20);
+    opts2.timings.cookie_poll = Duration::from_millis(10);
+    let flow2 = make_flow("alto3-saving-order", opts2);
+    assert_eq!(
+        flow2.start(&flow2.sys.slot_str(), flow2.sys.account(true)),
+        Ok(())
+    );
+    flow2.sys.blank_claude();
+    fs::write(flow2.sys.cookie_file(), "startup").unwrap();
+
+    let in_sleep2 = Arc::new(Barrier::new(2));
+    let rel_sleep2 = Arc::new(Barrier::new(2));
+    let b_in2 = Arc::clone(&in_sleep2);
+    let b_rel2 = Arc::clone(&rel_sleep2);
+    let paused2 = Arc::new(AtomicBool::new(false));
+    flow2.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+        if dur == Duration::from_millis(50) && !paused2.swap(true, Ordering::SeqCst) {
+            b_in2.wait();
+            b_rel2.wait();
+        }
+    }));
+
+    let f_confirm2 = Arc::clone(&flow2);
+    let t_confirm2 = std::thread::spawn(move || f_confirm2.confirm());
+    in_sleep2.wait();
+
+    flow2.sys.write_keys();
+    flow2.poll();
+    rel_sleep2.wait();
+    t_confirm2.join().unwrap();
+
+    let phases2 = flow2.sys.phases();
+    let saving_idx = phases2
+        .iter()
+        .position(|p| p == "saving")
+        .expect("saving emitted");
+    assert!(
+        !phases2[saving_idx + 1..]
+            .iter()
+            .any(|p| p == "checking" || p == "notFound"),
+        "no Checking/NotFound may emit after Saving: {phases2:?}"
+    );
+
+    // Subcase 3: Cancel happens right after the final disk read, immediately before NotFound
+    // emission (`check == 0` -> 2nd `now()` call breaks straight into the NotFound check).
+    let mut opts3 = WorldOpts::default();
+    opts3.timings.check = Duration::ZERO;
+    opts3.timings.poll = Duration::from_millis(10);
+    let flow3 = make_flow("alto3-notfound-after-cancel", opts3);
+    assert_eq!(
+        flow3.start(&flow3.sys.slot_str(), flow3.sys.account(true)),
+        Ok(())
+    );
+    flow3.sys.blank_claude();
+    let now_calls = Arc::new(AtomicUsize::new(0));
+    let nc = Arc::clone(&now_calls);
+    let f3_c = Arc::clone(&flow3);
+    flow3.sys.state.lock().unwrap().now_hook = Some(Arc::new(move || {
+        // Call 1 computes `deadline`; Call 2 runs right after disk read before `break` -> NotFound.
+        if nc.fetch_add(1, Ordering::SeqCst) == 1 {
+            f3_c.cancel();
+        }
+    }));
+    flow3.confirm();
+    let phases3 = flow3.sys.phases();
+    let cancel_idx3 = phases3
+        .iter()
+        .position(|p| p == "cancelled")
+        .expect("cancelled emitted");
+    assert_eq!(
+        &phases3[cancel_idx3 + 1..],
+        &[] as &[String],
+        "NotFound must never emit after Cancelled: {phases3:?}"
+    );
+}
+
+// Alto 4: Continue at startup does NOT start the poller or emit live events before cards_shown
+// (`on_window_ready`).
+#[test]
+fn alto_4_startup_continue_waits_for_window_ready_before_polling_and_emitting() {
+    let flow1 = make_flow(
+        "alto4-continue-defer",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    let account = flow1.sys.account(true);
+    assert_eq!(flow1.start(&flow1.sys.slot_str(), account.clone()), Ok(()));
+    let MarkerRead::Valid(marker) = marker::read(&flow1.sys.paths) else {
+        panic!("marker expected");
+    };
+    // User already signed in before restarting the launcher!
+    flow1.sys.blank_claude();
+    fs::write(flow1.sys.cookie_file(), "claude.ai sessionKey ready").unwrap();
+    flow1.sys.write_keys();
+
+    let window_ready = Arc::new(AtomicBool::new(false));
+    let emitted_after_ready: Arc<Mutex<Vec<SignInStatus>>> = Arc::new(Mutex::new(Vec::new()));
+    let emitted_c = Arc::clone(&emitted_after_ready);
+    let wr_c = Arc::clone(&window_ready);
+    let emitted_cv = Arc::new(Condvar::new());
+    let emitted_cv_c = Arc::clone(&emitted_cv);
+
+    let mut disk2 = Disk::new();
+    disk2.retry_for = Duration::ZERO;
+    let sys2 = FakeSys {
+        _root_guard: Arc::clone(&flow1.sys._root_guard),
+        root: flow1.sys.root.clone(),
+        paths: flow1.sys.paths.clone(),
+        slot: flow1.sys.slot.clone(),
+        card: flow1.sys.card.clone(),
+        disk: disk2,
+        config: ConfigStore::load(flow1.sys.root.join("Config")).unwrap(),
+        state: Arc::new(Mutex::new(FakeState {
+            pids: vec![22],
+            status_hook: Some(Arc::new(move |status| {
+                // Mirrors LiveFlowSystem::on_status gating on window_ready.
+                if wr_c.load(Ordering::SeqCst) {
+                    emitted_c.lock().unwrap().push(status.clone());
+                    emitted_cv_c.notify_all();
+                }
+            })),
+            ..FakeState::default()
+        })),
+        cv: Arc::new(Condvar::new()),
+    };
+    let flow2 = SignInFlow::new(sys2, WorldOpts::default().timings);
+    let live_slot = LiveSignInSlot::new();
+    let poller_running = Arc::new(AtomicBool::new(false));
+    let poller_spawns = Arc::new(AtomicUsize::new(0));
+
+    let ps1 = Arc::clone(&poller_spawns);
+    let pr1 = Arc::clone(&poller_running);
+    let f2_a = Arc::clone(&flow2);
+    let notice = resume_continued_with(&flow2, &live_slot, &window_ready, marker, move || {
+        ps1.fetch_add(1, Ordering::SeqCst);
+        ensure_poller_with(&f2_a, &pr1, Duration::from_millis(10), |task| {
+            std::thread::spawn(task);
+            Ok(())
+        });
+    });
+    assert!(notice.is_none());
+    assert!(flow2.is_active());
+    assert!(live_slot.is_active());
+    assert_eq!(flow2.current_status(), Some(SignInStatus::Waiting));
+    assert_eq!(
+        poller_spawns.load(Ordering::SeqCst),
+        0,
+        "poller must NOT start before cards_shown (on_window_ready)"
+    );
+    assert!(!poller_running.load(Ordering::SeqCst));
+    assert!(
+        emitted_after_ready.lock().unwrap().is_empty(),
+        "nothing must emit before cards_shown"
+    );
+
+    // Wait briefly: without cards_shown, sign-in stays Waiting and Done is NOT lost into the void.
+    std::thread::sleep(Duration::from_millis(40));
+    assert!(flow2.is_active());
+    assert!(emitted_after_ready.lock().unwrap().is_empty());
+
+    // Now cards_shown fires -> on_window_ready starts the poller and delivers Saving + Done!
+    let ps2 = Arc::clone(&poller_spawns);
+    let pr2 = Arc::clone(&poller_running);
+    let f2_b = Arc::clone(&flow2);
+    on_window_ready_with(&flow2, &window_ready, move || {
+        ps2.fetch_add(1, Ordering::SeqCst);
+        ensure_poller_with(&f2_b, &pr2, Duration::from_millis(10), |task| {
+            std::thread::spawn(task);
+            Ok(())
+        });
+    });
+    assert_eq!(poller_spawns.load(Ordering::SeqCst), 1);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut g = emitted_after_ready.lock().unwrap();
+    while !g.iter().any(|s| matches!(s, SignInStatus::Done { .. })) {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !rem.is_zero(),
+            "timed out waiting for Done after cards_shown"
+        );
+        let (ng, _) = emitted_cv.wait_timeout(g, rem).unwrap();
+        g = ng;
+    }
+    assert!(g.contains(&SignInStatus::Saving));
+    assert!(g.contains(&SignInStatus::Done { account }));
+    drop(g);
+
+    // Wait for poller thread to exit cleanly.
+    let exit_deadline = Instant::now() + Duration::from_secs(2);
+    while poller_running.load(Ordering::SeqCst) && Instant::now() < exit_deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!poller_running.load(Ordering::SeqCst));
+    assert_eq!(
+        fs::read_to_string(flow2.sys.slot.join("main.txt")).unwrap(),
+        "MAIN"
+    );
+}
+
+// Médio 5: poll, confirm, finish_by_hand and wait_longer all return early while g.starting is true.
+#[test]
+fn medio_5_poll_confirm_finish_by_hand_and_wait_longer_ignore_while_starting() {
+    let flow = make_flow(
+        "medio5-starting",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    let in_launch = Arc::new(Barrier::new(2));
+    let rel_launch = Arc::new(Barrier::new(2));
+    let b_in = Arc::clone(&in_launch);
+    let b_rel = Arc::clone(&rel_launch);
+    let st_c = Arc::clone(&flow.sys.state);
+    flow.sys.state.lock().unwrap().launch_hook = Some(Box::new(move || {
+        // At this point inside start(): g.starting == true AND g.marker == Some(marker)!
+        b_in.wait();
+        b_rel.wait();
+        let mut g = st_c.lock().unwrap();
+        g.launches += 1;
+        g.pids = vec![22];
+        Ok(())
+    }));
+
+    let f_start = Arc::clone(&flow);
+    let slot_s = flow.sys.slot_str();
+    let acc = flow.sys.account(true);
+    let t_start = std::thread::spawn(move || f_start.start(&slot_s, acc));
+    in_launch.wait();
+
+    // Put keys + cookie on disk so any unguarded method would try to finish!
+    flow.sys.blank_claude();
+    fs::write(flow.sys.cookie_file(), "claude.ai sessionKey premature").unwrap();
+    flow.sys.write_keys();
+
+    flow.poll();
+    let f_c = Arc::clone(&flow);
+    let confirm_done = Arc::new((Mutex::new(false), Condvar::new()));
+    let cd_c = Arc::clone(&confirm_done);
+    let t_confirm = std::thread::spawn(move || {
+        f_c.confirm();
+        let (m, cv) = &*cd_c;
+        *m.lock().unwrap() = true;
+        cv.notify_all();
+    });
+    {
+        let (m, cv) = &*confirm_done;
+        let (g, _) = cv
+            .wait_timeout_while(m.lock().unwrap(), Duration::from_millis(300), |done| !*done)
+            .unwrap();
+        assert!(
+            *g,
+            "confirm() must return immediately while g.starting is true instead of waiting"
+        );
+    }
+    t_confirm.join().unwrap();
+    flow.finish_by_hand();
+    flow.wait_longer();
+
+    assert!(
+        flow.sys.calls().is_empty(),
+        "no method may close Claude while g.starting is true: {:?}",
+        flow.sys.calls()
+    );
+    assert!(
+        !flow.sys.card.exists(),
+        "no method may adopt/move session while g.starting is true"
+    );
+    assert!(
+        !flow
+            .sys
+            .phases()
+            .iter()
+            .any(|p| matches!(p.as_str(), "checking" | "notFound" | "saving" | "done")),
+        "no detection/finish status while g.starting is true: {:?}",
+        flow.sys.phases()
+    );
+
+    rel_launch.wait();
+    assert_eq!(t_start.join().unwrap(), Ok(()));
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::Waiting));
+    flow.cancel();
+}
+
+// Médio 6: 1.0.6 parity — recover_at_startup reopens Main after Restore/Adopted when main_was_running;
+// run_start_sign_in writes sign-in-check.log.
+#[test]
+fn medio_6_startup_recovery_reopens_main_only_on_clean_restore_or_adopted_when_main_was_running() {
+    use super::test_world::{profile, World};
+
+    for (case_name, state, main_was_running, close_ok, expect_reopen) in [
+        ("restore-main-running", State::SigningIn, true, true, true),
+        ("restore-main-closed", State::SigningIn, false, true, false),
+        ("adopted-main-running", State::Adopted, true, true, true),
+        ("adopted-main-closed", State::Adopted, false, true, false),
+        ("failed-main-running", State::SigningIn, true, false, false),
+    ] {
+        let world = World::new(&format!("m6-{case_name}"));
+        let mut marker = world.marker(true, true);
+        marker.main_was_running = main_was_running;
+        world.save_marker(&marker, state);
+        fs::create_dir_all(Path::new(&marker.stash).parent().unwrap()).unwrap();
+        fs::rename(&world.slot, &marker.stash).unwrap();
+        if state == State::Adopted {
+            profile(&world.card, "NEW");
+        } else {
+            profile(&world.slot, "NEW");
+        }
+        *world.programs.close.borrow_mut() = Ok(close_ok);
+
+        let reopened = AtomicUsize::new(0);
+        let notified = AtomicUsize::new(0);
+        world.flow(|ops| {
+            recover_at_startup_with(
+                ops,
+                true,
+                |_, _, _| false, // Restore
+                || {
+                    reopened.fetch_add(1, Ordering::SeqCst);
+                },
+                |_| panic!("must not continue"),
+                |_| {
+                    notified.fetch_add(1, Ordering::SeqCst);
+                },
+            );
+        });
+        assert_eq!(
+            reopened.load(Ordering::SeqCst),
+            usize::from(expect_reopen),
+            "{case_name}"
+        );
+        assert_eq!(
+            notified.load(Ordering::SeqCst),
+            usize::from(!close_ok),
+            "{case_name}"
+        );
+    }
+
+    // No marker at all -> never reopens Main.
+    let clean = World::new("m6-no-marker");
+    let reopened = AtomicUsize::new(0);
+    clean.flow(|ops| {
+        recover_at_startup_with(
+            ops,
+            true,
+            |_, _, _| false,
+            || {
+                reopened.fetch_add(1, Ordering::SeqCst);
+            },
+            |_| panic!("must not continue"),
+            |_| panic!("no notice expected"),
+        );
+    });
+    assert_eq!(reopened.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn medio_6_run_start_sign_in_writes_sign_in_check_log() {
+    let flow = make_flow(
+        "medio6-check-log",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    let accounts = AccountsState::new(
+        &flow.sys.config.current(),
+        flow.sys.config.photos_dir(),
+        Instant::now(),
+    );
+    let live_slot = LiveSignInSlot::new();
+    let log = TimingsLog::new(flow.sys.root.join("timings.log"));
+    let log_path = PathBuf::from(flow.sys.config.sign_in_log_path());
+    assert!(!log_path.exists());
+
+    // 1. No default profile found -> still writes sign-in-check.log explaining what was checked.
+    let err = run_start_sign_in_with(
+        true,
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::New {
+            label: "Work".into(),
+            email: "johndoe@email.com".into(),
+            real_name: "".into(),
+        },
+        fake_claude_lookup,
+        |_, _, _| DefaultProfile::for_test(None, vec!["no cookies found".into()]),
+        |_, _| Ok(false),
+        |_| {},
+        || {},
+    );
+    assert_eq!(err, Some(ActionError::NoProfile));
+    let text_missing = fs::read_to_string(&log_path).expect("sign-in-check.log must be written");
+    assert!(
+        text_missing.contains("no cookies found"),
+        "log must include lookup details: {text_missing}"
+    );
+
+    // 2. Profile found -> overwrites sign-in-check.log with the resolved slot.
+    let slot_s = flow.sys.slot_str();
+    let slot_c = slot_s.clone();
+    let ok = run_start_sign_in_with(
+        true,
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::New {
+            label: "Work".into(),
+            email: "johndoe@email.com".into(),
+            real_name: "".into(),
+        },
+        fake_claude_lookup,
+        move |_, _, _| fake_profile_found(Some(slot_c)),
+        |_, _| Ok(false),
+        |_| {},
+        || {},
+    );
+    assert_eq!(ok, None);
+    let text_found = fs::read_to_string(&log_path).expect("sign-in-check.log must exist");
+    assert!(
+        text_found.contains(&slot_s),
+        "log must include resolved slot: {text_found}"
+    );
+    flow.cancel();
+    live_slot.clear();
+}
+
+// Médio 8: thread spawn failures fall back safely (window-wait captures baseline; poller resets flag).
+#[test]
+fn medio_8_thread_spawn_failures_capture_baseline_and_reset_poller_running() {
+    // Part A: window-wait thread spawn fails -> baseline is still captured synchronously so
+    // poll() and confirm() keep working and never hang on !baseline_set.
+    let mut opts = WorldOpts::default();
+    opts.timings.check = Duration::from_millis(20);
+    opts.timings.poll = Duration::from_millis(10);
+    let flow = make_flow("medio8-winwait-err", opts);
+    let slot_c = flow.sys.slot.clone();
+    let st_c = Arc::clone(&flow.sys.state);
+    {
+        let mut g = flow.sys.state.lock().unwrap();
+        g.has_window_wait = true;
+        g.fail_spawn_window_wait = true;
+        g.launch_hook = Some(Box::new(move || {
+            let mut sg = st_c.lock().unwrap();
+            sg.launches += 1;
+            sg.pids = vec![22];
+            drop(sg);
+            fs::create_dir_all(slot_c.join("Network")).unwrap();
+            fs::write(
+                slot_c.join("config.json"),
+                r#"{"locale":"en","lastKnownAccountUuid":null}"#,
+            )
+            .unwrap();
+            Ok(())
+        }));
+    }
+    let account = flow.sys.account(true);
+    assert_eq!(flow.start(&flow.sys.slot_str(), account.clone()), Ok(()));
+    assert!(flow
+        .sys
+        .logs()
+        .iter()
+        .any(|l| l.contains("could not watch the sign-in window")));
+    assert!(flow
+        .sys
+        .logs()
+        .iter()
+        .any(|l| l.contains("account keys when the window opened: lastKnownAccountUuid")));
+
+    // Baseline captured: startup key alone does not finish, confirm() returns NotFound (no hang!).
+    flow.poll();
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::Waiting));
+    flow.confirm();
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::NotFound));
+
+    // A new key finishes cleanly.
+    fs::write(flow.sys.cookie_file(), "claude.ai sessionKey ok").unwrap();
+    fs::write(
+        flow.sys.config_file(),
+        r#"{"locale":"en","lastKnownAccountUuid":"a","oauth:tokenCacheV2":"b"}"#,
+    )
+    .unwrap();
+    flow.poll();
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::Done { account }));
+
+    // Part B: poller spawn failure resets poller_running so a retry can spawn the poller.
+    let flow2 = make_flow(
+        "medio8-poller-err",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    assert_eq!(
+        flow2.start(&flow2.sys.slot_str(), flow2.sys.account(true)),
+        Ok(())
+    );
+    let poller_running = Arc::new(AtomicBool::new(false));
+    ensure_poller_with(&flow2, &poller_running, Duration::from_millis(10), |_| {
+        Err(io::Error::other("simulated OS thread limit"))
+    });
+    assert!(
+        !poller_running.load(Ordering::SeqCst),
+        "poller_running must reset to false on spawn Err"
+    );
+    let spawned = Arc::new(AtomicBool::new(false));
+    let sp_c = Arc::clone(&spawned);
+    ensure_poller_with(&flow2, &poller_running, Duration::from_millis(10), |_| {
+        sp_c.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    assert!(
+        spawned.load(Ordering::SeqCst),
+        "subsequent ensure_poller must be able to spawn after previous Err"
+    );
+    flow2.cancel();
+}
+
+// Médio 9: abort_main_in_slot deletes nothing and keeps marker if stash reappeared, and only moves
+// `.launcher-old` when the card folder is free.
+#[test]
+fn medio_9_abort_main_in_slot_protects_reappeared_stash_and_checks_card_free_for_old_folder() {
+    use super::test_world::{profile, World};
+
+    // Case 1: stash reappeared -> must NOT delete slot or stash, fails and keeps marker.
+    let world = World::new("m9-stash-back").with_card();
+    let marker = world.marker(false, true);
+    world.save_marker(&marker, State::Moving);
+    fs::create_dir_all(Path::new(&marker.stash).parent().unwrap()).unwrap();
+    profile(Path::new(&marker.stash), "STASH");
+    fs::rename(&world.card, world.beside_card(".launcher-old")).unwrap();
+
+    let status = world.flow(|ops| ops.abort_main_in_slot(marker.clone()));
+    assert_eq!(
+        status,
+        SignInStatus::Failed {
+            stash_path: Some(marker.stash.clone()),
+        }
+    );
+    assert!(
+        world.paths.marker_file().exists(),
+        "marker must stay when stash reappeared"
+    );
+    assert_eq!(
+        super::test_world::owner(&world.slot).as_deref(),
+        Some("MAIN"),
+        "slot must NEVER be deleted by abort_main_in_slot"
+    );
+    assert_eq!(
+        super::test_world::owner(Path::new(&marker.stash)).as_deref(),
+        Some("STASH"),
+        "reappeared stash must NEVER be deleted by abort_main_in_slot"
+    );
+    assert_eq!(
+        super::test_world::owner(&world.beside_card(".launcher-old")).as_deref(),
+        Some("OLD"),
+        ".launcher-old must stay untouched on failure"
+    );
+
+    // Case 2: stash is gone, `.launcher-old` exists, card folder is in use -> refuses and keeps marker.
+    let world2 = World::new("m9-old-busy").with_card();
+    let marker2 = world2.marker(false, true);
+    world2.save_marker(&marker2, State::Moving);
+    fs::rename(&world2.card, world2.beside_card(".launcher-old")).unwrap();
+    *world2.programs.in_use.borrow_mut() = Ok(true);
+
+    let status_busy = world2.flow(|ops| ops.abort_main_in_slot(marker2.clone()));
+    assert_eq!(status_busy, SignInStatus::Failed { stash_path: None });
+    assert!(
+        world2.paths.marker_file().exists(),
+        "marker stays while .launcher-old folder is busy"
+    );
+    assert!(!world2.card.exists());
+    assert!(world2.beside_card(".launcher-old").exists());
+
+    // Case 3: card folder becomes free (even with Main Claude running on its own slot!) -> restores `.launcher-old`.
+    *world2.programs.in_use.borrow_mut() = Ok(false);
+    world2.programs.main_running.set(true);
+    let status_free = world2.flow(|ops| ops.abort_main_in_slot(marker2));
+    assert_eq!(status_free, SignInStatus::Failed { stash_path: None });
+    assert!(!world2.paths.marker_file().exists());
+    assert_eq!(
+        super::test_world::owner(&world2.card).as_deref(),
+        Some("OLD")
+    );
+    assert_eq!(
+        super::test_world::owner(&world2.slot).as_deref(),
+        Some("MAIN")
+    );
+}
+
+// Médio 10: prove run_start_sign_in and recover_at_startup refuse when SIGN_IN_ENABLED is false.
+#[test]
+fn medio_10_disabled_switch_refuses_run_start_sign_in_and_recover_at_startup() {
+    use super::test_world::{profile, World};
+
+    assert!(!sign_in_enabled());
+
+    // 1. run_start_sign_in with sign_in_enabled() returns NoProfile before touching lookups or locks.
+    let flow = make_flow(
+        "medio10-switch-start",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    let accounts = AccountsState::new(
+        &flow.sys.config.current(),
+        flow.sys.config.photos_dir(),
+        Instant::now(),
+    );
+    let live_slot = LiveSignInSlot::new();
+    let log = TimingsLog::new(flow.sys.root.join("timings.log"));
+    let err = run_start_sign_in_with(
+        sign_in_enabled(),
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::New {
+            label: "Work".into(),
+            email: "johndoe@email.com".into(),
+            real_name: "".into(),
+        },
+        || panic!("find_claude must not run when SIGN_IN_ENABLED is false"),
+        |_, _, _| panic!("resolve_profile must not run when SIGN_IN_ENABLED is false"),
+        |_, _| panic!("is_card_running must not run when SIGN_IN_ENABLED is false"),
+        |_| panic!("must not reach flow.start when SIGN_IN_ENABLED is false"),
+        || panic!("must not start poller when SIGN_IN_ENABLED is false"),
+    );
+    assert_eq!(err, Some(ActionError::NoProfile));
+    assert!(!live_slot.is_active());
+    assert!(!flow.is_active());
+
+    // 2. recover_at_startup with sign_in_enabled() refuses Continue even when stash is proven real
+    // and the ask callback tries to return true.
+    let world = World::new("medio10-switch-recover");
+    let marker = world.marker(true, true);
+    world.save_marker(&marker, State::SigningIn);
+    fs::create_dir_all(Path::new(&marker.stash).parent().unwrap()).unwrap();
+    fs::rename(&world.slot, &marker.stash).unwrap();
+    profile(&world.slot, "NEW");
+    assert!(can_continue(&marker), "precondition: marker is continuable");
+
+    let offered_continue = AtomicBool::new(true);
+    let saw_restore_only_text = AtomicBool::new(false);
+    let resumed = AtomicUsize::new(0);
+    world.flow(|ops| {
+        recover_at_startup_with(
+            ops,
+            sign_in_enabled(),
+            |_, body, offer| {
+                offered_continue.store(offer, Ordering::SeqCst);
+                saw_restore_only_text.store(
+                    body.contains("Press OK to restore it now."),
+                    Ordering::SeqCst,
+                );
+                true // even if dialog tried to return Continue, disabled switch forces Restore!
+            },
+            || {},
+            |_| {
+                resumed.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+            |n| panic!("unexpected failure notice: {n:?}"),
+        );
+    });
+    assert!(
+        !offered_continue.load(Ordering::SeqCst),
+        "Continue must not be offered when SIGN_IN_ENABLED is false"
+    );
+    assert!(saw_restore_only_text.load(Ordering::SeqCst));
+    assert_eq!(resumed.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        super::test_world::owner(&world.slot).as_deref(),
+        Some("MAIN"),
+        "Main profile must be restored instead of continued"
+    );
+    assert!(!world.paths.marker_file().exists());
+}
+
+// Detail: moved_by_1_0_x read error must NEVER allow Continue.
+#[cfg(target_os = "windows")]
+#[test]
+fn detail_moved_by_1_0_x_read_error_refuses_continue() {
+    let flow = make_flow(
+        "detail-10x-err",
+        WorldOpts {
+            main_running: false,
+            ..WorldOpts::default()
+        },
+    );
+    // Version-1 SigningIn marker with stash in launcher's stash_root (real dir, reachable) and
+    // reachable card, while slot's parent (`Claude-Data`) is disconnected so `exists(&marker.slot)`
+    // inside `moved_by_1_0_x` returns Err!
+    fs::create_dir_all(flow.sys.paths.stash_root()).unwrap();
+    fs::rename(&flow.sys.slot, flow.sys.stash()).unwrap();
+    let mut marker = Marker::new(
+        &flow.sys.paths,
+        &flow.sys.slot_str(),
+        true,
+        flow.sys.account(true),
+        false,
+        1,
+    )
+    .unwrap();
+    marker.version = 1;
+    write_marker_file(&flow, &marker);
+
+    let claude_data = flow.sys.slot.parent().unwrap().to_path_buf();
+    let away = disconnect(&claude_data);
+
+    assert!(
+        moved_by_1_0_x(&marker).is_err(),
+        "precondition: moved_by_1_0_x must error when slot's drive is disconnected"
+    );
+    assert!(
+        !can_continue(&marker),
+        "can_continue must return false when moved_by_1_0_x returns Err"
+    );
+
+    let programs = super::test_world::FakePrograms {
+        close: std::cell::RefCell::new(Ok(true)),
+        in_use: std::cell::RefCell::new(Ok(false)),
+        main_running: std::cell::Cell::new(false),
+        closed: std::cell::Cell::new(0),
+    };
+    let ops = super::SignIn {
+        paths: &flow.sys.paths,
+        disk: &flow.sys.disk,
+        programs: &programs,
+        save_card: &|_| Ok(()),
+        log: &|_| {},
+    };
+    let asked = AtomicUsize::new(0);
+    let outcome = recover_pending(&ops, &|_, _| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        RecoveryChoice::Continue
+    });
+    assert!(
+        !matches!(outcome, StartupOutcome::Continue(_)),
+        "recover_pending must never return Continue when moved_by_1_0_x errors"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+
+    reconnect(&claude_data, &away);
 }

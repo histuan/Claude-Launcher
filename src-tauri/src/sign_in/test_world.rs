@@ -195,6 +195,7 @@ impl World {
                     photo: None,
                     profile_dir: Some(dir),
                     signed_in: Some(false),
+                    color: None,
                 });
                 next
             })
@@ -291,7 +292,7 @@ impl World {
                 self.asked.set(self.asked.get() + 1);
                 RecoveryChoice::Restore
             }) {
-                StartupOutcome::Done | StartupOutcome::Continue(_) => None,
+                StartupOutcome::Done { .. } | StartupOutcome::Continue(_) => None,
                 StartupOutcome::Notice(notice) => Some(notice),
             }
         })

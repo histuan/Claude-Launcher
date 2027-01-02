@@ -34,8 +34,10 @@ non-blocking Windows notices (`text.rs`, `window.rs`), live `sign_in_available` 
 `accounts.rs`/`diagnostics.rs`, synthetic SQLite cookie seeding in `tools/fake-claude/`, and end-to-end tests in
 `app-tests/signed-in.spec.ts`. Step 6 added the folder work of a sign-in and the recovery of an interrupted one
 (`src-tauri/src/sign_in/`): marker version 2, the Main profile set aside outside `Claude-Data` (#91), the new session
-moved to its card (also to another drive), and recovery before the window opens. **Add account** and **Sign in again**
-stay off until step 7. Until step 10, the Tauri build writes
+moved to its card (also to another drive), and recovery before the window opens. The first half of
+step 7 ported the sign-in itself (`sign_in/flow.rs`): closing the main Claude, detecting the new account, finishing,
+cancelling and continuing after a restart. **Add account** and **Sign in again** stay off (`SIGN_IN_ENABLED`) until the
+second half guards closing the window and updating. Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
@@ -200,6 +202,45 @@ touches `%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\Claude-Data`, `%LOCALAPPDAT
 3. Optional manual check with the compiled Tauri binary (`src-tauri\target\debug\multi-account-launcher.exe`, without
    installing any setup): rename Main, edit details, pick a square photo, close and reopen to verify persistence in
    `%APPDATA%\claude-launcher-tauri-dev`.
+
+### Settings, themes and privacy mode (#33, Tauri version only)
+
+Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\claude-launcher-tauri-dev`).
+
+1. Click the gear or press Ctrl+,. Pick each theme: the page and the title bar change together.
+2. Pick **System** and switch Windows between light and dark with the launcher open: it follows.
+3. Turn on **Privacy mode** and go back: no e-mail or real name on the cards, in their tooltips or in the menus.
+   The photos become initials and the greeting loses the name too.
+4. Choose **Keep the launcher open** and open two accounts, one after the other: both open and the launcher stays. Close it
+   and open it again: every choice is still there.
+5. Turn on **Open when Windows starts**: the launcher appears in Settings > Apps > Startup. Turn it off and it is gone.
+   Turned off there, the switch here shows off.
+6. **Open log folder** opens the folder in Explorer. **Reset settings** asks first, with the focus on **Cancel**; accounts
+   and photos stay.
+7. With **Copy the e-mail when signing in** on, **Sign in again** on an account with an e-mail puts it on the clipboard.
+
+### Quick actions and number keys (#37, Tauri version only)
+
+1. Card menu > **Open at…** > **New chat**, **New Code session**, **New Cowork task** and **Usage**, once with the account
+   closed and once with it already open: that account's Claude comes up on the chosen screen, and no other account moves.
+2. Press **2** on the main screen: the second account opens. Nothing opens while typing a name, in a menu, in a dialog or
+   in Settings.
+
+### Shortcuts (#37, Tauri version only)
+
+1. Card menu > **Create desktop shortcut** on an account with a photo and on one without: the icon is the photo, or the
+   launcher's. Doing it again adds "(2)" instead of replacing the file.
+2. Close the launcher and open the shortcut: only Claude appears. Open it again with the launcher open: it opens there.
+3. Remove the card and open its shortcut: the launcher says the card no longer exists.
+4. In an installed version (not a debug build), right-click the launcher in the taskbar: the accounts are listed, with
+   the current names and order.
+
+### Card color and order (#37, Tauri version only)
+
+1. Card menu > pick a dot: the initial takes that color; a card with a photo gets a ring. The first dot goes back.
+2. Drag a card between two others: they slide out of the way. Drop it outside the cards, or press Esc: it goes back.
+3. With the focus on a card, press Alt + ← or →. **Main** always stays first.
+4. Close the launcher and open it again: color and order are the same.
 
 ### Automated UI screens and accessibility (step 2 of #83)
 

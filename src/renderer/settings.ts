@@ -1,0 +1,199 @@
+// Settings page (1.2.0): a second view over the same window. Every change applies and is saved at once.
+import type { LauncherApi, LauncherState } from '../core/api.js';
+import { DEFAULT_SETTINGS, rgbToHex, shownTheme, THEMES, type Settings } from '../core/settings.js';
+import { h } from './dom.js';
+import { strings } from './strings.js';
+
+const text = strings.settings;
+const systemLight = window.matchMedia('(prefers-color-scheme: light)');
+
+/** Paints the window with the chosen palette; the title bar is drawn by Windows, so the shell gets its colours. */
+export async function applyTheme(api: LauncherApi, settings: Settings): Promise<void> {
+  const shown = shownTheme(settings.theme, systemLight.matches);
+  document.documentElement.dataset.theme = shown;
+  const style = getComputedStyle(document.body);
+  const background = rgbToHex(style.backgroundColor);
+  const foreground = rgbToHex(style.color);
+  if (background && foreground) await api.settings?.titleBar({ dark: shown !== 'light', background, foreground });
+}
+
+interface Row { label: string; hint?: string; control: HTMLElement }
+
+function row({ label, hint, control }: Row, id: string): HTMLElement {
+  control.id = id;
+  if (hint) control.setAttribute('aria-describedby', `${id}-hint`);
+  // A button keeps the words on it as its name; a label would replace them for a screen reader.
+  const title = control.tagName === 'BUTTON' ? h('span', {}, label) : h('label', { for: id }, label);
+  return h('div', { class: 'setting' },
+    h('div', {}, title, ...(hint ? [h('p', { id: `${id}-hint` }, hint)] : [])),
+    control);
+}
+
+export class SettingsPage {
+  private readonly page = h('div', { class: 'settings', role: 'main', 'aria-labelledby': 'settings-title' });
+  private readonly error = h('p', { class: 'error', role: 'alert' });
+  private settings: Settings;
+  private atLogin = false;
+  private last: Promise<unknown> = Promise.resolve();
+  private waiting = 0;
+  private failed = false;
+
+  constructor(
+    private readonly api: LauncherApi,
+    initial: Settings,
+    /** The saved state after a change: the cards and the greeting are drawn again. */
+    private readonly changed: (state: LauncherState) => void,
+    private readonly closed: () => void,
+    private readonly confirmReset: () => Promise<boolean>,
+  ) {
+    this.settings = initial;
+    this.page.hidden = true;
+    document.body.append(this.page);
+    systemLight.addEventListener('change', () => void applyTheme(api, this.settings).catch(() => undefined));
+  }
+
+  get isOpen(): boolean {
+    return !this.page.hidden;
+  }
+
+  open(): void {
+    this.error.textContent = '';
+    this.draw();
+    this.page.hidden = false;
+    this.page.scrollTop = 0;
+    this.page.querySelector<HTMLElement>('.back')?.focus();
+    // Read each time: Task Manager changes it too.
+    void this.queue(async () => {
+      const on = await this.api.settings!.atLogin().catch(() => this.atLogin);
+      this.atLogin = on;
+      const input = this.page.querySelector<HTMLInputElement>('#setting-at-login');
+      if (input && this.waiting === 1) input.checked = on; // a newer click is already waiting to be saved
+    });
+  }
+
+  close(): void {
+    this.page.hidden = true;
+    this.closed();
+  }
+
+  /**
+   * One at a time and in order: a slow answer must not undo a newer change. False when it failed. The page shows what
+   * is really saved, and the message, only after the last one: a change still waiting would look undone.
+   */
+  private queue(task: () => Promise<void>): Promise<boolean> {
+    this.error.textContent = '';
+    this.waiting += 1;
+    const done = this.last.then(async () => {
+      const saved = await task().then(() => true, () => false);
+      if (!saved) this.failed = true;
+      this.waiting -= 1;
+      if (this.waiting === 0 && this.failed) {
+        this.failed = false;
+        const focused = document.activeElement?.id;
+        this.draw();
+        // The controls are new ones: the keyboard stays where it was.
+        this.page.querySelector<HTMLElement>(focused ? `#${focused}` : '[name=theme]:checked')?.focus();
+        this.fail(text.notSaved);
+      }
+      return saved;
+    });
+    this.last = done;
+    return done;
+  }
+
+  private set(change: Partial<Settings>): Promise<boolean> {
+    return this.queue(async () => {
+      const before = this.settings;
+      this.settings = { ...before, ...change };
+      void applyTheme(this.api, this.settings).catch(() => undefined);
+      try {
+        const state = await this.api.settings!.set(change);
+        if (state.settings) this.settings = state.settings;
+        this.changed(state);
+      } catch (error) {
+        this.settings = before;
+        void applyTheme(this.api, before).catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+
+  private setAtLogin(on: boolean): Promise<boolean> {
+    return this.queue(async () => {
+      await this.api.settings!.setAtLogin(on);
+      this.atLogin = on;
+    });
+  }
+
+  private async reset(): Promise<void> {
+    if (!await this.confirmReset()) return;
+    if (!await this.set(DEFAULT_SETTINGS) || (this.atLogin && !await this.setAtLogin(false))) return;
+    this.draw();
+    this.page.querySelector<HTMLElement>('#setting-reset')?.focus();
+  }
+
+  /** The message is at the top, so the page goes up to it. */
+  private fail(message: string): void {
+    this.error.textContent = message;
+    this.page.scrollTop = 0;
+  }
+
+  private async openLogs(): Promise<void> {
+    this.error.textContent = '';
+    await this.api.settings!.openLogFolder().catch(() => this.fail(text.logsFailed));
+  }
+
+  private draw(): void {
+    const s = this.settings;
+    const back = h('button', { class: 'back', type: 'button', 'aria-label': text.back, title: text.back });
+    back.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4 5 9l6 5M5 9h9"/></svg>';
+    back.addEventListener('click', () => this.close());
+
+    const themes = h('div', { class: 'themes', role: 'radiogroup', 'aria-label': text.theme });
+    for (const theme of THEMES) {
+      const input = h('input', { type: 'radio', name: 'theme', value: theme });
+      input.checked = theme === s.theme;
+      input.addEventListener('change', () => void this.set({ theme }));
+      const pictures = (theme === 'system' ? ['light', 'warm'] : [theme]).map((t) => (
+        h('span', { class: 'picture', 'data-theme': t }, h('i'), h('i'), h('i'))));
+      themes.append(h('label', { class: 'theme' }, input, h('span', { class: 'pictures', 'aria-hidden': 'true' }, ...pictures),
+        h('span', {}, text.themes[theme])));
+    }
+
+    this.page.replaceChildren(h('div', { class: 'column' },
+      h('div', { class: 'heading' }, back, h('h1', { id: 'settings-title' }, text.title)),
+      this.error,
+      h('h2', {}, text.appearance),
+      themes,
+      row({ label: text.privacy, hint: text.privacyHint, control: this.toggle(s.privacy, (privacy) => this.set({ privacy })) }, 'setting-privacy'),
+      row({ label: text.greeting, control: this.choice(s.greeting, text.greetings, (greeting) => this.set({ greeting })) }, 'setting-greeting'),
+      h('h2', {}, text.opening),
+      row({ label: text.afterOpen, control: this.choice(s.afterOpen, text.afterOpens, (afterOpen) => this.set({ afterOpen })) }, 'setting-after-open'),
+      row({ label: text.copyEmail, hint: text.copyEmailHint, control: this.toggle(s.copyEmail, (copyEmail) => this.set({ copyEmail })) }, 'setting-copy-email'),
+      h('h2', {}, text.launcher),
+      row({ label: text.atLogin, control: this.toggle(this.atLogin, (on) => this.setAtLogin(on)) }, 'setting-at-login'),
+      row({ label: text.logs, hint: text.logsHint, control: this.button(text.openLogs, () => this.openLogs()) }, 'setting-logs'),
+      row({ label: text.reset, hint: text.resetHint, control: this.button(text.resetButton, () => this.reset()) }, 'setting-reset'),
+    ));
+  }
+
+  private button(label: string, run: () => Promise<void>): HTMLElement {
+    const button = h('button', { type: 'button' }, label);
+    button.addEventListener('click', () => void run());
+    return button;
+  }
+
+  private toggle(on: boolean, set: (on: boolean) => Promise<unknown>): HTMLElement {
+    const input = h('input', { type: 'checkbox', role: 'switch', class: 'switch' });
+    input.checked = on;
+    input.addEventListener('change', () => void set(input.checked));
+    return input;
+  }
+
+  private choice<K extends string>(value: K, options: Readonly<Record<K, string>>, set: (value: K) => Promise<unknown>): HTMLElement {
+    const select = h('select', {}, ...(Object.keys(options) as K[]).map((key) => h('option', { value: key }, options[key])));
+    select.value = value;
+    select.addEventListener('change', () => void set(select.value as K));
+    return select;
+  }
+}

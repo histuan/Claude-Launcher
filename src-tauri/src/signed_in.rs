@@ -508,6 +508,7 @@ mod tests {
             photo: None,
             profile_dir: Some(format!(r"C:\Users\u\ClaudeProfiles\{id}")),
             signed_in,
+            color: None,
         }
     }
 
@@ -520,6 +521,7 @@ mod tests {
             photo: None,
             profile_dir: None,
             signed_in: None,
+            color: None,
         }
     }
 
