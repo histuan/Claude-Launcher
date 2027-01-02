@@ -8,10 +8,14 @@ export interface Settings {
   privacy: boolean;
   greeting: 'varied' | 'classic';
   afterOpen: 'close' | 'stay';
+  /** Signing in from a card puts its e-mail on the clipboard. */
+  copyEmail: boolean;
 }
 
-/** What the launcher did before there were settings: nothing changes until the person picks something. */
-export const DEFAULT_SETTINGS: Settings = { theme: 'warm', privacy: false, greeting: 'varied', afterOpen: 'close' };
+/** What the launcher did before there were settings, plus the copied e-mail. */
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'warm', privacy: false, greeting: 'varied', afterOpen: 'close', copyEmail: true,
+};
 
 /** The palette on screen: "system" follows Windows (light, or the warm dark one). */
 export function shownTheme(theme: Theme, systemIsLight: boolean): Exclude<Theme, 'system'> {

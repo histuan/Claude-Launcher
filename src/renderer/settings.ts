@@ -1,6 +1,6 @@
 // Settings page (1.2.0): a second view over the same window. Every change applies and is saved at once.
 import type { LauncherApi, LauncherState } from '../core/api.js';
-import { rgbToHex, shownTheme, THEMES, type Settings } from '../core/settings.js';
+import { DEFAULT_SETTINGS, rgbToHex, shownTheme, THEMES, type Settings } from '../core/settings.js';
 import { h } from './dom.js';
 import { strings } from './strings.js';
 
@@ -22,8 +22,10 @@ interface Row { label: string; hint?: string; control: HTMLElement }
 function row({ label, hint, control }: Row, id: string): HTMLElement {
   control.id = id;
   if (hint) control.setAttribute('aria-describedby', `${id}-hint`);
+  // A button keeps the words on it as its name; a label would replace them for a screen reader.
+  const title = control.tagName === 'BUTTON' ? h('span', {}, label) : h('label', { for: id }, label);
   return h('div', { class: 'setting' },
-    h('div', {}, h('label', { for: id }, label), ...(hint ? [h('p', { id: `${id}-hint` }, hint)] : [])),
+    h('div', {}, title, ...(hint ? [h('p', { id: `${id}-hint` }, hint)] : [])),
     control);
 }
 
@@ -31,6 +33,8 @@ export class SettingsPage {
   private readonly page = h('div', { class: 'settings', role: 'main', 'aria-labelledby': 'settings-title' });
   private readonly error = h('p', { class: 'error', role: 'alert' });
   private settings: Settings;
+  private atLogin = false;
+  private saving = Promise.resolve();
 
   constructor(
     private readonly api: LauncherApi,
@@ -38,6 +42,7 @@ export class SettingsPage {
     /** The saved state after a change: the cards and the greeting are drawn again. */
     private readonly changed: (state: LauncherState) => void,
     private readonly closed: () => void,
+    private readonly confirmReset: () => Promise<boolean>,
   ) {
     this.settings = initial;
     this.page.hidden = true;
@@ -50,10 +55,13 @@ export class SettingsPage {
   }
 
   open(): void {
+    this.error.textContent = '';
     this.draw();
     this.page.hidden = false;
     this.page.scrollTop = 0;
     this.page.querySelector<HTMLElement>('.back')?.focus();
+    // Read each time: Task Manager changes it too.
+    void this.api.settings!.atLogin().then((on) => this.showAtLogin(on), () => undefined);
   }
 
   close(): void {
@@ -61,7 +69,13 @@ export class SettingsPage {
     this.closed();
   }
 
-  private async set(change: Partial<Settings>): Promise<void> {
+  /** One at a time: a slow answer must not undo a newer change. */
+  private set(change: Partial<Settings>): Promise<void> {
+    this.saving = this.saving.then(() => this.save(change));
+    return this.saving;
+  }
+
+  private async save(change: Partial<Settings>): Promise<void> {
     const before = this.settings;
     this.settings = { ...before, ...change };
     this.error.textContent = '';
@@ -73,9 +87,43 @@ export class SettingsPage {
     } catch {
       this.settings = before;
       void applyTheme(this.api, before).catch(() => undefined);
+      const focused = document.activeElement?.id;
       this.draw();
-      this.error.textContent = text.notSaved;
+      // The controls are new ones: the keyboard stays where it was.
+      this.page.querySelector<HTMLElement>(focused ? `#${focused}` : '[name=theme]:checked')?.focus();
+      this.fail();
     }
+  }
+
+  private showAtLogin(on: boolean): void {
+    this.atLogin = on;
+    const input = this.page.querySelector<HTMLInputElement>('#setting-at-login');
+    if (input) input.checked = on;
+  }
+
+  private async setAtLogin(on: boolean): Promise<void> {
+    this.error.textContent = '';
+    try {
+      await this.api.settings!.setAtLogin(on);
+      this.showAtLogin(on);
+    } catch {
+      this.showAtLogin(!on);
+      this.fail();
+    }
+  }
+
+  private async reset(): Promise<void> {
+    if (!await this.confirmReset()) return;
+    await this.set(DEFAULT_SETTINGS);
+    if (this.atLogin) await this.setAtLogin(false);
+    this.draw();
+    this.page.querySelector<HTMLElement>('#setting-reset')?.focus();
+  }
+
+  /** The message is at the top, so the page goes up to it. */
+  private fail(): void {
+    this.error.textContent = text.notSaved;
+    this.page.scrollTop = 0;
   }
 
   private draw(): void {
@@ -104,7 +152,18 @@ export class SettingsPage {
       row({ label: text.greeting, control: this.choice(s.greeting, text.greetings, (greeting) => this.set({ greeting })) }, 'setting-greeting'),
       h('h2', {}, text.opening),
       row({ label: text.afterOpen, control: this.choice(s.afterOpen, text.afterOpens, (afterOpen) => this.set({ afterOpen })) }, 'setting-after-open'),
+      row({ label: text.copyEmail, hint: text.copyEmailHint, control: this.toggle(s.copyEmail, (copyEmail) => this.set({ copyEmail })) }, 'setting-copy-email'),
+      h('h2', {}, text.launcher),
+      row({ label: text.atLogin, control: this.toggle(this.atLogin, (on) => this.setAtLogin(on)) }, 'setting-at-login'),
+      row({ label: text.logs, hint: text.logsHint, control: this.button(text.openLogs, () => this.api.settings!.openLogFolder()) }, 'setting-logs'),
+      row({ label: text.reset, hint: text.resetHint, control: this.button(text.resetButton, () => this.reset()) }, 'setting-reset'),
     ));
+  }
+
+  private button(label: string, run: () => Promise<void>): HTMLElement {
+    const button = h('button', { type: 'button' }, label);
+    button.addEventListener('click', () => void run().catch(() => undefined));
+    return button;
   }
 
   private toggle(on: boolean, set: (on: boolean) => Promise<void>): HTMLElement {

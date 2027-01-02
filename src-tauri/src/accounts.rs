@@ -305,6 +305,11 @@ impl AccountsState {
         self.signed_in.forget(id);
     }
 
+    /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
+    fn allow_actions(&self) {
+        self.action_busy.store(false, Ordering::SeqCst);
+    }
+
     pub fn last_running(&self) -> Vec<String> {
         self.last_running
             .lock()
@@ -895,6 +900,18 @@ pub fn set_settings(
     Ok(build_state(&app, &store, &accounts, &cfg))
 }
 
+/// Puts the account's e-mail on the clipboard, for the sign-in screen.
+#[tauri::command(async)]
+pub fn copy_email(store: State<'_, ConfigStore>, id: String) -> bool {
+    store
+        .current()
+        .accounts
+        .iter()
+        .find(|a| a.id == id)
+        .and_then(|a| a.email.as_deref())
+        .is_some_and(|email| crate::clipboard::write_text(email).is_ok())
+}
+
 #[tauri::command(async)]
 pub fn rename_account(
     app: AppHandle,
@@ -1059,7 +1076,11 @@ pub fn open_account(
         claude::bring_to_front,
     );
 
-    if outcome.should_exit && cfg.settings.after_open == AfterOpen::Close {
+    // Read now: the person may have changed it while Claude was opening.
+    let latest = store.current();
+    if outcome.should_exit && latest.settings.after_open == AfterOpen::Stay {
+        accounts.allow_actions();
+    } else if outcome.should_exit {
         // Close the launcher only after the IPC response has reached the renderer.
         let app_to_exit = app.clone();
         std::thread::spawn(move || {
@@ -1068,7 +1089,6 @@ pub fn open_account(
         });
     }
 
-    let latest = store.current();
     ActionResult {
         state: build_state(&app, &store, &accounts, &latest),
         error: outcome.error,

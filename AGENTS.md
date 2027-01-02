@@ -157,7 +157,7 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Signed-in & self-check: `src/main/signedIn.ts`, `src/main/system/cookies.ts`, `src/core/selfCheck.ts`
 - Sign-in flow (high-risk): `src/core/signIn.ts`, `src/main/signInFlow.ts`, `src/main/system/claudeProfile.ts`, `src/main/system/profileFolders.ts`
 - Receive memories: `src/core/memories.ts`, `src/core/memoryZip.ts`, `src/main/memoryTransfer.ts`
-- Settings & themes: `src/core/settings.ts`, `src/renderer/settings.ts`, `src-tauri/src/settings.rs`, palettes in `src/renderer/styles.css`
+- Settings & themes: `src/core/settings.ts`, `src/renderer/settings.ts`, `src-tauri/src/settings.rs`, `src-tauri/src/at_login.rs`, palettes in `src/renderer/styles.css`
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`

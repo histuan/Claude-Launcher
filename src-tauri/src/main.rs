@@ -2,6 +2,7 @@
 
 mod accounts;
 mod api;
+mod at_login;
 mod claude;
 mod clipboard;
 mod diagnostics;
@@ -86,6 +87,9 @@ fn main() {
             accounts::get_state,
             accounts::set_greeting_name,
             accounts::set_settings,
+            accounts::copy_email,
+            at_login::get_at_login,
+            at_login::set_at_login,
             accounts::rename_account,
             accounts::set_details,
             accounts::set_photo,
@@ -100,6 +104,7 @@ fn main() {
             window::set_title_bar,
             window::cards_shown,
             window::open_repo,
+            window::open_log_folder,
             window::open_version_notes,
             stubs::start_sign_in,
             stubs::confirm_sign_in,

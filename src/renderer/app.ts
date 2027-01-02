@@ -89,7 +89,8 @@ function updateGreetingForTime(now: Date = new Date()): void {
 }
 
 function renderName(): void {
-  const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
+  const name = state.settings?.privacy ? strings.greetingNoName
+    : state.greetingName ?? (state.defaultName || strings.greetingNoName);
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
   }, name);
@@ -158,7 +159,7 @@ function renderCards(): void {
 
 /** The chosen photo (shown as a circle) or the card name's initial. */
 function avatar(account: Account, name: string): HTMLElement {
-  const photo = state.photos[account.id];
+  const photo = state.settings?.privacy ? undefined : state.photos[account.id];
   return photo
     ? h('img', { class: 'avatar', src: photo, alt: '', 'aria-hidden': 'true' })
     : h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial(name));
@@ -198,7 +199,7 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   const availabilityChanged = fresh.signInAvailable !== state.signInAvailable;
   if (cardsSame && !nameChanged && !availabilityChanged) return;
   running = nextRunning;
-  state = fresh;
+  state = { ...fresh, settings: state.settings }; // only this window changes them, and this read may be older
   if (!cardsSame) {
     closeMenu(); // its card is about to be replaced
     renderCards();
@@ -928,15 +929,20 @@ async function signIn(account: Account): Promise<void> {
   if (await explainSignInOff()) return;
   const ok = await ask({ title: strings.signIn.title(cardName(account)), body: strings.signIn.body, confirm: strings.signIn.start });
   if (ok === null) return;
-  await startSignIn({ accountId: account.id });
+  const copied = account.email && state.settings?.copyEmail
+    ? await api.settings?.copyEmail(account.id).catch(() => false) : false;
+  await startSignIn({ accountId: account.id }, copied);
 }
 
 /** True between the click and the reply: "starting" steps are shown only then (never a stale one later). */
 let starting = false;
+/** The e-mail of the account that is signing in is on the clipboard. */
+let emailCopied = false;
 
 /** The dialog shows at once with its steps; the main process moves them on while it works. */
-async function startSignIn(target: SignInTarget): Promise<void> {
+async function startSignIn(target: SignInTarget, copied = false): Promise<void> {
   starting = true;
+  emailCopied = copied;
   showSignIn({ phase: 'starting', step: 'closing' });
   let result: ActionResult;
   try {
@@ -1012,7 +1018,8 @@ function showSignIn(status: SignInStatus): void {
   if (status.phase === 'waiting' || status.phase === 'saving') {
     const text = strings.signIn[status.phase];
     byId('signin-title').textContent = text.title;
-    byId('signin-body').textContent = text.body;
+    byId('signin-body').textContent = text.body
+      + (status.phase === 'waiting' && emailCopied ? strings.signIn.waiting.emailCopied : '');
     const saving = status.phase === 'saving';
     signInConfirm.disabled = saving;
     signInCancel.disabled = saving;
@@ -1215,8 +1222,10 @@ add.addEventListener('click', () => void addNew());
 
 state = await api.getState();
 const version = byId('version');
+/** The path has the Windows user name in it. */
+const renderVersionTip = (): void => { version.title = state.settings?.privacy ? '' : strings.logs(state.timingsLog); };
+renderVersionTip();
 version.textContent = strings.version(state.version);
-version.title = strings.logs(state.timingsLog);
 version.addEventListener('click', () => void api.openVersionNotes());
 const whatsNewLink = byId('whatsnew-link');
 whatsNewLink.textContent = strings.whatsNew.link;
@@ -1239,16 +1248,22 @@ if (state.settings && api.settings) {
     const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
     state = next;
     renderCards();
+    renderName();
+    renderVersionTip();
     if (greetingChanged) {
       greetingTemplate = null;
       updateGreetingForTime();
     }
   }, () => {
     for (const el of mainView) el.hidden = false;
-    gear.focus();
-  });
+    (openedFrom?.isConnected ? openedFrom : gear).focus();
+  }, async () => await ask({
+    title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
+  }) !== null);
+  let openedFrom: HTMLElement | null = null;
   const openSettings = (): void => {
     closeMenu();
+    openedFrom = document.activeElement === document.body ? null : document.activeElement as HTMLElement | null;
     for (const el of mainView) el.hidden = true;
     settingsPage.open();
   };

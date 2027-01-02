@@ -41,6 +41,9 @@ export interface FakeLauncherCallLog {
   updateOpenReleases: number;
   settings: Partial<Settings>[];
   titleBar: TitleBarColours[];
+  atLogin: boolean[];
+  copyEmail: string[];
+  openLogFolder: number;
 }
 
 export interface FakeLauncherMock {
@@ -113,6 +116,9 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     updateOpenReleases: 0,
     settings: [],
     titleBar: [],
+    atLogin: [],
+    copyEmail: [],
+    openLogFolder: 0,
   };
 
   const takeError = (key: NextErrorKey): ActionError | null => {
@@ -215,6 +221,20 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       },
       titleBar: (colours) => {
         calls.titleBar.push(colours);
+        return Promise.resolve();
+      },
+      atLogin: () => Promise.resolve(calls.atLogin.at(-1) ?? false),
+      setAtLogin: (on) => {
+        if (takeError('settings')) return Promise.reject(new Error('registry'));
+        calls.atLogin.push(on);
+        return Promise.resolve();
+      },
+      copyEmail: (id) => {
+        calls.copyEmail.push(id);
+        return Promise.resolve(true);
+      },
+      openLogFolder: () => {
+        calls.openLogFolder += 1;
         return Promise.resolve();
       },
     },
@@ -320,6 +340,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     getCalls: () => structuredClone(calls),
   };
 
+  if (!state.settings) delete launcher.settings; // like the Electron shell
   window.launcher = launcher;
   window.__mock = mock;
 }

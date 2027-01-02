@@ -208,8 +208,14 @@ Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\clau
 1. Click the gear or press Ctrl+,. Pick each theme: the page and the title bar change together.
 2. Pick **System** and switch Windows between light and dark with the launcher open: it follows.
 3. Turn on **Privacy mode** and go back: no e-mail or real name on the cards, in their tooltips or in the menus.
-4. Choose **Keep the launcher open** and open an account: the launcher stays. Close it and open it again: every choice is
-   still there.
+   The photos become initials and the greeting loses the name too.
+4. Choose **Keep the launcher open** and open two accounts, one after the other: both open and the launcher stays. Close it
+   and open it again: every choice is still there.
+5. Turn on **Open when Windows starts**: the launcher appears in Settings > Apps > Startup. Turn it off and it is gone.
+   Turned off there, the switch here shows off.
+6. **Open log folder** opens the folder in Explorer. **Reset settings** asks first, with the focus on **Cancel**; accounts
+   and photos stay.
+7. With **Copy the e-mail when signing in** on, **Sign in again** on an account with an e-mail puts it on the clipboard.
 
 ### Automated UI screens and accessibility (step 2 of #83)
 

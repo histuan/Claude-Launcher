@@ -139,6 +139,13 @@ export interface LauncherApi {
     /** Saves the given settings and keeps the others. */
     set(change: Partial<Settings>): Promise<LauncherState>;
     titleBar(colours: TitleBarColours): Promise<void>;
+    /** "Open when Windows starts": kept by Windows, not in the launcher config. */
+    atLogin(): Promise<boolean>;
+    setAtLogin(on: boolean): Promise<void>;
+    /** Puts the account's e-mail on the clipboard. false = no e-mail, or the clipboard is busy. */
+    copyEmail(accountId: string): Promise<boolean>;
+    /** Opens the folder with the launcher's log file. */
+    openLogFolder(): Promise<void>;
   };
   /** The first cards are on screen: logs the startup time and starts the cookie checks (background). */
   cardsShown(): Promise<void>;

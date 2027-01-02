@@ -54,6 +54,7 @@ test.describe('Settings', () => {
     expect(await background(page)).toBe('rgb(38, 38, 36)');
     await page.emulateMedia({ colorScheme: 'light' });
     await expect.poll(() => background(page)).toBe('rgb(250, 249, 245)');
+    expect((await mock.getCalls(page)).titleBar.at(-1)).toEqual({ dark: false, background: '#faf9f5', foreground: '#1f1e1d' });
   });
 
   test('main screen in the other palettes', async ({ page }) => {
@@ -70,6 +71,9 @@ test.describe('Settings', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#cards')).not.toContainText('john');
     await expect(page.locator('#cards')).not.toContainText('Doe');
+    await expect(page.locator('#cards img')).toHaveCount(0);
+    await expect(page.locator('.greeting')).not.toContainText('John');
+    await expect(page.locator('#version')).toHaveAttribute('title', '');
     await expectShot(page, 'main-private');
     await openCardMenu(page, 0);
     await page.getByRole('menuitem', { name: 'Receive memories from…' }).click();
@@ -78,7 +82,8 @@ test.describe('Settings', () => {
   });
 
   test('the classic greeting replaces the varied one at once', async ({ page }) => {
-    await mountLauncher(page, withSettings());
+    await mountLauncher(page, { ...withSettings(), randomValue: 0.9 });
+    await expect(page.locator('.greeting')).not.toContainText('Good afternoon');
     await page.click('#settings-open');
     await page.getByLabel('Greeting').selectOption('classic');
     await page.getByLabel('After it opens').selectOption('stay');
@@ -86,6 +91,64 @@ test.describe('Settings', () => {
     await expect(page.locator('.greeting')).toContainText('Good afternoon, John');
     expect((await mock.getCalls(page)).settings).toEqual([{ greeting: 'classic' }, { afterOpen: 'stay' }]);
   });
+
+  test('opens with Windows: Windows keeps it, and a failure puts the switch back', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.click('#settings-open');
+    const atLogin = page.getByLabel('Open when Windows starts');
+    await expect(atLogin).not.toBeChecked();
+    await atLogin.check();
+    expect((await mock.getCalls(page)).atLogin).toEqual([true]);
+    await page.keyboard.press('Escape');
+    await page.click('#settings-open');
+    await expect(atLogin).toBeChecked();
+    await mock.nextError(page, 'settings', 'disk');
+    await atLogin.click();
+    await expect(page.locator('.settings .error')).toBeInViewport();
+    await expect(atLogin).toBeChecked();
+  });
+
+  test('the bottom of the page at the smallest window', async ({ page }) => {
+    await mountLauncher(page, { ...withSettings(), viewport: { width: 720, height: 480 } });
+    await page.click('#settings-open');
+    await page.getByRole('button', { name: 'Open folder' }).click();
+    expect((await mock.getCalls(page)).openLogFolder).toBe(1);
+    await page.locator('.settings').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expectShot(page, 'settings-bottom-720x480');
+  });
+
+  test('Reset asks first, on Cancel, and puts every setting back', async ({ page }) => {
+    await mountLauncher(page, withSettings({ theme: 'light', privacy: true, copyEmail: false }));
+    await page.click('#settings-open');
+    await page.getByLabel('Open when Windows starts').check();
+    await page.getByRole('button', { name: 'Reset…' }).click();
+    expect(await activeElementSummary(page)).toContain('Cancel');
+    await page.keyboard.press('Enter');
+    expect((await mock.getCalls(page)).settings).toEqual([]);
+    await page.getByRole('button', { name: 'Reset…' }).click();
+    await page.locator('#dialog-confirm').click();
+    await expect(page.getByLabel('Privacy mode')).not.toBeChecked();
+    await expect(page.getByLabel('Warm dark')).toBeChecked();
+    await expect(page.getByLabel('Open when Windows starts')).not.toBeChecked();
+    const calls = await mock.getCalls(page);
+    expect(calls.settings).toEqual([DEFAULT_SETTINGS]);
+    expect(calls.atLogin).toEqual([true, false]);
+    expect(await background(page)).toBe('rgb(38, 38, 36)');
+  });
+
+  for (const on of [true, false]) {
+    test(`signing in from a card ${on ? 'copies its e-mail and says so' : 'leaves the clipboard alone when that is off'}`, async ({ page }) => {
+      await mountLauncher(page, withSettings({ copyEmail: on }));
+      await openCardMenu(page, 1);
+      await page.getByRole('menuitem', { name: 'Sign in again' }).click();
+      await page.locator('#dialog-confirm').click();
+      await mock.signIn(page, { phase: 'waiting' });
+      await expect(page.locator('#signin-title')).toHaveText('Use the new Claude window to sign in');
+      await expect(page.locator('#signin-body')).toContainText('The launcher notices it by itself.');
+      await expect(page.locator('#signin-body')).toContainText(on ? 'e-mail is already copied' : /itself\.$/);
+      expect((await mock.getCalls(page)).copyEmail).toEqual(on ? ['work'] : []);
+    });
+  }
 
   test('a change that could not be saved goes back and says so', async ({ page }) => {
     await mountLauncher(page, withSettings());
@@ -95,6 +158,65 @@ test.describe('Settings', () => {
     await expect(page.locator('.settings .error')).toHaveText('The setting could not be saved. Nothing was changed.');
     expect(await background(page)).toBe('rgb(38, 38, 36)');
     await expect(page.getByLabel('Warm dark')).toBeChecked();
+    await expect(page.getByLabel('Warm dark')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+,');
+    await expect(page.locator('.settings .error')).toBeEmpty();
+  });
+
+  test('two quick changes are saved in order, and a refresh of the cards in between keeps them', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.click('#settings-open');
+    await page.evaluate(() => {
+      const api = window.launcher.settings!;
+      const set = api.set.bind(api);
+      let wait = 300;
+      api.set = async (change) => {
+        const delay = wait;
+        wait = 0; // the first answer is the slow one
+        await new Promise((r) => { setTimeout(r, delay); });
+        return set(change);
+      };
+      document.querySelector<HTMLInputElement>('[name=theme][value=light]')!.click();
+      document.querySelector<HTMLInputElement>('#setting-privacy')!.click();
+    });
+    await expect.poll(async () => (await mock.getCalls(page)).settings).toEqual([{ theme: 'light' }, { privacy: true }]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#cards')).not.toContainText('john');
+    await expect.poll(() => background(page)).toBe('rgb(250, 249, 245)');
+  });
+
+  test('a card refresh that read the state before a change does not bring the e-mails back', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.evaluate(async () => {
+      const old = await window.launcher.getState();
+      window.launcher.getState = async () => ({ ...old, signedOut: ['work'] });
+    });
+    await page.click('#settings-open');
+    await page.getByLabel('Privacy mode').check();
+    await page.keyboard.press('Escape');
+    await mock.setState(page, {}); // the cards are refreshed
+    await expect(page.locator('.card').nth(1)).toContainText('Not signed in');
+    await expect(page.locator('#cards')).not.toContainText('john');
+  });
+
+  test('a long greeting stays clear of the gear at the smallest window', async ({ page }) => {
+    await mountLauncher(page, {
+      state: { settings: DEFAULT_SETTINGS, greetingName: 'Johnathan Maximilian Alexander Doe Smith', signInAvailable: false },
+      viewport: { width: 720, height: 480 },
+    });
+    await page.locator('.name').hover();
+    const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+    const [pencil, gear] = [await box('.pencil'), await box('#settings-open')];
+    expect(pencil.x + pencil.width).toBeLessThanOrEqual(gear.x);
+  });
+
+  test('Ctrl+comma from a card gives the focus back to that card', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.locator('.card-open').nth(1).focus();
+    await page.keyboard.press('Control+,');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.card-open').nth(1)).toBeFocused();
   });
 
   test('Esc closes a dialog first, not the settings under it', async ({ page }) => {

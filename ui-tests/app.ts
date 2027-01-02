@@ -26,6 +26,8 @@ export interface MountOptions {
   history?: ChangelogEntry[];
   whatsNew?: ChangelogEntry[];
   holdWhatsNew?: boolean;
+  /** What Math.random answers: it picks the greeting. */
+  randomValue?: number;
   viewport?: { width: number; height: number };
 }
 
@@ -49,7 +51,7 @@ export async function mountLauncher(page: Page, options: MountOptions = {}): Pro
     history: options.history ?? SAMPLE_CHANGELOG,
     whatsNew: options.whatsNew ?? [],
     holdWhatsNew: options.holdWhatsNew ?? false,
-    randomValue: FIXED_RANDOM,
+    randomValue: options.randomValue ?? FIXED_RANDOM,
   };
 
   await page.addInitScript(installFakeLauncher, config);

@@ -198,7 +198,8 @@ Reuse these before writing new CSS.
 ### Settings page (`.settings`)
 A second view in the same window, not a dialog: one centred column of 600px with section titles, and rows (`.setting`)
 with the name on the left and one control on the right. A change applies and is saved at once. Controls: `.switch`
-(a checkbox), a plain `select`, and `.theme` pictures (radio buttons).
+(a checkbox), a plain `select`, a secondary button for actions, and `.theme` pictures (radio buttons). Resetting asks
+first in a danger dialog.
 
 ### Cards (`.card`)
 160 x 216, surface with border, clay border on hover. "Running" top-left, ⋯ menu top-right, Main badge at the

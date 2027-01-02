@@ -252,7 +252,11 @@ pub fn set_title_bar(window: WebviewWindow, colours: TitleBarColours) -> Result<
         return Err("Not a colour".to_string());
     };
     dwm::style_titlebar(&window, colours.dark, background, foreground);
-    Ok(())
+    // What shows at the edges while the window is resized, before the page is drawn again.
+    let (r, g, b) = background;
+    window
+        .set_background_color(Some(tauri::window::Color(r, g, b, 255)))
+        .map_err(|e| e.to_string())
 }
 
 fn show_fallback_if_still_hidden(app: &AppHandle) {
@@ -329,6 +333,14 @@ waited for the Windows name {name_ms} ms)"
 pub fn open_repo(app: AppHandle) -> Result<(), String> {
     app.opener()
         .open_url(REPO_URL, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_log_folder(app: AppHandle, log: State<'_, TimingsLog>) -> Result<(), String> {
+    let folder = log.folder().to_string_lossy();
+    app.opener()
+        .open_path(folder, None::<&str>)
         .map_err(|e| e.to_string())
 }
 

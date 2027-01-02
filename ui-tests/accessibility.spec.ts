@@ -15,6 +15,9 @@ const MAIN_SCREENS = [
   'main-900x600',
   'main-720x480',
   'main-signin-off',
+  'main-warm',
+  'main-graphite',
+  'main-light',
   'menu-running',
   'menu-signed-out',
   'menu-sources',
@@ -152,6 +155,10 @@ test.describe('Accessibility audit (axe-core)', () => {
 
   test('settings in every palette', async ({ page }) => {
     await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    for (const theme of ['warm', 'graphite', 'light']) {
+      await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+      await expectAccessible(page, `main-${theme}`);
+    }
     await page.click('#settings-open');
     for (const theme of ['Light', 'Graphite', 'Warm dark']) {
       await page.getByText(theme, { exact: true }).click();

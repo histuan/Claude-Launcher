@@ -29,14 +29,28 @@ pub enum AfterOpen {
     Stay,
 }
 
-/// The defaults are what the launcher did before there were settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
     pub privacy: bool,
     pub greeting: Greeting,
     pub after_open: AfterOpen,
+    /// Signing in from a card puts its e-mail on the clipboard.
+    pub copy_email: bool,
+}
+
+/// What the launcher did before there were settings, plus the copied e-mail.
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            privacy: false,
+            greeting: Greeting::default(),
+            after_open: AfterOpen::default(),
+            copy_email: true,
+        }
+    }
 }
 
 /// What the page sends: only the settings that changed.
@@ -47,23 +61,22 @@ pub struct SettingsChange {
     privacy: Option<bool>,
     greeting: Option<Greeting>,
     after_open: Option<AfterOpen>,
+    copy_email: Option<bool>,
 }
 
 impl Settings {
     /// Reads each setting by itself: one bad value gives that default and keeps the others.
     pub fn parse(value: Option<&Value>) -> Self {
-        fn read<T: Default + for<'de> Deserialize<'de>>(value: Option<&Value>, key: &str) -> T {
-            value
-                .and_then(|v| v.get(key))
-                .and_then(|v| T::deserialize(v).ok())
-                .unwrap_or_default()
+        fn read<T: for<'de> Deserialize<'de>>(value: Option<&Value>, key: &str) -> Option<T> {
+            T::deserialize(value?.get(key)?).ok()
         }
-        Self {
+        Self::default().with(&SettingsChange {
             theme: read(value, "theme"),
             privacy: read(value, "privacy"),
             greeting: read(value, "greeting"),
             after_open: read(value, "afterOpen"),
-        }
+            copy_email: read(value, "copyEmail"),
+        })
     }
 
     pub fn with(&self, change: &SettingsChange) -> Self {
@@ -72,6 +85,7 @@ impl Settings {
             privacy: change.privacy.unwrap_or(self.privacy),
             greeting: change.greeting.unwrap_or(self.greeting),
             after_open: change.after_open.unwrap_or(self.after_open),
+            copy_email: change.copy_email.unwrap_or(self.copy_email),
         }
     }
 
@@ -92,18 +106,21 @@ mod tests {
         assert!(defaults.is_default());
         assert_eq!(
             serde_json::to_value(&defaults).unwrap(),
-            json!({ "theme": "warm", "privacy": false, "greeting": "varied", "afterOpen": "close" })
+            json!({ "theme": "warm", "privacy": false, "greeting": "varied", "afterOpen": "close",
+                "copyEmail": true })
         );
     }
 
     #[test]
     fn one_bad_value_does_not_reset_the_others() {
-        let raw = json!({ "theme": "neon", "privacy": true, "greeting": 3, "afterOpen": "stay" });
+        let raw = json!({ "theme": "neon", "privacy": true, "greeting": 3, "afterOpen": "stay",
+            "copyEmail": 0 });
         let parsed = Settings::parse(Some(&raw));
         assert_eq!(parsed.theme, Theme::Warm);
         assert!(parsed.privacy);
         assert_eq!(parsed.greeting, Greeting::Varied);
         assert_eq!(parsed.after_open, AfterOpen::Stay);
+        assert!(parsed.copy_email);
         for not_settings in [json!(null), json!([1]), json!("x")] {
             assert!(Settings::parse(Some(&not_settings)).is_default());
         }

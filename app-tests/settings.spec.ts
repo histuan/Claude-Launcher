@@ -20,6 +20,7 @@ test.describe('Tauri app: settings', () => {
       accounts: [
         { id: 'main', label: null, profileDir: null },
         { id: 'work', label: 'Work', email: 'johndoe@email.com', profileDir: workDir },
+        { id: 'home', label: 'Home', profileDir: path.join(env.profilesDir, 'home') },
       ],
     }));
     const saved = (): unknown => (JSON.parse(readFileSync(env.configFile, 'utf8')) as { settings?: unknown }).settings;
@@ -27,13 +28,13 @@ test.describe('Tauri app: settings', () => {
 
     let app = await launchTauriApp(env);
     try {
-      await expect(app.page.locator('.card')).toHaveCount(2);
+      await expect(app.page.locator('.card')).toHaveCount(3);
       expect(saved()).toBeUndefined();
       await app.page.locator('#settings-open').click();
       await app.page.getByText('Light', { exact: true }).click();
       await app.page.getByLabel('Privacy mode').check();
       await app.page.getByLabel('After it opens').selectOption('stay');
-      await expect.poll(saved).toEqual({ theme: 'light', privacy: true, greeting: 'varied', afterOpen: 'stay' });
+      await expect.poll(saved).toEqual({ theme: 'light', privacy: true, greeting: 'varied', afterOpen: 'stay', copyEmail: true });
       await app.page.keyboard.press('Escape');
       await expect(app.page.locator('#cards')).not.toContainText('johndoe');
 
@@ -41,10 +42,13 @@ test.describe('Tauri app: settings', () => {
       await expect.poll(() => listProcessesInDir(env.root).filter(isFakeClaudeMain).length).toBe(1);
       await expect(app.page.locator('.card').nth(1).locator('.running')).toHaveText('Running');
       expect(app.isAlive(), 'the launcher stays open').toBe(true);
+      // The first open must not leave the launcher locked.
+      await app.page.locator('.card .card-open').nth(2).click();
+      await expect.poll(() => listProcessesInDir(env.root).filter(isFakeClaudeMain).length).toBe(2);
 
       await app.close();
       app = await launchTauriApp(env);
-      await expect(app.page.locator('.card')).toHaveCount(2);
+      await expect(app.page.locator('.card')).toHaveCount(3);
       expect(await app.page.evaluate(background)).toBe('rgb(250, 249, 245)');
       await expect(app.page.locator('#cards')).not.toContainText('johndoe');
     } finally {
