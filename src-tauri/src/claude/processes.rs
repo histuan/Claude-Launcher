@@ -1741,6 +1741,7 @@ mod tests {
                 photo: None,
                 profile_dir: None,
                 signed_in: None,
+                color: None,
             },
             Account {
                 id: "work".to_string(),
@@ -1750,6 +1751,7 @@ mod tests {
                 photo: None,
                 profile_dir: Some(WORK.to_string()),
                 signed_in: None,
+                color: None,
             },
             Account {
                 id: "home".to_string(),
@@ -1759,6 +1761,7 @@ mod tests {
                 photo: None,
                 profile_dir: Some(HOME.to_string()),
                 signed_in: None,
+                color: None,
             },
         ];
 

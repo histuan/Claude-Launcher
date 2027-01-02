@@ -11,10 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::api::{Account, MarkerAccount};
+use crate::api::{Account, CardColor, MarkerAccount};
 use crate::claude::win32_join;
 use crate::settings::Settings;
 
@@ -134,6 +134,7 @@ fn default_main_account() -> Account {
         photo: None,
         profile_dir: None,
         signed_in: None,
+        color: None,
     }
 }
 
@@ -262,6 +263,7 @@ pub fn parse_config(raw: &Value) -> Result<LauncherConfig, StoreError> {
             photo: text(a.get("photo")),
             profile_dir: text(a.get("profileDir")),
             signed_in: a.get("signedIn").and_then(Value::as_bool),
+            color: a.get("color").and_then(|v| CardColor::deserialize(v).ok()),
         };
         if is_main(&account) {
             if main.is_some() {
@@ -481,6 +483,26 @@ pub fn rename_account(cfg: &LauncherConfig, id: &str, label: &str) -> LauncherCo
     next
 }
 
+/// None = back to the launcher's own color.
+pub fn set_color(cfg: &LauncherConfig, id: &str, color: Option<CardColor>) -> LauncherConfig {
+    let mut next = cfg.clone();
+    if let Some(account) = next.accounts.iter_mut().find(|a| a.id == id) {
+        account.color = color;
+    }
+    next
+}
+
+/// Puts an extra account in another place. Main is always the first card, so nothing goes before it.
+pub fn move_account(cfg: &LauncherConfig, id: &str, to: usize) -> LauncherConfig {
+    let mut next = cfg.clone();
+    if let Some(from) = cfg.accounts.iter().position(|a| a.id == id && !is_main(a)) {
+        let account = next.accounts.remove(from);
+        let to = to.clamp(1, next.accounts.len());
+        next.accounts.insert(to, account);
+    }
+    next
+}
+
 /// "Edit details" (any card, Main included). An invalid e-mail leaves the config unchanged.
 pub fn set_details(cfg: &LauncherConfig, id: &str, email: &str, real_name: &str) -> LauncherConfig {
     let Ok(details) = check_details(email, real_name) else {
@@ -608,6 +630,7 @@ pub fn add_account(
         real_name: None,
         photo: None,
         signed_in: None,
+        color: None,
     };
     let mut next = cfg.clone();
     next.accounts.push(account.clone());
@@ -634,6 +657,7 @@ pub fn after_sign_in(cfg: &LauncherConfig, account: &MarkerAccount) -> LauncherC
         photo: None,
         profile_dir: Some(account.profile_dir.clone()),
         signed_in: Some(true),
+        color: None,
     });
     next
 }
@@ -1530,6 +1554,35 @@ mod tests {
     }
 
     #[test]
+    fn cards_change_places_after_main_and_keep_their_color() {
+        let raw = json!({ "accounts": [
+            { "id": "main", "profileDir": null, "color": "teal" },
+            { "id": "work", "label": "Work", "profileDir": "w", "color": "neon" },
+            { "id": "home", "label": "Home", "profileDir": "h", "color": "blue" },
+            { "id": "club", "label": "Club", "profileDir": "c" },
+        ] });
+        let cfg = parse_config(&raw).unwrap();
+        let order = |c: &LauncherConfig| -> Vec<String> {
+            c.accounts.iter().map(|a| a.id.clone()).collect()
+        };
+        assert_eq!(order(&move_account(&cfg, "club", 1)), ["main", "club", "work", "home"]);
+        assert_eq!(order(&move_account(&cfg, "work", 2)), ["main", "home", "work", "club"]);
+        // Never before Main, never past the end, never Main itself.
+        assert_eq!(order(&move_account(&cfg, "home", 0)), ["main", "home", "work", "club"]);
+        assert_eq!(order(&move_account(&cfg, "work", 99)), ["main", "home", "club", "work"]);
+        assert_eq!(move_account(&cfg, "main", 2), cfg);
+        assert_eq!(move_account(&cfg, "nobody", 2), cfg);
+
+        let colors: Vec<_> = cfg.accounts.iter().map(|a| a.color).collect();
+        assert_eq!(colors, [Some(CardColor::Teal), None, Some(CardColor::Blue), None]);
+        let changed = set_color(&set_color(&cfg, "home", None), "club", Some(CardColor::Purple));
+        let saved = serde_json::to_value(&changed).unwrap();
+        assert!(saved["accounts"][2].get("color").is_none());
+        assert_eq!(saved["accounts"][3]["color"], "purple");
+        assert_eq!(parse_config(&saved).unwrap(), changed);
+    }
+
+    #[test]
     fn remove_account_drops_extra_card_and_never_removes_main() {
         let raw = serde_json::json!({
             "version": 1,
@@ -1566,6 +1619,7 @@ mod tests {
                     photo: None,
                     profile_dir: Some(r"C:\Users\John\ClaudeProfiles\work".to_string()),
                     signed_in: None,
+                    color: None,
                 });
                 next
             })

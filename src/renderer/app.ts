@@ -2,7 +2,7 @@ import {
   START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type SignInStatus, type SignInTarget, type StartStep,
   type UpdateStatus, type ChangelogEntry, type OpenAt,
 } from '../core/api.js';
-import { cardBadge, cardStatus } from '../core/card.js';
+import { CARD_COLORS, cardBadge, cardStatus, type CardColor } from '../core/card.js';
 import type { Account } from '../core/config.js';
 import { checkDetails, type Details } from '../core/details.js';
 import {
@@ -129,6 +129,7 @@ function editName(): void {
 // ---------- Cards (SCOPE §2.2) ----------
 
 function renderCards(): void {
+  if (dragged) return; // drawn when it is dropped
   const hide = state.settings?.privacy === true;
   byId('cards').classList.toggle('private', hide);
   const cards = state.accounts.map((account, i) => {
@@ -143,6 +144,8 @@ function renderCards(): void {
       open.title = strings.openKey(i + 1);
       open.setAttribute('aria-keyshortcuts', String(i + 1));
     }
+    const movable = api.cards !== undefined && !isMain(account);
+    if (movable) open.title = [open.title, strings.moveCard].filter(Boolean).join('\n');
     // 1.0.1: a click always opens the account (a signed-out one shows Claude's own sign-in); Sign in again is in ⋯.
     open.addEventListener('click', () => void openAccount(account, open));
     const shown = cardStatus(running.has(account.id), isSignedOut(account), state.checking.includes(account.id));
@@ -156,9 +159,81 @@ function renderCards(): void {
       'aria-label': strings.accountOptions(name), title: strings.accountOptions(name), 'data-focus-key': `menu:${account.id}`,
     }, '⋯');
     more.addEventListener('click', () => openMenu(account, more));
-    return h('div', { class: 'card' }, open, status, ...extra, more);
+    const card = h('div', { class: 'card', 'data-id': account.id }, open, status, ...extra, more);
+    if (account.color) card.dataset.color = account.color;
+    card.draggable = movable;
+    return card;
   });
   byId('cards').replaceChildren(...cards);
+}
+
+// ---------- Card order (1.4.0): drag, or Alt + arrows on a card. Main stays first. ----------
+
+let dragged: HTMLElement | null = null;
+let dropped = false;
+
+/** Puts a card before another one; the cards that gave way slide to their new place. */
+function slideBefore(card: HTMLElement, next: Node | null): void {
+  const others = [...byId('cards').children].filter((c): c is HTMLElement => c !== card && c instanceof HTMLElement);
+  const before = others.map((c) => c.offsetLeft);
+  byId('cards').insertBefore(card, next);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  others.forEach((c, i) => {
+    const moved = before[i]! - c.offsetLeft;
+    if (moved !== 0) c.animate([{ transform: `translateX(${moved}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  });
+}
+
+async function moveCard(id: string, to: number): Promise<void> {
+  state = { ...await api.cards!.move(id, to), settings: state.settings };
+  renderCards();
+}
+
+byId('cards').addEventListener('dragstart', (e) => {
+  const card = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"]');
+  if (!card || !e.dataTransfer) return e.preventDefault();
+  closeMenu();
+  e.dataTransfer.effectAllowed = 'move';
+  dragged = card;
+  dropped = false;
+  setTimeout(() => card.classList.add('dragged'), 0); // after Windows took the picture that follows the mouse
+});
+byId('cards').addEventListener('dragover', (e) => {
+  if (!dragged) return;
+  e.preventDefault();
+  const over = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"]');
+  if (!over || over === dragged) return;
+  const box = over.getBoundingClientRect();
+  const next = e.clientX > box.left + box.width / 2 ? over.nextSibling : over;
+  if (next !== dragged && next !== dragged.nextSibling) slideBefore(dragged, next);
+});
+byId('cards').addEventListener('drop', (e) => {
+  if (!dragged) return;
+  e.preventDefault();
+  dropped = true;
+});
+byId('cards').addEventListener('dragend', () => {
+  if (!dragged) return;
+  const id = dragged.dataset.id!;
+  const to = [...byId('cards').children].indexOf(dragged);
+  dragged = null;
+  // Esc, or dropped outside the cards: they go back to where they were.
+  if (!dropped || state.accounts[to]?.id === id) return renderCards();
+  void moveCard(id, to).catch(renderCards);
+});
+byId('cards').addEventListener('keydown', (e) => {
+  const open = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"] .card-open');
+  if (!open || !e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  const id = open.parentElement!.dataset.id!;
+  const to = state.accounts.findIndex((a) => a.id === id) + (e.key === 'ArrowLeft' ? -1 : 1);
+  if (to < 1 || to >= state.accounts.length) return;
+  void moveCard(id, to).then(() => focusCard(id, '.card-open'), () => undefined);
+});
+
+/** The cards are drawn again after a change: the keyboard stays on the same one. */
+function focusCard(id: string, part: string): void {
+  byId('cards').querySelector<HTMLElement>(`.card[data-id="${CSS.escape(id)}"] ${part}`)?.focus();
 }
 
 /** The chosen photo (shown as a circle) or the card name's initial. */
@@ -264,7 +339,7 @@ function openMenu(account: Account, owner: HTMLElement): void {
   if (menuOwner === owner) return closeMenu();
   closeMenu();
   const item = menuItem;
-  const items = isMain(account) ? []
+  const items: HTMLElement[] = isMain(account) ? []
     : [signInOff() ? item(strings.menu.signIn, null, { title: signInOffText() }) : item(strings.menu.signIn, () => void signIn(account))];
   if (state.settings && !isSignedOut(account)) items.unshift(openAtItem(account, owner));
   items.push(
@@ -278,11 +353,33 @@ function openMenu(account: Account, owner: HTMLElement): void {
       ? item(strings.menu.close, () => void closeAccount(account))
       : item(strings.menu.close, null, { title: strings.menu.closeOff }),
   );
+  if (api.cards) items.splice(items.length - 1, 0, colorRow(account));
   if (!isMain(account)) {
     items.push(state.simulated ? simulatedItem(strings.menu.remove, { class: 'danger' })
       : item(strings.menu.remove, () => void remove(account), { class: 'danger' }));
   }
   showMenu(owner, items);
+}
+
+/** The colors of a card, in one line. The first one is the launcher's own. */
+function colorRow(account: Account): HTMLElement {
+  const choices: (CardColor | null)[] = [null, ...CARD_COLORS];
+  return h('div', { class: 'colors', role: 'group', 'aria-label': strings.menu.color }, ...choices.map((color) => {
+    const name = strings.menu.colors[color ?? 'clay'];
+    const dot = h('button', {
+      type: 'button', role: 'menuitemradio', 'aria-checked': String((account.color ?? null) === color), 'aria-label': name, title: name,
+    });
+    if (color) dot.dataset.color = color;
+    dot.addEventListener('click', () => {
+      closeMenu(true);
+      void api.cards!.setColor(account.id, color).then((next) => {
+        state = { ...next, settings: state.settings };
+        renderCards();
+        focusCard(account.id, '.card-menu');
+      }).catch(() => undefined);
+    });
+    return dot;
+  }));
 }
 
 /** Puts the items in the menu under the card's ⋯ button. */
@@ -335,11 +432,11 @@ function closeMenu(focusOwner = false): void {
 }
 
 menu.addEventListener('keydown', (e) => {
-  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
   const index = items.indexOf(document.activeElement as HTMLElement);
   if (e.key === 'Escape') closeMenu(true);
-  if (e.key === 'ArrowDown') items[(index + 1) % items.length]?.focus();
-  if (e.key === 'ArrowUp') items[(index - 1 + items.length) % items.length]?.focus();
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') items[(index + 1) % items.length]?.focus();
+  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') items[(index - 1 + items.length) % items.length]?.focus();
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {

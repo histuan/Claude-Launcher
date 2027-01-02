@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::api::{Account, ActionError, ActionResult, LauncherState};
+use crate::api::{Account, ActionError, ActionResult, CardColor, LauncherState};
 use crate::claude::cookies::{
     claude_version, now_unix_ms, profile_account_keys, profile_ever_signed_in, read_cookie_columns,
     read_session_cookie, remove_leftover_copies, CookieCheck, SESSION_COOKIE,
@@ -923,6 +923,34 @@ pub fn rename_account(
 ) -> Result<LauncherState, String> {
     let cfg = store
         .update(|c| store::rename_account(c, &id, &label))
+        .map_err(|e| e.to_string())?;
+    Ok(build_state(&app, &store, &accounts, &cfg))
+}
+
+#[tauri::command(async)]
+pub fn set_card_color(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+    color: Option<CardColor>,
+) -> Result<LauncherState, String> {
+    let cfg = store
+        .update(|c| store::set_color(c, &id, color))
+        .map_err(|e| e.to_string())?;
+    Ok(build_state(&app, &store, &accounts, &cfg))
+}
+
+#[tauri::command(async)]
+pub fn move_card(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+    to: usize,
+) -> Result<LauncherState, String> {
+    let cfg = store
+        .update(|c| store::move_account(c, &id, to))
         .map_err(|e| e.to_string())?;
     Ok(build_state(&app, &store, &accounts, &cfg))
 }

@@ -45,6 +45,7 @@ export interface FakeLauncherCallLog {
   copyEmail: string[];
   openLogFolder: number;
   openAccount: [id: string, at?: OpenAt][];
+  move: [id: string, to: number][];
 }
 
 export interface FakeLauncherMock {
@@ -121,6 +122,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     copyEmail: [],
     openLogFolder: 0,
     openAccount: [],
+    move: [],
   };
 
   const takeError = (key: NextErrorKey): ActionError | null => {
@@ -243,6 +245,19 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
         return Promise.resolve();
       },
     },
+    cards: {
+      setColor: (id, color) => {
+        state = { ...state, accounts: state.accounts.map((a) => (a.id === id ? { ...a, color: color ?? undefined } : a)) };
+        return Promise.resolve(snapshot());
+      },
+      move: (id, to) => {
+        calls.move.push([id, to]);
+        const accounts = state.accounts.filter((a) => a.id !== id);
+        accounts.splice(to, 0, state.accounts.find((a) => a.id === id)!);
+        state = { ...state, accounts };
+        return Promise.resolve(snapshot());
+      },
+    },
     cardsShown: () => {
       calls.cardsShown += 1;
       return Promise.resolve();
@@ -345,7 +360,10 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     getCalls: () => structuredClone(calls),
   };
 
-  if (!state.settings) delete launcher.settings; // like the Electron shell
+  if (!state.settings) { // like the Electron shell
+    delete launcher.settings;
+    delete launcher.cards;
+  }
   window.launcher = launcher;
   window.__mock = mock;
 }

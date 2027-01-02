@@ -224,6 +224,13 @@ Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\clau
 2. Press **2** on the main screen: the second account opens. Nothing opens while typing a name, in a menu, in a dialog or
    in Settings.
 
+### Card color and order (#37, Tauri version only)
+
+1. Card menu > pick a dot: the initial takes that color; a card with a photo gets a ring. The first dot goes back.
+2. Drag a card between two others: they slide out of the way. Drop it outside the cards, or press Esc: it goes back.
+3. With the focus on a card, press Alt + ← or →. **Main** always stays first.
+4. Close the launcher and open it again: color and order are the same.
+
 ### Automated UI screens and accessibility (step 2 of #83)
 
 These tests open `out/web/` in headless Microsoft Edge with a typed fake `window.launcher`, fixed clock, fixed greeting

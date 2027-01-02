@@ -129,6 +129,15 @@ main {
   background: var(--accent); color: var(--on-accent);
   font-family: var(--font-serif); font-size: 28px; font-weight: 500;
 }
+/* Card colors (1.4.0): the same in every palette, always with dark text. */
+[data-color="blue"] { --card-color: #7fb0d8; }
+[data-color="green"] { --card-color: #9cc48a; }
+[data-color="yellow"] { --card-color: #d9b44f; }
+[data-color="purple"] { --card-color: #c79ad1; }
+[data-color="teal"] { --card-color: #6fbdb2; }
+.card[data-color] .avatar { background: var(--card-color); color: #1f1e1d; }
+.card[data-color] img.avatar { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--card-color); }
+.card.dragged { opacity: .35; }
 .clip { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .label { font-family: var(--font-serif); font-size: 19px; }
 .email:empty, .real-name:empty { display: none; }
@@ -220,6 +229,12 @@ img.avatar { object-fit: cover; background: var(--surface); }
 #details .dialog-buttons { margin-top: 16px; }
 
 /* Receive memories from… */
+.menu .colors { display: flex; gap: 2px; padding: 4px 6px; }
+.menu .colors button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; }
+.menu .colors button::before {
+  content: ''; width: 16px; height: 16px; border-radius: 50%; background: var(--card-color, var(--accent)); forced-color-adjust: none;
+}
+.menu .colors [aria-checked="true"]::before { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
 .menu .menu-title { margin: 0; padding: 6px 10px 4px; font-size: 12px; color: var(--text-real-name); }
 .menu .menu-email { display: block; font-size: 12px; color: var(--text-email); }
 .dialog-buttons button[hidden] { display: none; }

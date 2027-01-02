@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { CARD_COLORS } from '../src/core/card.js';
 import { DEFAULT_SETTINGS, rgbToHex, shownTheme, THEMES } from '../src/core/settings.js';
 
 const css = readFileSync('src/renderer/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -51,6 +52,16 @@ test('every palette has readable text on every background it is used on', () => 
         assert.ok(ratio >= least, `${theme}: ${text} on ${background} is ${ratio.toFixed(2)}, needs ${least}`);
       }
     }
+  }
+});
+
+test('the initial of a card is readable on every card color', () => {
+  const ink = /\.card\[data-color\] \.avatar \{[^}]*color: (#[0-9a-f]{6})/.exec(css)?.[1];
+  assert.ok(ink);
+  for (const name of CARD_COLORS) {
+    const color = new RegExp(`\\[data-color="${name}"\\] \\{ --card-color: (#[0-9a-f]{6});`).exec(css)?.[1];
+    assert.ok(color, `no color for ${name}`);
+    assert.ok(contrast(ink, color) >= 4.5, name);
   }
 });
 

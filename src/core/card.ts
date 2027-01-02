@@ -22,3 +22,7 @@ export function cardStatus(running: boolean, signedOut: boolean, checking = fals
   if (checking) return 'checking';
   return signedOut ? 'signedOut' : null;
 }
+
+/** What a person can pick for a card (1.4.0), besides the launcher's own color. */
+export const CARD_COLORS = ['blue', 'green', 'yellow', 'purple', 'teal'] as const;
+export type CardColor = typeof CARD_COLORS[number];

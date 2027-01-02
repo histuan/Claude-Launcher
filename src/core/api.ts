@@ -1,5 +1,6 @@
 // Shape of the API the preload exposes as window.launcher (types, plus the list of start steps).
 import type { ChangelogEntry, ChangelogGroup } from './changelog.js';
+import type { CardColor } from './card.js';
 import type { Account } from './config.js';
 import type { Settings } from './settings.js';
 import type { MarkerAccount } from './signIn.js';
@@ -152,6 +153,13 @@ export interface LauncherApi {
     copyEmail(accountId: string): Promise<boolean>;
     /** Opens the folder with the launcher's log file. */
     openLogFolder(): Promise<void>;
+  };
+  /** 1.4.0. Absent in a shell without settings. */
+  cards?: {
+    /** null = back to the launcher's own color. */
+    setColor(id: string, color: CardColor | null): Promise<LauncherState>;
+    /** Puts an extra account at this place in the list. Main is always the first one (0). */
+    move(id: string, to: number): Promise<LauncherState>;
   };
   /** The first cards are on screen: logs the startup time and starts the cookie checks (background). */
   cardsShown(): Promise<void>;

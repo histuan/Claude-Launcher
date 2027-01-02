@@ -205,6 +205,9 @@ first in a danger dialog.
 160 x 216, surface with border, clay border on hover. "Running" top-left, ⋯ menu top-right, Main badge at the
 bottom.
 
+A card can have one of six colors (`[data-color]`, the same in every palette, dark text on top): it fills the initial,
+or rings the photo. The color never carries a meaning of its own.
+
 ### Pills (`.badge`, `.tag`)
 1px `--border` outline, 999px radius, 10-11px text in muted grey. A pill that marks the current item uses
 clay text and a clay outline instead of a fill.

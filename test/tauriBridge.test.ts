@@ -98,6 +98,9 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
   await api.settings!.setAtLogin(true);
   await api.settings!.copyEmail('work');
   await api.settings!.openLogFolder();
+  await api.cards!.setColor('work', 'blue');
+  await api.cards!.setColor('work', null);
+  await api.cards!.move('work', 2);
   await api.openAccount('main');
   await api.openAccount('work', 'usage');
   await api.closeAccount('work');
@@ -145,6 +148,9 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     { cmd: 'set_at_login', args: { on: true } },
     { cmd: 'copy_email', args: { id: 'work' } },
     { cmd: 'open_log_folder', args: undefined },
+    { cmd: 'set_card_color', args: { id: 'work', color: 'blue' } },
+    { cmd: 'set_card_color', args: { id: 'work', color: null } },
+    { cmd: 'move_card', args: { id: 'work', to: 2 } },
     { cmd: 'open_account', args: { id: 'main', at: null } },
     { cmd: 'open_account', args: { id: 'work', at: 'usage' } },
     { cmd: 'close_account', args: { id: 'work' } },

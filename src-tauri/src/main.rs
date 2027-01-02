@@ -91,6 +91,8 @@ fn main() {
             at_login::get_at_login,
             at_login::set_at_login,
             accounts::rename_account,
+            accounts::set_card_color,
+            accounts::move_card,
             accounts::set_details,
             accounts::set_photo,
             accounts::open_account,

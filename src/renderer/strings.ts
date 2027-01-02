@@ -1,6 +1,6 @@
 // Every user-facing text lives here, so other languages can be added later.
 import type { ActionError, OpenAt, StartStep } from '../core/api.js';
-import type { CardBadge, CardStatus } from '../core/card.js';
+import type { CardBadge, CardColor, CardStatus } from '../core/card.js';
 import type { DetailsError } from '../core/details.js';
 import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
@@ -73,6 +73,8 @@ export const strings = {
   openAccount: (name: string) => `Open ${name}`,
   /** Tooltip of the first nine cards. */
   openKey: (key: number) => `Press ${key} to open`,
+  /** Tooltip of the cards that can change places. */
+  moveCard: 'Drag, or Alt + arrows, to move',
   accountOptions: (name: string) => `Options for ${name}`,
   menu: {
     rename: 'Rename',
@@ -85,6 +87,9 @@ export const strings = {
     signIn: 'Sign in again',
     /** 1.4.0: opens the account on one of these screens of Claude. */
     openAt: 'Open at…',
+    /** 1.4.0: the dots that give a card its color. */
+    color: 'Card color',
+    colors: { clay: 'Clay', blue: 'Blue', green: 'Green', yellow: 'Yellow', purple: 'Purple', teal: 'Teal' } satisfies Record<CardColor | 'clay', string>,
     openAtTitle: 'Open at',
     openAtPlaces: { chat: 'New chat', code: 'New Code session', cowork: 'New Cowork task', usage: 'Usage' } satisfies Record<OpenAt, string>,
     close: 'Close this account',
