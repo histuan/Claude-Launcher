@@ -53,5 +53,22 @@ what fails if the protection is removed.
 | The release signing key does not exist yet | Blocks self-update in the Tauri version | Steps in [`DEVELOPMENT.md`](./DEVELOPMENT.md) → "Update files and the release key" |
 | The installer has no code signature, so Windows warns about it | Known | `README.md` → "Code signing policy" |
 
+## The audit of November 2026
+
+[Nine findings](https://github.com/histuan/Claude-Launcher/issues/34#issuecomment-6784426251) about the Electron version, checked
+again in the Tauri code:
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | `install-latest.ps1` installed a build from any fork | Fixed: only a PR from this repository |
+| 2 | A token that can write was on disk while the dependencies ran | Fixed: only the release job can write to the repository, and only its last step gets the token |
+| 3 | An update was trusted because of where it came from | Fixed by the signature. Still open: a rule on `main` and on the `v*` tags, in the settings of the repository |
+| 4 | System tools called by their bare name | Fixed: PowerShell by its full path, and no `taskkill` |
+| 5 | The recovery trusted the paths in its own file | Fixed: every path is checked against the folders it may be in (`sign_in/marker.rs`) |
+| 6 | Electron fuses | Gone with Electron |
+| 7 | A cookie copy could stay in `%TEMP%` after a crash | Fixed: leftovers are deleted (`remove_leftover_copies`) |
+| 8 | No `base-uri`, `form-action` or `object-src` in the page's policy | Fixed |
+| 9 | Official actions followed by tag, not by commit | Kept: Dependabot updates them. The third-party one is fixed to a commit |
+
 Not covered: a known-vulnerability check of the Rust dependencies (`cargo audit` is not installed here; Dependabot alerts do
 it on GitHub), and Claude Desktop itself.
