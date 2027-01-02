@@ -34,6 +34,8 @@ export class SettingsPage {
   private readonly error = h('p', { class: 'error', role: 'alert' });
   private settings: Settings;
   private atLogin = false;
+  /** Clicks on "Open when Windows starts" not saved yet. */
+  private atLoginClicks = 0;
   private last: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private failed = false;
@@ -67,7 +69,7 @@ export class SettingsPage {
       const on = await this.api.settings!.atLogin().catch(() => this.atLogin);
       this.atLogin = on;
       const input = this.page.querySelector<HTMLInputElement>('#setting-at-login');
-      if (input && this.waiting === 1) input.checked = on; // a newer click is already waiting to be saved
+      if (input && this.atLoginClicks === 0) input.checked = on; // a newer click is already waiting to be saved
     });
   }
 
@@ -119,7 +121,9 @@ export class SettingsPage {
   }
 
   private setAtLogin(on: boolean): Promise<boolean> {
+    this.atLoginClicks += 1;
     return this.queue(async () => {
+      this.atLoginClicks -= 1;
       await this.api.settings!.setAtLogin(on);
       this.atLogin = on;
     });
