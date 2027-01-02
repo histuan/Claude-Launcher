@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, DEV_DATA_DIR_NAME,
+  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, isDebugBuild, localDirName,
   getMainWindowInfo, isFakeClaudeMain, killFakeProcesses, launchTauriApp, listProcessesInDir, seedFakeCookies,
   spawnRawTauriApp, waitForFakeProcessesGone, waitForNativeDialog, writeFakeClaudeConfig, type IsolatedEnv,
 } from './launcher.js';
@@ -23,7 +23,7 @@ async function waitUntil(predicate: () => boolean, description: string, timeoutM
 
 function folders(env: IsolatedEnv) {
   const slot = path.join(env.localAppData, 'Claude-Data', 'claude_teste');
-  const launcherDir = path.join(env.localAppData, DEV_DATA_DIR_NAME);
+  const launcherDir = path.join(env.localAppData, localDirName());
   return {
     slot,
     stash: path.join(launcherDir, 'main-profile', 'claude_teste'),
@@ -89,8 +89,8 @@ test.describe('Real Tauri app: recovery of an interrupted sign-in (Step 6)', () 
     setAside(f.slot, f.stash);
     makeProfile(env, f.slot, 'NEW');
     write(f.marker, markerText(env, 2, 'signing-in'));
-    // The installed 1.0.x keeps its marker here. This app must not even look at it.
-    write(f.marker10x, markerText(env, 1, 'signing-in'));
+    // Where the installed launcher keeps its marker. A debug build must not even look at it.
+    if (isDebugBuild()) write(f.marker10x, markerText(env, 1, 'signing-in'));
 
     const claude = spawn(env.fakeClaudeExe, [], {
       env: { ...process.env, APPDATA: env.appdata, LOCALAPPDATA: env.localAppData, USERPROFILE: env.userProfile },
@@ -116,7 +116,7 @@ test.describe('Real Tauri app: recovery of an interrupted sign-in (Step 6)', () 
       expect(listProcessesInDir(env.root).filter(isFakeClaudeMain)).toHaveLength(0);
       await waitUntil(() => getMainWindowInfo(app.pid)?.visible === true, 'launcher window');
       expect(savedCards(env).map((c) => c.id)).toEqual(['main']);
-      expect(readFileSync(f.marker10x, 'utf8')).toBe(markerText(env, 1, 'signing-in'));
+      if (isDebugBuild()) expect(readFileSync(f.marker10x, 'utf8')).toBe(markerText(env, 1, 'signing-in'));
     } finally {
       await app.close();
       killFakeProcesses(env.root);

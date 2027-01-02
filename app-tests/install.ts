@@ -69,7 +69,7 @@ const server = createServer((req, res) => {
 });
 await new Promise<void>((r) => { server.listen(8123, '127.0.0.1', r); });
 
-// The same two cards for both programs, and a profile folder that must still be there at the end.
+// The cards both programs share, and a profile folder that must still be there at the end.
 const profile = path.join(env('USERPROFILE'), 'install-test-profile');
 mkdirSync(profile, { recursive: true });
 writeFileSync(path.join(profile, 'keep.txt'), 'keep');
@@ -77,17 +77,13 @@ const config = JSON.stringify({
   version: 1, greetingName: 'John', lastSeenVersion: versionIn(oldDir),
   accounts: [{ id: 'main', label: null, profileDir: null }, { id: 'work', label: 'Work', email: 'johndoe@email.com', profileDir: profile }],
 });
-const configs = ['claude-launcher', 'claude-launcher-tauri-dev'].map((d) => path.join(env('APPDATA'), d, 'config.json'));
-for (const file of configs) {
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, config);
-}
+const configFile = path.join(env('APPDATA'), 'claude-launcher', 'config.json');
+mkdirSync(path.dirname(configFile), { recursive: true });
+writeFileSync(configFile, config);
 function assertDataKept(): void {
-  for (const file of configs) {
-    const now = JSON.parse(readFileSync(file, 'utf8')) as { greetingName: string; accounts: { id: string; profileDir: string | null }[] };
-    assert.equal(now.greetingName, 'John', file);
-    assert.deepEqual(now.accounts.map((a) => [a.id, a.profileDir]), [['main', null], ['work', profile]], file);
-  }
+  const now = JSON.parse(readFileSync(configFile, 'utf8')) as { greetingName: string; accounts: { id: string; profileDir: string | null }[] };
+  assert.equal(now.greetingName, 'John');
+  assert.deepEqual(now.accounts.map((a) => [a.id, a.profileDir]), [['main', null], ['work', profile]]);
   assert.equal(readFileSync(path.join(profile, 'keep.txt'), 'utf8'), 'keep');
 }
 

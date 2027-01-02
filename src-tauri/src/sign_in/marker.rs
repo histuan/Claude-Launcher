@@ -11,9 +11,13 @@ use crate::claude::profile::{default_slot, validate_main_path, STASH_SUFFIX};
 use crate::claude::{same_path, win32_join};
 use crate::store;
 
-/// The launcher's folder in %LOCALAPPDATA%. The installed 1.0.x keeps its own marker in `ClaudeLauncher`: until step 10
-/// of #83 this app must never read or write there, or it could "recover" a sign-in that is still running.
-const LOCAL_DIR_NAME: &str = "claude-launcher-tauri-dev";
+/// The launcher's folder in %LOCALAPPDATA%, the same one 1.0.x uses, so an update finishes a sign-in it left. A debug build
+/// has its own and must never read or write there, or it could "recover" a sign-in the installed launcher is still doing.
+const LOCAL_DIR_NAME: &str = if cfg!(debug_assertions) {
+    "claude-launcher-tauri-dev"
+} else {
+    "ClaudeLauncher"
+};
 
 /// 1: 1.0.x (`<slot>.launcher-stash`, or `<launcher>\main-profile\<name>` since 1.0.6). 2: `Paths::stash_for`.
 pub const VERSION: u32 = 2;
@@ -202,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn the_installed_1_0_x_marker_is_never_read_or_written() {
+    fn a_debug_build_never_reads_or_writes_the_installed_marker() {
         let world = World::new("installed-marker");
         let installed = PathBuf::from(&world.paths.local_appdata).join("ClaudeLauncher");
         let marker = serde_json::to_string(&world.marker_v1(true, true)).unwrap();

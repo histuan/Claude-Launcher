@@ -32,22 +32,17 @@ When a mistake happens, it is added to the pitfalls list in `AGENTS.md`. Every n
 
 ## CI
 
-[`.github/workflows/claude-launcher.yml`](../.github/workflows/claude-launcher.yml) runs on every PR and every push
-to `main`:
-
-- `npm run typecheck` and `npm test` (`node:test`, with mocks of everything that touches Windows) on Ubuntu and on
-  Windows;
-- on Windows, the NSIS installer is built; a PR run uploads it as an artifact;
-- on a push to `main`, it creates the tag `v<version>` and a GitHub Release with the installer and the notes from
-  `CHANGELOG.md`.
-
-[`.github/workflows/tauri.yml`](../.github/workflows/tauri.yml) covers the port to Tauri 2 (planned for 1.1.0). It runs on
-Windows when the files it depends on change.
+- [`claude-launcher.yml`](../.github/workflows/claude-launcher.yml): `npm run typecheck` and `npm test` on every PR. On a
+  push to `main` with a version that has no tag yet, it also builds and signs the installer, creates the tag `v<version>`
+  and publishes the GitHub Release, with the notes from `CHANGELOG.md`.
+- [`tauri.yml`](../.github/workflows/tauri.yml), on Windows: Rust tests, accessibility, the tests on the compiled app, and the
+  installer of the PR as an artifact.
+- [`installer.yml`](../.github/workflows/installer.yml), on Windows: installs, updates and uninstalls for real.
 
 The tests also run the launcher's parsers against stored files from each Claude Desktop version it was tested with
 (`test/fixtures/claude-<version>/`), so a change in what Claude writes shows up as a failing test.
 
-### Update files and the release key (Tauri, from 1.1.0)
+### Update files and the release key (from 1.1.0)
 
 `scripts/update-feeds.ts` takes the built installer and writes two files for the release: `latest.json`, read by the Tauri
 launcher, and `latest.yml`, read by 1.0.x, which then downloads the same installer and updates to it. 1.0.x only reads the

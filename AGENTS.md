@@ -1,4 +1,4 @@
-# Multi-Account Launcher for Claude - rules for every agent
+# Multi-Account Launcher for AI - rules for every agent
 
 Applies to Claude, Gemini Neon (Antigravity) and any other agent, mostly in T3 Code. Read it whole at the start of every
 session. Lines that apply only to Claude are in `CLAUDE.md`. When I ask directly for something a rule here restricts, say
@@ -146,7 +146,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
   place touching Windows, injectable for mocks); `src/renderer/` (`contextIsolation`, `tauriBridge.ts` typed
   `window.launcher` loaded before `app.js` in `out/web/`; **all user-facing texts** in `src/renderer/strings.ts`,
   English); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command
-  modules). Config JSON in `userData` (`%APPDATA%\claude-launcher-tauri-dev` for Tauri until step 10 of #83).
+  modules). Config JSON in `%APPDATA%\claude-launcher`, shared with 1.0.x; debug builds use
+  `%APPDATA%\claude-launcher-tauri-dev`.
 
 ## Where things live
 

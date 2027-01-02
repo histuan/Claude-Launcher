@@ -8,7 +8,7 @@ $ProgressPreference = 'SilentlyContinue'
 $repo = 'histuan/Claude-Launcher'
 $api = "https://api.github.com/repos/$repo"
 $h = @{ 'User-Agent' = 'claude-launcher-installer'; 'Accept' = 'application/vnd.github+json' }
-$app = 'Multi-Account Launcher for Claude'
+$app = 'Multi-Account Launcher for AI'
 
 $tmp = Join-Path $env:TEMP ('launcher-install-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -20,7 +20,7 @@ try {
     Write-Host "PR #$($pull.number): $($pull.title)"
     $sha = $pull.head.sha
     $runs = (Invoke-RestMethod "$api/actions/runs?head_sha=$sha&per_page=20" -Headers $h).workflow_runs |
-      Where-Object { $_.path -eq '.github/workflows/claude-launcher.yml' } | Sort-Object created_at -Descending
+      Where-Object { $_.path -eq '.github/workflows/tauri.yml' } | Sort-Object created_at -Descending
     $run = $runs | Select-Object -First 1
     if (-not $run) { throw "No CI run yet for the latest commit ($($sha.Substring(0,7))). Wait a minute and try again." }
     if ($run.status -ne 'completed') { throw "CI is still running for $($sha.Substring(0,7)) ($($run.status)). Try again in a few minutes." }
@@ -47,7 +47,8 @@ try {
     return
   }
 
-  Get-Process -Name $app -ErrorAction SilentlyContinue | Stop-Process -Force
+  # The launcher, and 1.0.x before it.
+  Get-Process -Name 'multi-account-launcher', 'Multi-Account Launcher for Claude' -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Milliseconds 800
   Write-Host 'Installing...'
   Start-Process -FilePath $exe.FullName -ArgumentList '/S' -Wait

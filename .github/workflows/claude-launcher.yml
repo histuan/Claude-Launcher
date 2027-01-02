@@ -30,50 +30,65 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  build-windows:
+  # A push to main (a merged PR) releases v<package.json version>, once per version. PR builds: tauri.yml.
+  release:
     needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     permissions:
       contents: write
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      # npm test already compiled the app into out/, which electron-builder packages.
-      - run: npx electron-builder --win --publish never
-      # The self-update files the release uploads (checked on every run, so a PR shows it before the merge).
-      - name: Check update files
+      - name: Is this version already out?
+        id: version
         shell: bash
         run: |
-          ls -l dist/*.exe dist/*.exe.blockmap dist/latest.yml
-          grep -q "Claude-Launcher-Setup-$(node -p "require('./package.json').version").exe" dist/latest.yml
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'pull_request'
-        with:
-          name: launcher-installer
-          path: dist/*.exe
-          if-no-files-found: error
-          retention-days: 7
-
-      # On a push to main (a merged PR): release v<package.json version>, once per version.
-      # Since 0.5.0 the tag and the title are "v<version>"; the old launcher-v* tags stay as they are.
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "v$version already exists; nothing to release."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.new
+        run: npm ci
+      - if: steps.version.outputs.new
+        run: npm test
+      # The same Rust tests as in the PR, which may not have had what is in main now. No shared cache where it is signed.
+      - if: steps.version.outputs.new
+        shell: bash
+        run: npm run build:web && cargo test --manifest-path src-tauri/Cargo.toml
+      # Signed for the launcher's own updater (docs/DEVELOPMENT.md → "Update files and the release key").
+      - name: Build and sign the installer
+        if: steps.version.outputs.new
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          pubkey=$(node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey")
+          if [ -z "$pubkey" ] || [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::No release key: installed launchers could never update from this version"
+            exit 1
+          fi
+          npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          node scripts/update-feeds.ts src-tauri/target/release/bundle/nsis dist "$version" \
+            "https://github.com/histuan/Claude-Launcher/releases/download/v$version" "$pubkey"
       - name: Create release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.version.outputs.new
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p "require('./package.json').version")
+          version="${{ steps.version.outputs.version }}"
           tag="v$version"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
-            echo "$tag already exists; nothing to release."
-            exit 0
-          fi
           # Notes = the "## [version]" section of the CHANGELOG, without its heading.
           awk -v v="$version" '
             /^## \[/ { if (found) exit; if (index($0, "## [" v "]") == 1) { found = 1; next } }
@@ -85,7 +100,7 @@ jobs:
             exit 1
           fi
           # A fixed-name copy of the installer, so releases/latest/download/Claude-Launcher-Setup.exe (the README
-          # button) always downloads the latest one. The self-update keeps using the versioned file in latest.yml.
+          # button) always downloads the latest one. The updates use the versioned file.
           cp "dist/Claude-Launcher-Setup-$version.exe" dist/Claude-Launcher-Setup.exe
           sha256=$(sha256sum "dist/Claude-Launcher-Setup-$version.exe" | awk '{print $1}')
           if [ -z "$sha256" ]; then
@@ -98,16 +113,15 @@ jobs:
             printf 'SHA-256: `%s`\n\n' "$sha256"
             printf 'Already installed? The launcher updates itself and asks you first. The other files below are used\n'
             printf 'by that automatic update; you do not need them.\n\n'
-            printf 'Multi-Account Launcher for Claude is an unofficial Windows launcher that opens the official Claude desktop app in separate profiles, one account per profile.\n\n'
+            printf 'Multi-Account Launcher for AI is an unofficial Windows launcher that opens the official Claude desktop app in separate profiles, one account per profile.\n\n'
             printf 'This installer is not code-signed yet, so Edge and Windows SmartScreen show a warning; see [First install](https://github.com/histuan/Claude-Launcher/blob/main/README.md#first-install).\n\n## What changed\n'
             cat release-notes.md; } > release-notes-full.md
           mv release-notes-full.md release-notes.md
-          # Since 0.6.0 the self-update (electron-updater, GitHub provider) reads latest.yml from the latest release
-          # and the .blockmap for a smaller download, so both go next to the .exe.
-          for f in dist/*.exe dist/*.exe.blockmap dist/latest.yml; do
+          # latest.json tells the launcher about this version; latest.yml tells every 1.0.x, in every release from now on.
+          for f in dist/*.exe dist/latest.json dist/latest.yml; do
             [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }
           done
           # Since 0.3.0 (the first usable version) every release is a regular one, marked as latest.
-          gh release create "$tag" dist/*.exe dist/*.exe.blockmap dist/latest.yml --target "$GITHUB_SHA" \
+          gh release create "$tag" dist/*.exe dist/latest.json dist/latest.yml --target "$GITHUB_SHA" \
             --title "$tag" \
             --notes-file release-notes.md --latest

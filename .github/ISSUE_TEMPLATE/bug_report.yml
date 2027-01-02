@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a bug or unexpected behavior in Multi-Account Launcher for Claude
+description: Report a bug or unexpected behavior in Multi-Account Launcher for AI
 labels: ["bug", "needs-triage"]
 body:
   - type: markdown
