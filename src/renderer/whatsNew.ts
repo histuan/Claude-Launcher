@@ -12,12 +12,12 @@ function release(entry: ChangelogEntry, isNew: boolean): HTMLElement {
   if (entry.date) heading.append(h('span', { class: 'date' }, entry.date));
 
   const block = h('section', { class: entry.current ? 'release current' : 'release' }, heading);
-  if (entry.highlights.length > 0) block.append(h('ul', {}, ...entry.highlights.map((line) => h('li', {}, line))));
+  if (entry.highlights.length > 0) block.append(h('ul', { lang: 'en' }, ...entry.highlights.map((line) => h('li', {}, line))));
   if (entry.details.length > 0) {
     const summary = h('summary', {}, strings.whatsNew.showDetails);
     const details = h('details', {}, summary, ...entry.details.flatMap((group) => [
-      h('h4', {}, group.heading),
-      h('ul', {}, ...group.items.map((line) => h('li', {}, line))),
+      h('h4', { lang: 'en' }, group.heading),
+      h('ul', { lang: 'en' }, ...group.items.map((line) => h('li', {}, line))),
     ]));
     details.addEventListener('toggle', () => {
       summary.textContent = details.open ? strings.whatsNew.hideDetails : strings.whatsNew.showDetails;

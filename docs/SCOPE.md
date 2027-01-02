@@ -26,7 +26,8 @@ instance of the official app and stays signed in. Nothing more.
 └──────────────────────────────────────────────────────┘
 ```
 
-All interface texts live in `src/renderer/strings.ts` (English in v1), so other languages can be added later.
+All interface texts live in `src/renderer/strings.ts` (English) and `src/renderer/strings.pt.ts` (Portuguese, Brazil), with the
+same keys. The messages Windows draws before the page exists are in `src-tauri/src/text.rs`, in both languages.
 
 ### 2.1 Greeting
 

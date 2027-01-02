@@ -99,6 +99,8 @@ pub struct LauncherState {
     pub timings_log: String,
     pub sign_in: Option<SignInStatus>,
     pub version: String,
+    /// 1.8.0: "en" or "pt", with the "system" setting already looked up.
+    pub language: &'static str,
     pub settings: Settings,
 }
 
@@ -200,6 +202,7 @@ mod tests {
             timings_log: "sign-in-timings.log".to_string(),
             sign_in: None,
             version: "1.0.5".to_string(),
+            language: "en",
             settings: Settings::default(),
         }
     }
@@ -226,6 +229,7 @@ mod tests {
             "timingsLog",
             "signIn",
             "version",
+            "language",
             "settings",
         ]);
         assert_eq!(actual_state_keys, expected_state_keys);

@@ -238,6 +238,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
         if (takeError('settings')) return Promise.reject(new Error('disk full'));
         calls.settings.push(change);
         if (state.settings) state = { ...state, settings: { ...state.settings, ...change } };
+        if (change.language) state.language = change.language === 'pt' ? 'pt' : 'en';
         return Promise.resolve(snapshot());
       },
       titleBar: (colours) => {

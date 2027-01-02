@@ -29,6 +29,34 @@ pub enum AfterOpen {
     Stay,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    #[default]
+    System,
+    En,
+    Pt,
+}
+
+impl Language {
+    pub fn is_portuguese(self) -> bool {
+        match self {
+            Self::En => false,
+            Self::Pt => true,
+            // Debug builds start in English on every PC: the compiled-app tests read the screen.
+            Self::System => !cfg!(debug_assertions) && windows_is_in_portuguese(),
+        }
+    }
+}
+
+fn windows_is_in_portuguese() -> bool {
+    const LANG_PORTUGUESE: u16 = 0x16;
+    // The low ten bits are the language, the others the country.
+    unsafe {
+        windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == LANG_PORTUGUESE
+    }
+}
+
 /// Whose accounts are on screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +70,7 @@ pub enum Provider {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
+    pub language: Language,
     pub privacy: bool,
     pub greeting: Greeting,
     pub after_open: AfterOpen,
@@ -57,6 +86,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            language: Language::default(),
             privacy: false,
             greeting: Greeting::default(),
             after_open: AfterOpen::default(),
@@ -72,6 +102,7 @@ impl Default for Settings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsChange {
     theme: Option<Theme>,
+    language: Option<Language>,
     privacy: Option<bool>,
     greeting: Option<Greeting>,
     after_open: Option<AfterOpen>,
@@ -88,6 +119,7 @@ impl Settings {
         }
         Self::default().with(&SettingsChange {
             theme: read(value, "theme"),
+            language: read(value, "language"),
             privacy: read(value, "privacy"),
             greeting: read(value, "greeting"),
             after_open: read(value, "afterOpen"),
@@ -100,6 +132,7 @@ impl Settings {
     pub fn with(&self, change: &SettingsChange) -> Self {
         Self {
             theme: change.theme.unwrap_or(self.theme),
+            language: change.language.unwrap_or(self.language),
             privacy: change.privacy.unwrap_or(self.privacy),
             greeting: change.greeting.unwrap_or(self.greeting),
             after_open: change.after_open.unwrap_or(self.after_open),
@@ -126,7 +159,7 @@ mod tests {
         assert!(defaults.is_default());
         assert_eq!(
             serde_json::to_value(&defaults).unwrap(),
-            json!({ "theme": "warm", "privacy": false, "greeting": "varied", "afterOpen": "close",
+            json!({ "theme": "warm", "language": "system", "privacy": false, "greeting": "varied", "afterOpen": "close",
                 "copyEmail": true, "provider": "claude", "tourOffered": false })
         );
     }

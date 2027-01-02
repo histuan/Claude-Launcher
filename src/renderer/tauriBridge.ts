@@ -8,7 +8,7 @@ import type { ClaudeCheck } from '../core/config.js';
 import { parseChangelog, whatsNewToShow } from '../core/changelog.js';
 import { buildDiagnostics, type DiagnosticsAccount, type DiagnosticsInput } from '../core/diagnostics.js';
 import { claudeVersion } from '../core/signIn.js';
-import { strings } from './strings.js';
+import { diagnosticsReport, tables } from './strings.js';
 
 export interface TauriEvent<T = unknown> {
   payload: T;
@@ -213,7 +213,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
           claudeVersion: ctx.foundClaudeExe ? claudeVersion(ctx.foundClaudeExe) : null,
           windowsVersion: ctx.windowsVersion,
           accounts: ctx.accounts.map((a) => ({
-            label: a.label ?? strings.mainAccount,
+            label: a.label ?? tables.english.mainAccount,
             state: a.state,
             running: a.running,
           })),
@@ -224,7 +224,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
           claudeCheck: ctx.claudeCheck,
           detectionUnsure: ctx.detectionUnsure,
           simulated: ctx.simulated,
-        }, strings.diagnostics.report);
+        }, diagnosticsReport);
         return await invoke<boolean>('write_diagnostics_clipboard', { text: report });
       } catch {
         return false;

@@ -151,7 +151,12 @@ pub fn ask_recovery_choice(title: &str, body: &str, can_continue: bool) -> bool 
         show_warning_box(title, body);
         return false;
     }
-    show_recovery_choice_dialog(title, body, text::RECOVERY_RESTORE, text::RECOVERY_CONTINUE)
+    show_recovery_choice_dialog(
+        title,
+        body,
+        text::recovery_restore(),
+        text::recovery_continue(),
+    )
 }
 
 /// Builds an in-memory Win32 `DLGTEMPLATE` for a native `#32770` dialog with a `Static` body
@@ -392,7 +397,7 @@ fn maybe_show_corrupt_notice(app: &AppHandle) {
 pub fn show_corrupt_notice_now(app: &AppHandle) {
     if let Some(backup) = app.state::<ConfigStore>().take_corrupt_backup() {
         show_warning_box(
-            text::CORRUPT_CONFIG_TITLE,
+            text::corrupt_config_title(),
             &text::corrupt_config_body(&backup),
         );
     }
@@ -403,7 +408,7 @@ fn show_corrupt_notice_async(backup: PathBuf) {
         .name("corrupt-config-notice".to_string())
         .spawn(move || {
             show_warning_box(
-                text::CORRUPT_CONFIG_TITLE,
+                text::corrupt_config_title(),
                 &text::corrupt_config_body(&backup),
             );
         });
@@ -436,7 +441,7 @@ fn show_window_once(app: &AppHandle, window: &WebviewWindow) -> bool {
 /// Builds the main window from tauri.conf.json with navigation/popup restrictions, DWM dark titlebar,
 /// and a 5-second fallback that guarantees the window becomes visible even if JavaScript never runs.
 pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let win_cfg = app
+    let mut win_cfg = app
         .config()
         .app
         .windows
@@ -444,6 +449,10 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .find(|w| w.label == "main")
         .ok_or_else(|| tauri::Error::WindowNotFound)?
         .clone();
+    // The page needs its language before its first line runs.
+    win_cfg.url = tauri::WebviewUrl::App(
+        format!("renderer/index.html?lang={}", text::page_language()).into(),
+    );
 
     let win = WebviewWindowBuilder::from_config(app, &win_cfg)?
         .on_navigation(is_allowed_navigation)
@@ -775,8 +784,8 @@ mod tests {
         let bytes = build_recovery_dialog_template(
             "A sign-in was interrupted",
             "Body mentioning R&D Work",
-            text::RECOVERY_RESTORE,
-            text::RECOVERY_CONTINUE,
+            text::recovery_restore(),
+            text::recovery_continue(),
         );
         assert_eq!(bytes.len() % 4, 0, "DLGTEMPLATE must be DWORD-aligned");
         let parsed = parse_dialog_template(&bytes);
@@ -802,7 +811,7 @@ mod tests {
             BS_DEFPUSHBUTTON,
             "Restore must be the default button"
         );
-        assert_eq!(parsed.items[1].text, text::RECOVERY_RESTORE);
+        assert_eq!(parsed.items[1].text, text::recovery_restore());
 
         // Item 2: Secondary button must be Continue (IDNO = 7) and NOT default.
         assert_eq!(parsed.items[2].atom, 0x0080);
@@ -812,7 +821,7 @@ mod tests {
             0,
             "Continue must never be the default button"
         );
-        assert_eq!(parsed.items[2].text, text::RECOVERY_CONTINUE);
+        assert_eq!(parsed.items[2].text, text::recovery_continue());
 
         // Interior NULs in any string must be stripped so they never corrupt DLGTEMPLATE framing.
         let with_nuls = build_recovery_dialog_template(

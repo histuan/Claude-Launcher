@@ -21,8 +21,8 @@ pub use processes::{
     bring_to_front, close_profile, end_helpers, force_close_profile_pids, hidden_account_ids,
     is_folder_in_use, is_pid_alive, is_profile_running_strict, pids_for_profile, profile_helpers,
     query_claude_processes, query_claude_processes_strict, query_claude_windows,
-    query_claude_windows_strict, request_close_profile_pids, running_account_ids,
-    window_pid, ProcessQueryError, SelectedProcess,
+    query_claude_windows_strict, request_close_profile_pids, running_account_ids, window_pid,
+    ProcessQueryError, SelectedProcess,
 };
 
 pub const DEFAULT_WINDOW_TIMEOUT: Duration = Duration::from_secs(8);

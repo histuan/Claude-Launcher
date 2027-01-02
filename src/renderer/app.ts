@@ -17,7 +17,7 @@ import type { Provider } from '../core/settings.js';
 import { AppSwitch } from './appSwitch.js';
 import { h } from './dom.js';
 import { applyTheme, SettingsPage } from './settings.js';
-import { strings } from './strings.js';
+import { LOCALE, strings } from './strings.js';
 import { Tour, type TourStep } from './tour.js';
 import { releaseList } from './whatsNew.js';
 
@@ -794,7 +794,7 @@ let importFiles: MemoryFile[] | null = null;
 let importLimit = MAX_MEMORY_CHARS;
 let importTarget: Account | null = null;
 
-const characters = (n: number): string => n.toLocaleString('en');
+const characters = (n: number): string => n.toLocaleString(LOCALE);
 
 function copyTip(): string {
   return zipFiles
@@ -1571,6 +1571,7 @@ async function offerTour(updated: boolean): Promise<void> {
 
 // ---------- Start ----------
 
+document.documentElement.lang = LOCALE;
 document.title = strings.appName;
 byId('app-name').textContent = strings.appName;
 byId('cards').setAttribute('aria-label', strings.accounts);
@@ -1648,6 +1649,10 @@ if (state.settings && api.settings) {
   });
   // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
   await applyTheme(api, state.settings).catch(() => undefined);
+  if (new URLSearchParams(location.search).has('settings')) { // drawn again in another language, from the settings
+    openSettings();
+    byId('setting-language').focus();
+  }
 }
 updateGreetingForTime();
 renderName();

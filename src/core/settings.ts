@@ -2,12 +2,17 @@
 export const THEMES = ['system', 'light', 'warm', 'graphite'] as const;
 export type Theme = typeof THEMES[number];
 
+/** Portuguese is the one of Brazil. */
+export type Language = 'system' | 'en' | 'pt';
+
 /** Whose accounts are on screen. */
 export const PROVIDERS = ['claude', 'antigravity'] as const;
 export type Provider = typeof PROVIDERS[number];
 
 export interface Settings {
   theme: Theme;
+  /** 1.8.0. */
+  language: Language;
   /** Hides e-mails and real names on the cards. */
   privacy: boolean;
   greeting: 'varied' | 'classic';
@@ -22,7 +27,7 @@ export interface Settings {
 
 /** What the launcher did before there were settings, plus the copied e-mail. */
 export const DEFAULT_SETTINGS: Settings = {
-  theme: 'warm', privacy: false, greeting: 'varied', afterOpen: 'close', copyEmail: true, provider: 'claude',
+  theme: 'warm', language: 'system', privacy: false, greeting: 'varied', afterOpen: 'close', copyEmail: true, provider: 'claude',
   tourOffered: false,
 };
 

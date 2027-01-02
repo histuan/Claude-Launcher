@@ -34,7 +34,7 @@ test.describe('Tauri app: settings', () => {
       await app.page.getByText('Light', { exact: true }).click();
       await app.page.getByLabel('Privacy mode').check();
       await app.page.getByLabel('After it opens').selectOption('stay');
-      await expect.poll(saved).toEqual({ theme: 'light', privacy: true, greeting: 'varied', afterOpen: 'stay', copyEmail: true, provider: 'claude', tourOffered: false });
+      await expect.poll(saved).toEqual({ theme: 'light', language: 'system', privacy: true, greeting: 'varied', afterOpen: 'stay', copyEmail: true, provider: 'claude', tourOffered: false });
       await app.page.keyboard.press('Escape');
       await expect(app.page.locator('#cards')).not.toContainText('johndoe');
 
@@ -62,6 +62,16 @@ test.describe('Tauri app: settings', () => {
       await expect(app.page.locator('.card')).toHaveCount(3);
       expect(await app.page.evaluate(background)).toBe('rgb(250, 249, 245)');
       await expect(app.page.locator('#cards')).not.toContainText('johndoe');
+
+      // Another language: the page is drawn again in the settings, and the next start is in it from the first text.
+      await app.page.locator('#settings-open').click();
+      await app.page.getByLabel('Language').selectOption('pt');
+      await expect(app.page.locator('#settings-title')).toHaveText('Configurações');
+      await expect(app.page.getByLabel('Idioma')).toHaveValue('pt');
+      await app.close();
+      app = await launchTauriApp(env);
+      expect(app.page.url()).toBe('http://tauri.localhost/renderer/index.html?lang=pt');
+      await expect(app.page.locator('.card').first()).toContainText('Principal');
     } finally {
       await app.close();
       killFakeProcesses(env.root);

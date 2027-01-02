@@ -72,7 +72,7 @@ fn usable(account: &Account) -> bool {
 }
 
 fn card_name(account: &Account) -> &str {
-    account.label.as_deref().unwrap_or(text::MAIN_ACCOUNT)
+    account.label.as_deref().unwrap_or(text::main_account())
 }
 
 // ---------- Taskbar list ----------

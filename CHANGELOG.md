@@ -26,6 +26,7 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - A closed card says **how long ago** the account was opened.
 - **Running (hidden)** on the card of an account whose Claude is open without a window. Clicking the card shows it.
 - The launcher points out an email that another card already uses.
+- The launcher speaks **Portuguese (Brazil)**: it follows the language of Windows, or the one picked in Settings.
 - A one-minute **tour** of every part of the window, offered once and always in Settings → Help.
 
 ### Fixed

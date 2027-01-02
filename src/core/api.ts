@@ -66,6 +66,8 @@ export interface LauncherState {
   version: string;
   /** 1.2.0. Absent in a shell without settings: the gear button is not shown. */
   settings?: Settings;
+  /** 1.8.0: what the "system" language comes to. Absent in a shell with English only. */
+  language?: 'en' | 'pt';
 }
 
 /** Add account (new card, created when the sign-in succeeds) or Sign in on an existing card. */
