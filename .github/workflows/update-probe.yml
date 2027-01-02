@@ -1,0 +1,34 @@
+# Installs a version, serves a newer one from a local feed and lets the launcher update itself. Never publishes anything.
+name: update-probe
+on:
+  push:
+    branches: [ci/update-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Build this version and a fake next one
+        shell: bash
+        run: |
+          npm run build
+          npx electron-builder --win --publish never && mv dist feed-this
+          npm version patch --no-git-tag-version
+          npm run build
+          npx electron-builder --win --publish never && mv dist feed-next
+      - name: Download the published version
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download v1.0.5 --pattern 'Claude-Launcher-Setup-1.0.5.exe' --dir feed-old
+      - name: Published version to this one, then to the next
+        run: node tools/update-probe/probe.mjs feed-old feed-this feed-next
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: update-probe, path: probe-out, retention-days: 3 }
