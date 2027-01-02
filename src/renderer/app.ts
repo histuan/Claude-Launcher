@@ -38,10 +38,12 @@ const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
   + 'stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
 
 /** Antigravity's side of the switch (2.0.0). */
-const inAntigravity = (): boolean => state.settings?.provider === 'antigravity' && state.antigravity !== undefined;
+let appSwitch: AppSwitch | null = null;
+const inAntigravity = (): boolean => (
+  (appSwitch?.side ?? state.settings?.provider) === 'antigravity' && state.antigravity !== undefined);
 const shownAccounts = (): Account[] => (inAntigravity() ? state.antigravity! : state.accounts);
 /** The same message about the app whose cards are on screen. */
-const aboutApp = (text: string): string => (inAntigravity() ? text.replaceAll(strings.apps.claude, strings.apps.antigravity) : text);
+const aboutApp = (text: string, antigravity = inAntigravity()): string => (antigravity ? text.replaceAll(strings.apps.claude, strings.apps.antigravity) : text);
 
 const cardName = (a: Account): string => a.label ?? strings.mainAccount;
 const isMain = (a: Account): boolean => a.profileDir === null;
@@ -295,11 +297,12 @@ let opening: Promise<ActionResult> | null = null;
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
+  const mine = api.openAccount(account.id, at);
+  opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
-    opening = api.openAccount(account.id, at);
-    await showResult(await opening); // on success the launcher closes by itself
+    await showResult(await mine); // on success the launcher closes by itself
   } finally {
-    opening = null;
+    if (opening === mine) opening = null;
     button.disabled = false;
   }
 }
@@ -1268,25 +1271,28 @@ async function signInFinished(status: SignInStatus): Promise<void> {
 api.onSignIn(showSignIn);
 
 /** Shows the new cards, or the error message in the dialog. */
-async function showResult(result: ActionResult): Promise<void> {
+async function showResult(result: ActionResult, antigravity = inAntigravity()): Promise<void> {
   useState(result.state);
   renderCards();
   renderSignInAvailability();
   if (result.error) {
     const text = strings.errors[result.error];
     const body = result.error === 'noProfile' ? `${text.body}\n\n${state.signInLog}` : text.body;
-    await ask({ title: aboutApp(text.title), body: aboutApp(body), confirm: strings.ok, cancel: false });
+    await ask({
+      title: aboutApp(text.title, antigravity), body: aboutApp(body, antigravity), confirm: strings.ok, cancel: false,
+    });
   }
 }
 
 /** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
 async function openRequest(request: OpenRequest): Promise<void> {
   const side: Provider = state.antigravity?.some((a) => a.id === request.id) ? 'antigravity' : 'claude';
-  if (appSwitch && side !== state.settings!.provider) appSwitch.set(side);
+  appSwitch?.set(side);
   const account = shownAccounts().find((a) => a.id === request.id);
   const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
-  const error = account && button ? request.error : 'gone';
-  if (error) return showResult({ state, error });
+  const error = request.error ?? (account && button ? null : 'gone');
+  // Its first card is gone from the page when the app itself was uninstalled.
+  if (error) return showResult({ state, error }, side === 'antigravity' || request.id === 'antigravity-main');
   await openAccount(account!, button!);
 }
 
@@ -1493,10 +1499,8 @@ diagnostics.addEventListener('click', async () => {
 });
 // Settings (1.2.0): only in a shell that has them.
 const gear = byId<HTMLButtonElement>('settings-open');
-let appSwitch: AppSwitch | null = null;
 if (state.settings && api.settings) {
   const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear.parentElement!];
-  const appApi = api.settings;
   const settingsPage = new SettingsPage(api, state.settings, (next) => {
     const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
     state = next;
@@ -1516,12 +1520,8 @@ if (state.settings && api.settings) {
   if (state.antigravity) {
     appSwitch = new AppSwitch(state.settings.provider, (provider) => {
       closeMenu();
-      state = { ...state, settings: { ...state.settings!, provider } };
-      settingsPage.settings = state.settings!;
-      // Nothing to say when it is not saved: the next start opens on the other side.
-      void appApi.set({ provider }).catch(() => undefined);
       fadeLook();
-      void applyTheme(api, state.settings!).catch(() => undefined);
+      settingsPage.setProvider(provider);
       renderCards();
       renderSignInAvailability();
       slideCards(provider === 'antigravity' ? 1 : -1);
