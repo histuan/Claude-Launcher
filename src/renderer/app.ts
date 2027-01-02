@@ -809,7 +809,8 @@ const memoriesFileInput = byId<HTMLInputElement>('memories-file-input');
 memoriesFile.textContent = strings.memories.copy.chooseFile;
 /** Set while a transfer runs: what Next / Done / Cancel do. */
 let memoriesStep: 'copy' | 'import' | null = null;
-let exportTimer: ReturnType<typeof setInterval> | undefined;
+/** Grows with each step 1 and when it ends: what was still being read for an earlier one is dropped. */
+let copyRun = 0;
 /** The files of the exported .zip while step 1 shows their checklist (null = pasted text or a .txt / .md file). */
 let zipFiles: MemoryFile[] | null = null;
 const checkedPaths = new Set<string>();
@@ -864,21 +865,24 @@ function showCopyStep(source: Account, target: Account): void {
   memoriesNext.onclick = () => void useMemories(target);
   if (!memoriesDialog.open) openModal(memoriesDialog);
   memoriesOpen.focus();
-  clearInterval(exportTimer);
-  if (api.memories.exported) exportTimer = setInterval(() => void takeExport(), 1500);
+  copyRun += 1;
+  if (api.memories.exported) void takeExport(copyRun);
 }
 
 /** The export that reaches Downloads comes in by itself, unless there is already something in the box. */
-async function takeExport(): Promise<void> {
-  const free = (): boolean => memoriesStep === 'copy' && !zipFiles && memoriesText.value === '';
-  if (!free()) return;
-  const bytes = await api.memories.exported!().catch(() => null); // Downloads can be on a drive that is off
-  if (bytes?.byteLength && free()) await loadMemoryFile(new File([bytes], 'export.zip'));
+async function takeExport(run: number): Promise<void> {
+  const free = (): boolean => run === copyRun && !zipFiles && memoriesText.value === '';
+  if (free()) {
+    const bytes = await api.memories.exported!().catch(() => null); // Downloads can be on a drive that is off
+    const result = bytes?.byteLength ? await readMemoryZip(new Uint8Array(bytes)) : null;
+    if (result && 'files' in result && free()) useZip(result.files);
+  }
+  if (run === copyRun) setTimeout(() => void takeExport(run), 1500);
 }
 
 function showImportStep(target: Account): void {
   memoriesStep = 'import';
-  clearInterval(exportTimer);
+  copyRun += 1;
   const text = strings.memories.import;
   const name = cardName(target);
   const many = partCount > 1;
@@ -1100,7 +1104,7 @@ async function useMemories(target: Account): Promise<void> {
 async function closeMemories(done = false): Promise<void> {
   if (memoriesStep === null) return;
   memoriesStep = null;
-  clearInterval(exportTimer);
+  copyRun += 1;
   memoriesText.value = '';
   leaveZip();
   importFiles = null;
@@ -1120,6 +1124,7 @@ memoriesDialog.addEventListener('close', () => void closeMemories()); // Esc
 // extracted to disk and nothing is logged. A drop anywhere else does nothing (Electron would otherwise open the
 // file in the window).
 async function loadMemoryFile(file: File): Promise<void> {
+  const run = copyRun;
   memoriesError.textContent = '';
   if (/\.zip$/i.test(file.name)) {
     if (file.size > MAX_ZIP_FILE_BYTES) {
@@ -1128,7 +1133,7 @@ async function loadMemoryFile(file: File): Promise<void> {
     }
     memoriesTip.textContent = strings.memories.copy.reading;
     const result = await readMemoryZip(new Uint8Array(await file.arrayBuffer()));
-    if (memoriesStep !== 'copy') return; // cancelled meanwhile
+    if (run !== copyRun) return; // cancelled meanwhile, maybe already receiving from another account
     if ('error' in result) {
       memoriesTip.textContent = zipFiles ? memoriesTip.textContent : strings.memories.copy.tip;
       memoriesError.textContent = strings.memories.zipErrors[result.error];
@@ -1141,8 +1146,10 @@ async function loadMemoryFile(file: File): Promise<void> {
       memoriesError.textContent = strings.memories.pastedTooLong(strings.memories.moreThan(characters(MAX_MEMORY_CHARS)));
       return;
     }
+    const text = await file.text();
+    if (run !== copyRun) return;
     leaveZip();
-    memoriesText.value = await file.text();
+    memoriesText.value = text;
     memoriesTip.textContent = strings.memories.copy.tip;
     const length = memoriesText.value.trim().length;
     if (length > MAX_MEMORY_CHARS) memoriesError.textContent = strings.memories.pastedTooLong(characters(length));

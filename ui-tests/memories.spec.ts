@@ -72,10 +72,17 @@ test.describe('Receive memories assistant', () => {
     await page.evaluate((base64) => {
       const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer;
       const looks = { n: 0 };
-      Object.assign(window, { looks });
-      window.launcher.memories.exported = () => Promise.resolve(++looks.n === 2 ? bytes : new ArrayBuffer(0));
+      const late: { arrive?: () => void } = {};
+      Object.assign(window, { looks, late });
+      window.launcher.memories.exported = () => new Promise((done) => {
+        looks.n += 1;
+        if (looks.n === 2) done(bytes);
+        else if (looks.n === 4) late.arrive = () => done(bytes); // a slow drive
+        else done(new ArrayBuffer(0));
+      });
     }, SAMPLE_MEMORY_ZIP_BASE64);
     const looks = () => page.evaluate(() => (window as unknown as { looks: { n: number } }).looks.n);
+    const arrive = () => page.evaluate(() => (window as unknown as { late: { arrive: () => void } }).late.arrive());
     const begin = async (): Promise<void> => {
       await openCardMenu(page, 1);
       await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
@@ -85,16 +92,23 @@ test.describe('Receive memories assistant', () => {
     await begin();
     await page.locator('#memories-text').fill('pasted');
     await page.waitForTimeout(3_500);
-    expect(await looks()).toBe(0);
+    expect(await looks(), 'only the first look, that learns what is already there').toBe(1);
     await page.locator('#memories-text').fill('');
-    await expect.poll(looks).toBe(1);
-    await expect(page.locator('#memories-files')).toBeHidden();
     await expect(page.locator('#memories-total')).toContainText('4 of 5 files');
     await page.waitForTimeout(3_500);
     expect(await looks(), 'nothing else is read once the list is there').toBe(2);
     await page.locator('#memories-cancel').click();
-    await page.waitForTimeout(3_500);
+    await page.waitForTimeout(2_000);
     expect(await looks()).toBe(2);
+    // An answer that was on its way when the copy was cancelled is not for the next one.
+    await begin();
+    await expect.poll(looks).toBe(4);
+    await page.locator('#memories-cancel').click();
+    await begin();
+    await arrive();
+    await page.waitForTimeout(300);
+    await expect(page.locator('#memories-text')).toHaveValue('');
+    await expect(page.locator('#memories-files')).toBeHidden();
   });
 
   test('multi-part zip import and Split into smaller parts', async ({ page }) => {

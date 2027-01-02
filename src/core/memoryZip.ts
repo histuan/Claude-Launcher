@@ -42,6 +42,8 @@ export async function readMemoryZip(bytes: Uint8Array): Promise<MemoryZipResult>
     const { entries, dataEnd } = centralDirectory(bytes);
     const files = entries.filter((e) => isMemoryFile(e.name)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     if (files.length === 0) return { error: 'noMemories' };
+    // Entries that share the same bytes: reading them one by one never ends.
+    if (files.reduce((sum, e) => sum + e.compressedSize, 0) > bytes.length) return { error: 'broken' };
     let budget = MAX_ZIP_TEXT_BYTES;
     const result: MemoryFile[] = [];
     for (const entry of files) {

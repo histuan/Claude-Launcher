@@ -2,8 +2,9 @@
 // parts, each imported on its own) lives only in this object: never on disk, never in the log, gone on Done, on Cancel
 // and when the launcher closes. The window splits the text (src/core/memories.ts).
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
 
@@ -38,8 +39,51 @@ struct Session {
     target: String,
     step: Step,
     parts: Vec<String>,
-    /// Only an export newer than this is taken: an older one can be of another account, or was already read.
-    exports_after: SystemTime,
+    id: u64,
+    /// The exports of Downloads that are not for this copy: there before it, or already read. `None` = no look yet.
+    seen: Option<Vec<Export>>,
+}
+
+/// A file as it is now: written again, it is another export. No clock is compared, the PC's can be wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Export {
+    modified: SystemTime,
+    path: PathBuf,
+    size: u64,
+}
+
+/// The exports in a folder, oldest first. Claude names them `claude-memory-<date>.zip`.
+fn exports(folder: &Path) -> io::Result<Vec<Export>> {
+    let mut found: Vec<Export> = fs::read_dir(folder)?
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            name.starts_with("claude-memory") && name.ends_with(".zip")
+        })
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            (meta.is_file() && meta.len() <= MAX_EXPORT_BYTES).then_some(Export {
+                modified: meta.modified().ok()?,
+                path: e.path(),
+                size: meta.len(),
+            })
+        })
+        .collect();
+    found.sort_by_key(|e| e.modified);
+    Ok(found)
+}
+
+/// The whole .zip, or nothing while it is still being written: the record that ends a .zip is the last thing in it.
+fn read_export(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path).ok()?;
+    file.take(MAX_EXPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let tail = bytes.len().saturating_sub(22 + 0xffff);
+    let whole = bytes.len() as u64 <= MAX_EXPORT_BYTES
+        && bytes[tail..].windows(4).any(|w| w == b"PK\x05\x06");
+    whole.then_some(bytes)
 }
 
 trait Clipboard {
@@ -85,6 +129,8 @@ fn check_parts(parts: Vec<String>) -> Result<Vec<String>, String> {
     Ok(checked)
 }
 
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Default)]
 pub struct MemoryTransfer(Mutex<Option<Session>>);
 
@@ -104,7 +150,8 @@ impl MemoryTransfer {
             target: target.to_string(),
             step: Step::Warning,
             parts: Vec::new(),
-            exports_after: SystemTime::now(),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            seen: None,
         });
     }
 
@@ -122,27 +169,30 @@ impl MemoryTransfer {
         }
     }
 
-    /// The export that reached the downloads since the last look, once each. Claude names it `claude-memory-<date>.zip`.
-    fn take_export(&self, downloads: &Path) -> Result<Option<PathBuf>, String> {
-        let mut guard = self.lock();
-        let session = at(&mut guard, Step::Copy)?;
-        let newest = fs::read_dir(downloads)
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .filter(|e| {
-                let name = e.file_name().to_string_lossy().to_lowercase();
-                name.contains("memory") && name.ends_with(".zip")
-            })
-            .filter_map(|e| {
-                let meta = e.metadata().ok().filter(|m| m.is_file())?;
-                (meta.len() <= MAX_EXPORT_BYTES).then_some((meta.modified().ok()?, e.path()))
-            })
-            .max()
-            .filter(|(when, _)| *when > session.exports_after);
-        Ok(newest.map(|(when, path)| {
-            session.exports_after = when;
-            path
-        }))
+    /// The export that reached the downloads since the last look, once each. The first look only learns what is there.
+    /// The disk is read without the lock: Downloads can be on a slow drive, and Cancel must not wait for it.
+    fn take_export(&self, downloads: &Path) -> Result<Option<Vec<u8>>, String> {
+        let (id, seen) = {
+            let mut guard = self.lock();
+            let session = at(&mut guard, Step::Copy)?;
+            (session.id, session.seen.clone())
+        };
+        let found = exports(downloads).map_err(|e| e.to_string())?;
+        let same_copy = |apply: &dyn Fn(&mut Session)| {
+            let mut guard = self.lock();
+            let session = at(&mut guard, Step::Copy).ok().filter(|s| s.id == id);
+            session.map(apply).is_some()
+        };
+        let Some(seen) = seen else {
+            same_copy(&|s| s.seen = Some(found.clone()));
+            return Ok(None);
+        };
+        let Some(newest) = found.iter().rev().find(|e| !seen.contains(e)) else {
+            return Ok(None);
+        };
+        let bytes = read_export(&newest.path);
+        // Older ones that came in the same moment are not read later, over this one.
+        Ok(bytes.filter(|_| same_copy(&|s| s.seen = Some(found.clone()))))
     }
 
     /// Takes the parts at `from` and puts the first one on the clipboard. Refused or not copied: nothing changes.
@@ -258,14 +308,11 @@ pub fn memories_exported(
     log: State<'_, TimingsLog>,
 ) -> Result<tauri::ipc::Response, String> {
     let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
-    let bytes = match memories.take_export(&downloads)? {
-        Some(path) => {
-            log.write("memories: export found in Downloads");
-            fs::read(path).map_err(|e| e.to_string())?
-        }
-        None => Vec::new(),
-    };
-    Ok(tauri::ipc::Response::new(bytes))
+    let export = memories.take_export(&downloads)?;
+    if export.is_some() {
+        log.write("memories: export found in Downloads");
+    }
+    Ok(tauri::ipc::Response::new(export.unwrap_or_default()))
 }
 
 #[tauri::command(async)]
@@ -368,25 +415,38 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("memory-export-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (memories, clip) = at_copy();
-        let start = SystemTime::now();
-        let file = |name: &str, minutes: i64| {
-            let path = dir.join(name);
-            let out = fs::File::create(&path).unwrap();
-            let by = Duration::from_secs(60 * minutes.unsigned_abs());
-            out.set_modified(if minutes < 0 { start - by } else { start + by })
-                .unwrap();
-            path
+        let zip = |text: &str| [text.as_bytes(), b"PK\x05\x06", &[0; 18]].concat();
+        let file = |name: &str, minutes: u64, bytes: &[u8]| {
+            fs::write(dir.join(name), bytes).unwrap();
+            let out = fs::File::options().write(true).open(dir.join(name));
+            let when = SystemTime::now() + Duration::from_secs(60 * minutes);
+            out.unwrap().set_modified(when).unwrap();
         };
-        file("claude-memory-old.zip", -5);
-        file("photos.zip", 5);
-        file("claude-memory.zip.crdownload", 5);
-        fs::create_dir_all(dir.join("memory-folder.zip")).unwrap();
+        // Already there, even with a date ahead of the PC's clock.
+        file("claude-memory-old.zip", 60, &zip("old"));
         assert_eq!(memories.take_export(&dir), Ok(None));
-        let first = file("claude-memory-2027-01-02.zip", 1);
-        assert_eq!(memories.take_export(&dir), Ok(Some(first)));
+        file("memory-game.zip", 5, &zip("game"));
+        file("claude-memory.zip.crdownload", 5, &zip("partial"));
+        fs::create_dir_all(dir.join("claude-memory-folder.zip")).unwrap();
         assert_eq!(memories.take_export(&dir), Ok(None));
-        let again = file("claude-memory-2027-01-02 (1).zip", 2);
-        assert_eq!(memories.take_export(&dir), Ok(Some(again)));
+        // Still being written: left for the next look.
+        file("claude-memory-1.zip", 1, b"");
+        assert_eq!(memories.take_export(&dir), Ok(None));
+        file("claude-memory-1.zip", 1, b"PK half");
+        assert_eq!(memories.take_export(&dir), Ok(None));
+        file("claude-memory-1.zip", 1, &zip("one"));
+        assert_eq!(memories.take_export(&dir), Ok(Some(zip("one"))));
+        assert_eq!(memories.take_export(&dir), Ok(None));
+        file("claude-memory-2.zip", 2, &zip("two"));
+        assert_eq!(memories.take_export(&dir), Ok(Some(zip("two"))));
+        // Another copy starts over: nothing that was there is for it.
+        memories.begin(&clip, "main", "work");
+        memories.proceed().unwrap();
+        assert_eq!(memories.take_export(&dir), Ok(None));
+        assert_eq!(memories.take_export(&dir), Ok(None));
+        let big = vec![0; MAX_EXPORT_BYTES as usize + 1];
+        file("claude-memory-big.zip", 3, &[big, zip("")].concat());
+        assert_eq!(memories.take_export(&dir), Ok(None));
         memories
             .take_parts(&clip, Step::Copy, parts(&["tea"]))
             .unwrap();
