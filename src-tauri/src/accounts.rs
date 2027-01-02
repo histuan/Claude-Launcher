@@ -1259,17 +1259,18 @@ pub fn open_account(
 
     // Read now: the person may have changed it while Claude was opening.
     let latest = store.current();
-    let stay =
-        latest.settings.after_open == AfterOpen::Stay || !crate::open_request::may_close(&app);
-    if outcome.should_exit && stay {
-        accounts.allow_actions();
-    } else if outcome.should_exit {
-        // Close the launcher only after the IPC response has reached the renderer.
-        let app_to_exit = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            app_to_exit.exit(0);
-        });
+    // Nothing opened: nothing closes, and `may_close` would already count on it.
+    if outcome.should_exit {
+        if latest.settings.after_open == AfterOpen::Stay || !crate::open_request::may_close(&app) {
+            accounts.allow_actions();
+        } else {
+            // Close the launcher only after the IPC response has reached the renderer.
+            let app_to_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                app_to_exit.exit(0);
+            });
+        }
     }
 
     ActionResult {

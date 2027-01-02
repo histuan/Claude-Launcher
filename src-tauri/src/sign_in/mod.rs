@@ -1150,7 +1150,7 @@ pub fn settle_before_leaving(app: &AppHandle, code: i32) -> bool {
         .spawn(move || {
             if let Some(SignInStatus::Failed { stash_path }) = flow.cancel_and_wait_for_close() {
                 // The window goes with the launcher, and the person has to know where the main profile is.
-                let unfinished = flow.sys.paths().marker_file().exists();
+                let unfinished = marker::read(flow.sys.paths()) != MarkerRead::Missing;
                 let (title, body) = text::sign_in_failed(stash_path.as_deref(), unfinished);
                 crate::window::show_warning_box(title, &body);
             }
