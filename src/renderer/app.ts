@@ -315,7 +315,12 @@ async function openNow(id: string, at?: OpenAt): Promise<void> {
   const mine = api.openAccount(id, at);
   opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
-    await showResult(await mine); // on success the launcher closes by itself
+    const result = await mine;
+    if (!result.error) { // its window is back: no need to wait for the next look
+      hidden.delete(id);
+      windowless.delete(id);
+    }
+    await showResult(result); // on success the launcher closes by itself
   } finally {
     if (opening === mine) opening = null;
   }
@@ -369,10 +374,12 @@ async function lookForHidden(): Promise<void> {
   const ids = running.size > 0 ? await api.cards?.hidden() ?? [] : [];
   windowless = new Map(ids.map((id) => [id, (windowless.get(id) ?? 0) + 1]));
   const next = new Set(ids.filter((id) => windowless.get(id)! >= 3));
-  if (sameIds(next, hidden)) return;
+  if (sameIds(next, hidden) || menuOwner) return; // an open menu stays: its card is replaced at a later look
   hidden = next;
-  closeMenu(); // its card is about to be replaced
+  const focused = document.activeElement?.closest<HTMLElement>('#cards button');
+  const id = focused?.closest<HTMLElement>('.card')?.dataset.id;
   renderCards();
+  if (id) focusCard(id, focused!.classList.contains('card-menu') ? '.card-menu' : '.card-open');
   tour.refresh();
 }
 
