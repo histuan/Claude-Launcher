@@ -9,6 +9,7 @@ mod clipboard;
 mod diagnostics;
 mod dwm;
 mod log;
+mod memories;
 mod open_request;
 mod self_check;
 mod settings;
@@ -92,6 +93,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(updates_state)
         .manage(window::WindowState::new(started))
+        .manage(memories::MemoryTransfer::default())
         .manage(open_request::OpenRequests::default())
         .manage(shortcuts::JumpList::default())
         .setup(move |app| {
@@ -141,14 +143,14 @@ fn main() {
             stubs::update_install,
             stubs::update_open_notes,
             stubs::update_open_releases,
-            stubs::memories_begin,
-            stubs::memories_proceed,
-            stubs::memories_open_claude,
-            stubs::memories_use_parts,
-            stubs::memories_replace_parts,
-            stubs::memories_copy_part,
-            stubs::memories_finish,
-            stubs::memories_cancel,
+            memories::memories_begin,
+            memories::memories_proceed,
+            memories::memories_open_claude,
+            memories::memories_use_parts,
+            memories::memories_replace_parts,
+            memories::memories_copy_part,
+            memories::memories_finish,
+            memories::memories_cancel,
         ])
         .build(context);
 
@@ -167,6 +169,9 @@ fn main() {
                     }
                 }
                 if matches!(event, RunEvent::Exit) {
+                    app_handle
+                        .state::<memories::MemoryTransfer>()
+                        .forget_on_exit();
                     claude::cookies::stop_new_copies();
                     if let Some(timings) = app_handle.try_state::<log::TimingsLog>() {
                         timings.flush();
