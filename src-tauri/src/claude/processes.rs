@@ -486,7 +486,7 @@ fn helpers_in(plan: ClosePlan, known_exe: Option<&str>) -> Vec<SelectedProcess> 
 
 /// The processes with a window and what they started: a browser shows one window and keeps its tabs in other processes.
 #[cfg(any(target_os = "windows", test))]
-fn with_a_window(helpers: &[&SelectedProcess], mut windowed: HashSet<u32>) -> HashSet<u32> {
+fn with_a_window(helpers: &[SelectedProcess], mut windowed: HashSet<u32>) -> HashSet<u32> {
     // A parent always comes before its children here.
     for helper in helpers {
         if windowed.contains(&helper.parent_pid) {
@@ -1316,7 +1316,7 @@ mod win {
         grace: Duration,
     ) -> usize {
         let self_pid = std::process::id();
-        let (helpers, handles): (Vec<&SelectedProcess>, Vec<OwnedHandle>) = helpers
+        let (live, handles): (Vec<&SelectedProcess>, Vec<OwnedHandle>) = helpers
             .iter()
             .filter_map(|helper| {
                 match open_and_verify_for_terminate(helper, profile_dir, known_exe, self_pid) {
@@ -1328,9 +1328,10 @@ mod win {
         if handles.is_empty() || wait_for_handles(&handles, Instant::now() + grace) {
             return 0;
         }
-        // A browser that Claude had just started may have its window only now.
-        let spared = super::with_a_window(&helpers, pids_with_visible_window());
-        let ended: Vec<OwnedHandle> = helpers
+        // A browser that Claude had just started may have its window only now. Asked about all of them: one that ended
+        // meanwhile still links a browser to its tabs.
+        let spared = super::with_a_window(helpers, pids_with_visible_window());
+        let ended: Vec<OwnedHandle> = live
             .iter()
             .zip(handles)
             .filter(|(helper, handle)| {
@@ -2726,7 +2727,6 @@ mod tests {
         assert_eq!(pids, vec![101, 102, 103]);
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
     fn a_browser_that_got_its_window_keeps_its_tabs() {
         let process = |pid, parent_pid| SelectedProcess {
@@ -2739,10 +2739,11 @@ mod tests {
             is_main: false,
         };
         let all = [process(2, 1), process(3, 2), process(4, 3), process(5, 1)];
-        let spared = with_a_window(&all.iter().collect::<Vec<_>>(), HashSet::from([2, 99]));
+        let spared = with_a_window(&all, HashSet::from([2, 99]));
         assert_eq!(spared, HashSet::from([2, 3, 4, 99]));
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn a_helper_that_stays_is_ended_and_one_that_is_not_the_same_is_left_alone() {
         let mut child = std::process::Command::new("ping")
