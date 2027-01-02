@@ -105,7 +105,7 @@ Read: `docs/ideas/settings-and-theme.md`.
 
 Read: `docs/ideas/security-review.md`.
 
-- Checklist with the `vibe-security` skill; report `docs/security-review-1.3.md`; small fixes in the PR, issues
+- Checklist with the `vibe-security` skill; report [`security-review.md`](./security-review.md); small fixes in the PR, issues
   for the rest.
 - `SECURITY.md`, issue templates, `CONTRIBUTING.md`, code of conduct, Discussions; Dependabot and CodeQL.
 - "Report a problem" button (pre-filled issue with the anonymised diagnostics).
