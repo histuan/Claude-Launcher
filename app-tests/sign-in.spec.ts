@@ -6,7 +6,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { strings } from '../src/renderer/strings.js';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, clickNativeDialogButton, createIsolatedEnv, DEV_DATA_DIR_NAME,
+  assertNothingChangedOutside, captureOutsideSnapshots, clickNativeDialogButton, createIsolatedEnv, localDirName,
   isFakeClaudeMain, killFakeProcesses, launchTauriApp, listProcessesInDir, seedFakeCookies, sendMainWindowAction,
   waitForFakeProcessesGone, waitForNativeDialog, writeFakeClaudeConfig, type IsolatedEnv, type RunningApp,
 } from './launcher.js';
@@ -14,7 +14,7 @@ import {
 const CONTINUE_BUTTON = 7;
 
 function folders(env: IsolatedEnv) {
-  const launcherDir = path.join(env.localAppData, DEV_DATA_DIR_NAME);
+  const launcherDir = path.join(env.localAppData, localDirName());
   return {
     slot: path.join(env.localAppData, 'Claude-Data', 'claude_teste'),
     stash: path.join(launcherDir, 'main-profile', 'claude_teste'),

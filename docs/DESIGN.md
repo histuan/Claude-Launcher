@@ -1,5 +1,5 @@
 ---
-name: Multi-Account Launcher for Claude
+name: Multi-Account Launcher for AI
 description: A small dark Windows window that opens Claude in one profile per account.
 colors:
   ink-bg: "#262624"
@@ -97,7 +97,7 @@ components:
     width: "340px"
 ---
 
-# Design System: Multi-Account Launcher for Claude
+# Design System: Multi-Account Launcher for AI
 
 The source of truth is `src/renderer/styles.css`: every colour, font and size lives in the `:root` variables at its
 top. This file explains how to use them. When the two disagree, the CSS wins and this file gets fixed.

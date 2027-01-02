@@ -7,7 +7,11 @@ import path from 'node:path';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { strings } from '../src/renderer/strings.js';
 
-export const DEV_DATA_DIR_NAME = 'claude-launcher-tauri-dev';
+const DEBUG_DIR_NAME = 'claude-launcher-tauri-dev';
+/** A debug build has folders of its own; a release build uses the real ones (`store.rs`, `marker.rs`). */
+export const isDebugBuild = (): boolean => /[\\/]debug[\\/]/i.test(resolveAppExe());
+export const dataDirName = (): string => (isDebugBuild() ? DEBUG_DIR_NAME : 'claude-launcher');
+export const localDirName = (): string => (isDebugBuild() ? DEBUG_DIR_NAME : 'ClaudeLauncher');
 export const FAKE_CLAUDE_PACKAGE = 'Claude_9.9.9.0_x64__teste';
 export const FAKE_CLAUDE_FAMILY = 'Claude_teste';
 
@@ -145,13 +149,13 @@ function snapshotPath(target: string): PathStamp | null {
 export function captureOutsideSnapshots(): OutsideSnapshot {
   const watched: string[] = [process.cwd()];
   if (process.env.APPDATA) {
-    watched.push(path.join(process.env.APPDATA, DEV_DATA_DIR_NAME));
+    watched.push(path.join(process.env.APPDATA, DEBUG_DIR_NAME));
     watched.push(path.join(process.env.APPDATA, 'claude-launcher'));
     watched.push(path.join(process.env.APPDATA, 'claude-launcher', 'config.json'));
   }
   if (process.env.LOCALAPPDATA) {
     watched.push(path.join(process.env.LOCALAPPDATA, 'ClaudeLauncher'));
-    watched.push(path.join(process.env.LOCALAPPDATA, DEV_DATA_DIR_NAME));
+    watched.push(path.join(process.env.LOCALAPPDATA, DEBUG_DIR_NAME));
   }
   if (process.env.USERPROFILE) {
     watched.push(path.join(process.env.USERPROFILE, 'ClaudeProfiles'));
@@ -307,7 +311,7 @@ export function createIsolatedEnv(prefix = 'launcher-app-'): IsolatedEnv {
   copyFileSync(resolveFakeClaudeSourceExe(), fakeClaudeExe);
   copyFileSync(resolveFakeMcpSourceExe(), path.join(fakeAppDir, 'fake-mcp-server.exe'));
 
-  const dataDir = path.join(appdata, DEV_DATA_DIR_NAME);
+  const dataDir = path.join(appdata, dataDirName());
   return {
     root,
     appdata,

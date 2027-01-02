@@ -18,9 +18,13 @@ use crate::api::{Account, CardColor, MarkerAccount};
 use crate::claude::{same_path, win32_join};
 use crate::settings::Settings;
 
-/// Development data directory inside %APPDATA%.
-/// Step 10 of #83 switches this constant to "claude-launcher".
-pub const DATA_DIR_NAME: &str = "claude-launcher-tauri-dev";
+/// The launcher's folder in %APPDATA%, the same one 1.0.x uses. A debug build has its own: running one never touches the
+/// cards of the installed launcher.
+pub const DATA_DIR_NAME: &str = if cfg!(debug_assertions) {
+    "claude-launcher-tauri-dev"
+} else {
+    "claude-launcher"
+};
 
 pub const CONFIG_VERSION: u32 = 1;
 const ANTIGRAVITY_FIRST: &str = "antigravity-main";

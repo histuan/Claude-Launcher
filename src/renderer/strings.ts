@@ -11,7 +11,7 @@ import type { Settings, Theme } from '../core/settings.js';
 const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
 
 export const strings = {
-  appName: 'Multi-Account Launcher for Claude',
+  appName: 'Multi-Account Launcher for AI',
   /** First template in each slot is the classic line (weighted higher and used when varied greetings are off). */
   greetings: {
     lateNight: [
@@ -469,7 +469,7 @@ export const strings = {
     copied: 'Copied',
     failed: 'Could not copy',
     report: {
-      title: 'Multi-Account Launcher for Claude — diagnostics',
+      title: 'Multi-Account Launcher for AI — diagnostics',
       created: 'Created',
       launcher: 'Launcher',
       claude: 'Claude',

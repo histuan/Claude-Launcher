@@ -1,5 +1,5 @@
 name: Idea or feature request
-description: Suggest an improvement or new feature for Multi-Account Launcher for Claude
+description: Suggest an improvement or new feature for Multi-Account Launcher for AI
 labels: ["idea", "needs-triage"]
 body:
   - type: markdown

@@ -41,8 +41,9 @@ continuing after a restart. Closing the launcher in the middle waits until the m
 stays in memory, and leaves the clipboard on Done, on Cancel and when the launcher closes. Step 9 ported the self-update
 (`self_update.rs`, `updates.rs`) with signed releases, and made the installer remove 1.0.x and open the new version
 (`installer-hooks.nsh`); `.github/workflows/installer.yml` installs 1.0.5 and lets it update itself. No release key exists
-yet, so the Tauri build does not look for updates ([`DEVELOPMENT.md`](./DEVELOPMENT.md) → "Update files and the release key"). Until step 10, the Tauri build writes
-only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
+yet, so the Tauri build does not look for updates ([`DEVELOPMENT.md`](./DEVELOPMENT.md) → "Update files and the release key"). Step 10 made the Tauri build use the
+same folders as 1.0.x (`%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\ClaudeLauncher`) under the new name, and the release
+workflow publish it. Debug builds keep `claude-launcher-tauri-dev` in both places. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
@@ -209,7 +210,7 @@ Main account scenarios run only when `CI=true`.
 
 ### Tauri config, photos and real-app tests (step 3a of #83)
 
-Until step 10 of #83, the Tauri build stores its config and photos in `%APPDATA%\claude-launcher-tauri-dev` and never
+A debug build stores its config and photos in `%APPDATA%\claude-launcher-tauri-dev` and never
 touches `%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\Claude-Data`, `%LOCALAPPDATA%\ClaudeLauncher` or
 `%USERPROFILE%\ClaudeProfiles`. The automated app tests isolate `APPDATA`, `LOCALAPPDATA`, `USERPROFILE` and
 `WEBVIEW2_USER_DATA_FOLDER` inside fresh temporary folders for every case.

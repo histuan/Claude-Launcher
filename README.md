@@ -1,4 +1,4 @@
-# Multi-Account Launcher for Claude
+# Multi-Account Launcher for AI
 
 <p>
   <a href="https://github.com/histuan/Claude-Launcher/releases/latest/download/Claude-Launcher-Setup.exe"><img src="docs/badges/download.svg" alt="Download for Windows" height="38"></a>
@@ -49,7 +49,7 @@ The installer is not signed, so you get two warnings:
 2. **When you run it.** Windows SmartScreen warns you: choose **More info → Run anyway**.
 
 It installs for your user only and does not need administrator rights. After the install, look for
-**Multi-Account Launcher for Claude** in the Start menu; no desktop shortcut is created.
+**Multi-Account Launcher for AI** in the Start menu; no desktop shortcut is created.
 
 **Before your first sign-in from the launcher, back up your main Claude profile**: with Claude and Claude Code
 closed, copy the folder `%LOCALAPPDATA%\Claude-Data\claude_<id>` somewhere else. `<id>` is a fixed code from Claude's
@@ -71,8 +71,11 @@ and copy your backup back in with the original name.
 When a newer version is out, the launcher asks once per start. Nothing is forced:
 
 - **Later** keeps working as usual; an **Update to X** link next to the version (bottom-right) brings the question back.
-- **Install** downloads the update with a progress bar, then the launcher closes and installs it. For about 20
-  seconds no window shows; then the launcher opens again on the new version.
+- **Install** downloads the update with a progress bar, then the launcher closes, installs it and opens again by itself
+  after a few seconds.
+
+Versions 1.0.x were called **Multi-Account Launcher for Claude**. They update to this one the same way, and the accounts,
+photos and settings stay. A taskbar pin of the old one stops working: pin the launcher again.
 
 ## Adding an account
 
@@ -143,12 +146,13 @@ The uninstaller removes the program only. To remove everything:
 1. If a sign-in was interrupted, open the launcher once first so it restores your main profile.
 2. In the launcher, use **Remove** (card ⋯ menu) on each extra account. This deletes that account's folder under
    `%USERPROFILE%\ClaudeProfiles`. The Claude account itself is not deleted; only its sign-in on this PC is.
-3. Uninstall **Multi-Account Launcher for Claude** in Windows Settings → Apps.
+3. Uninstall **Multi-Account Launcher for AI** in Windows Settings → Apps.
 4. Delete what is left (paste each path into the File Explorer address bar):
    - `%APPDATA%\claude-launcher`: the launcher's settings, card details, photos and logs;
    - `%USERPROFILE%\ClaudeProfiles`: one folder per extra account that was not removed in step 2, each holding that
      account's signed-in session;
-   - `%LOCALAPPDATA%\ClaudeLauncher`, if it exists: a small marker file used during a sign-in.
+   - `%LOCALAPPDATA%\ClaudeLauncher`, if it exists: where your main profile waits during a sign-in. If it has a
+     `main-profile` folder, open the launcher first: it puts your profile back.
 
 Leave `%LOCALAPPDATA%\Claude-Data` alone: it belongs to Claude and holds your main profile.
 
@@ -170,8 +174,7 @@ the only committer, reviewer and approver. Releases are built only by GitHub Act
 
 ## Credits
 
-- Built on [Electron](https://www.electronjs.org/), packaged with [electron-builder](https://www.electron.build/),
-  updated with `electron-updater`.
+- Built on [Tauri](https://tauri.app/), which also packages and updates it.
 - Fonts: [Source Serif 4](https://github.com/adobe-fonts/source-serif) and [Inter](https://rsms.me/inter/), via
   [Fontsource](https://fontsource.org/), under the SIL Open Font License.
 - Built with [Claude Code](https://claude.com/claude-code). How it is developed and reviewed, and how to install a
