@@ -170,6 +170,7 @@ test.describe('Card color and order', () => {
     await page.mouse.move(from.x + 40, from.y + 100);
     await page.mouse.down();
     await page.mouse.move(over.x + 20, over.y + 100, { steps: 8 });
+    await page.mouse.move(over.x + 21, over.y + 100); // the moves before the drag really starts are lost
     await expect.poll(() => names(page)).not.toEqual(before);
     await page.mouse.move(over.x, 560, { steps: 4 });
     await page.mouse.up();

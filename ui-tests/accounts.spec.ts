@@ -69,6 +69,10 @@ test.describe('Accounts and main screen', () => {
     await page.locator('#menu button').nth(4).hover();
     await expectShot(page, '05-menu-hover');
 
+    await page.keyboard.press('End');
+    await expect(page.locator('#menu [role=menuitem]').last()).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(page.locator('#menu [role=menuitem]').first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     expect(await activeElementSummary(page)).toBe('BUTTON | Edit details');

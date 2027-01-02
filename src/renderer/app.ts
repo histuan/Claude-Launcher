@@ -559,6 +559,8 @@ menu.addEventListener('keydown', (e) => {
   const sideways = document.activeElement?.closest('.colors') != null;
   if (e.key === 'ArrowDown' || (sideways && e.key === 'ArrowRight')) items[(index + 1) % items.length]?.focus();
   if (e.key === 'ArrowUp' || (sideways && e.key === 'ArrowLeft')) items[(index - 1 + items.length) % items.length]?.focus();
+  if (e.key === 'Home') items[0]?.focus();
+  if (e.key === 'End') items.at(-1)?.focus();
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {
