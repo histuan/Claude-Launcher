@@ -61,7 +61,7 @@ again in the Tauri code:
 | # | Finding | Now |
 |---|---|---|
 | 1 | `install-latest.ps1` installed a build from any fork | Fixed: only a PR from this repository |
-| 2 | A token that can write was on disk while the dependencies ran | Fixed: only the release job can write, and only its last step gets the token |
+| 2 | A token that can write was on disk while the dependencies ran | Fixed: only the release job can write to the repository, and only its last step gets the token |
 | 3 | An update was trusted because of where it came from | Fixed by the signature. Still open: a rule on `main` and on the `v*` tags, in the settings of the repository |
 | 4 | System tools called by their bare name | Fixed: PowerShell by its full path, and no `taskkill` |
 | 5 | The recovery trusted the paths in its own file | Fixed: every path is checked against the folders it may be in (`sign_in/marker.rs`) |
