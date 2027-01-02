@@ -1015,6 +1015,19 @@ test('(1.0.6) the drive of the main profile goes away while Claude closes: nothi
   assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
 });
 
+test('(1.0.6) a loose file with the main profile\'s name, or a place that cannot be checked: Claude is not even closed', async (t) => {
+  for (const problem of ['file', 'unreachable']) {
+    const w = await world(t);
+    await mkdir(path.dirname(w.stash), { recursive: true });
+    if (problem === 'file') await writeFile(w.stash, 'a file');
+    else await disconnect(path.dirname(w.stash));
+    assert.equal(await new SignInFlow(w.deps).start(w.slot, w.account), 'folder', problem);
+    assert.equal(existsSync(w.markerFile), false, problem);
+    assert.deepEqual(w.pids, [11], problem);
+    assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN', problem);
+  }
+});
+
 test('(1.0.6) a file where the main profile would wait: the 1.0.5 place is used', async (t) => {
   const w = await world(t);
   await mkdir(path.dirname(w.markerFile), { recursive: true });

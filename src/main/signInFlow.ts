@@ -157,12 +157,19 @@ export class SignInFlow {
     }
     if (defaultSlot(slot) !== slot) throw new Error(`Refusing a slot that is not a Claude profile folder: ${slot}`);
     const t0 = this.now();
-    if (this.marker || (await exists(this.deps.markerFile)) || (await exists(slot + STASH_SUFFIX))
-      || (await this.leftAside()).length > 0) return 'pending';
-    // Disk first: do not close the person's Claude for nothing.
-    if ((await this.deps.freeBytes(path.parse(slot).root)) < (this.deps.minFreeBytes ?? 500 * 1024 ** 2)) return 'disk';
-
-    const stash = await this.stashFor(slot);
+    // All of this first: do not close the person's Claude for nothing.
+    let stash: string;
+    try {
+      if (this.marker || (await exists(this.deps.markerFile)) || (await exists(slot + STASH_SUFFIX))
+        || (await this.leftAside()).length > 0) return 'pending';
+      if ((await this.deps.freeBytes(path.parse(slot).root)) < (this.deps.minFreeBytes ?? 500 * 1024 ** 2)) return 'disk';
+      stash = await this.stashFor(slot);
+      // Even a loose file, which leftAside skips: after a crash the restore would put it back over the main profile.
+      if (await exists(stash)) return 'folder';
+    } catch (err) {
+      console.warn(`Could not check the folders of the sign-in: ${(err as Error).message}`);
+      return 'folder';
+    }
 
     this.step('closing');
     const found = this.deps.listDefaultWindows

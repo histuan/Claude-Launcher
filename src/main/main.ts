@@ -501,7 +501,7 @@ async function reportLeftAside(): Promise<void> {
     const saved = store.current.defaultProfile; // tells the place of an old MSIX profile, whose folder is just "Claude"
     dialog.showErrorBox(strings.recovery.noRecord.title,
       strings.recovery.noRecord.body(left.map(({ folder, place }) => ({
-        folder, place: place ?? (saved && path.basename(saved) === path.basename(folder) ? saved : null),
+        folder, place: place ?? (saved && path.basename(saved).toLowerCase() === path.basename(folder).toLowerCase() ? saved : null),
       })), existsSync(markerFile) ? markerFile : null));
   } catch (err) {
     logTiming(`startup: could not look for a main profile set aside: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
