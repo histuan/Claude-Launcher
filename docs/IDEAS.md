@@ -68,7 +68,7 @@ Verdict: ✅ worth it · ⚠️ worth it with the change noted · 💤 fine but 
 - 💤 Seasonal themes (holidays), local stats ("opened 120 times"), sounds
 
 ### First-run tour
-- ✅ **First-run tour**: on a fresh install, "First time here?" Show me / Not now; spotlight + coach-mark tour over every part of the app; restartable from Settings → Help — 1.5 — `ideas/onboarding.md`
+- ✅ **First-run tour**: on a fresh install, "First time here?" Show me around / Not now; spotlight + coach-mark tour over every part of the app; restartable from Settings → Help — 1.5 — `ideas/onboarding.md`
 
 ### Settings and themes
 - ✅ **Settings page** — 1.2 — `ideas/settings-and-theme.md`

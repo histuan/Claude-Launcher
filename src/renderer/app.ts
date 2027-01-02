@@ -308,13 +308,16 @@ let opening: Promise<ActionResult> | null = null;
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
-  const mine = api.openAccount(account.id, at);
+  await openNow(account.id, at).finally(() => { button.disabled = false; });
+}
+
+async function openNow(id: string, at?: OpenAt): Promise<void> {
+  const mine = api.openAccount(id, at);
   opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
     await showResult(await mine); // on success the launcher closes by itself
   } finally {
     if (opening === mine) opening = null;
-    button.disabled = false;
   }
 }
 
@@ -1298,7 +1301,7 @@ async function signInFinished(status: SignInStatus): Promise<void> {
   if (status.phase === 'done') {
     // The main Claude was already put back (and reopened if it was open); now open the new account so the person
     // lands in it. The launcher closes once its window is visible.
-    await showResult(await api.openAccount(status.account.id));
+    await openNow(status.account.id);
   } else if (status.phase === 'failed') {
     await ask({
       title: strings.signIn.failed.title, body: strings.signIn.failed.body(status.stashPath), confirm: strings.ok, cancel: false,
@@ -1349,7 +1352,9 @@ async function openRequested(): Promise<void> {
       if (!request) continue;
       askedAgain = true;
       // Something is being asked or done here: the launcher came to the front and that goes first.
-      if (!document.querySelector('dialog[open]')) await openRequest(request);
+      if (document.querySelector('dialog[open]:not(#tour)')) continue;
+      tour.stop(); // it only shows
+      await openRequest(request);
     }
   } finally {
     serving = false;
@@ -1521,6 +1526,8 @@ byId('tour-refuse').addEventListener('click', () => {
   toast(strings.tour.later);
 });
 const tour = new Tour(byId<HTMLDialogElement>('tour'), () => closeMenu(), (finished) => { if (!finished) toast(strings.tour.later); });
+const aroundTour = new ResizeObserver(() => tour.refresh()); // the name or the update link may come late
+for (const part of document.querySelectorAll('.greeting, .corner')) aroundTour.observe(part);
 
 /** Offered until it is taken or refused, then never again. Not when it cannot be saved either: only until it closes. */
 function tourAnswered(): void {

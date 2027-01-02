@@ -129,6 +129,15 @@ fn percent(received: u64, total: Option<u64>) -> u8 {
         .map_or(0, |t| (received.saturating_mul(100) / t).min(100) as u8)
 }
 
+impl LiveUpdates {
+    /// A sign-in or the memory assistant is in progress, or an old sign-in still has something to put back.
+    fn unsettled(&self) -> bool {
+        self.busy()
+            || sign_in::marker::Paths::from_env()
+                .is_none_or(|paths| sign_in::blocks_update(&paths, false))
+    }
+}
+
 impl UpdateSystem for LiveUpdates {
     fn check(&self) -> Result<Option<String>, Failed> {
         let app = self.app.clone();
@@ -178,6 +187,11 @@ impl UpdateSystem for LiveUpdates {
     }
 
     fn install(&self) {
+        // Until the launcher ends: a folder being deleted would stay half there. What began before this is seen here.
+        let accounts = self.app.state::<AccountsState>();
+        let Some(_held) = accounts.hold_actions().filter(|_| !self.unsettled()) else {
+            return;
+        };
         let found = self.found.lock().unwrap_or_else(|e| e.into_inner());
         let installer =
             std::mem::take(&mut *self.installer.lock().unwrap_or_else(|e| e.into_inner()));
@@ -198,11 +212,7 @@ impl UpdateSystem for LiveUpdates {
     }
 
     fn install_blocked(&self) -> bool {
-        self.busy()
-            // Installing ends the launcher, and a folder being deleted would stay half there.
-            || self.app.state::<AccountsState>().is_action_busy()
-            || sign_in::marker::Paths::from_env()
-                .is_none_or(|paths| sign_in::blocks_update(&paths, false))
+        self.app.state::<AccountsState>().is_action_busy() || self.unsettled()
     }
 
     fn wait(&self) {

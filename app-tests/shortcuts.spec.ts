@@ -66,6 +66,40 @@ test.describe('Tauri app: shortcuts', () => {
     }
   });
 
+  test('after an account that could not open, a shortcut still opens its own and the launcher closes', async () => {
+    const outside = captureOutsideSnapshots();
+    const env = createIsolatedEnv('app-open-');
+    mkdirSync(env.dataDir, { recursive: true });
+    mkdirSync(env.profilesDir, { recursive: true });
+    const blocked = path.join(env.profilesDir, 'blocked');
+    writeFileSync(blocked, 'a file where the folder should be');
+    writeFileSync(env.configFile, JSON.stringify({
+      version: 1,
+      lastSeenVersion: '99.0.0',
+      claudeApp: { exe: env.fakeClaudeExe, family: FAKE_CLAUDE_FAMILY },
+      accounts: [
+        { id: 'main', label: null, profileDir: null },
+        { id: 'blocked', label: 'Blocked', profileDir: blocked },
+        { id: 'work', label: 'Work', profileDir: path.join(env.profilesDir, 'work') },
+      ],
+    }));
+    const app = await launchTauriApp(env);
+    try {
+      await app.page.locator('.card .card-open').nth(1).click();
+      await expect(app.page.locator('#dialog')).toBeVisible();
+      await app.page.keyboard.press('Enter');
+      await spawnSecondInstance(env, ['--open', 'work']);
+      await expect.poll(() => listProcessesInDir(env.root).filter(isFakeClaudeMain).length).toBe(1);
+      await expect.poll(() => app.isAlive(), { timeout: 20_000 }).toBe(false);
+    } finally {
+      await app.close();
+      killFakeProcesses(env.root);
+      await waitForFakeProcessesGone(env.root);
+      assertNothingChangedOutside(outside, env);
+      env.cleanup();
+    }
+  });
+
   test('--open waits for a startup message, and a launcher started meanwhile gets one window', async () => {
     const outside = captureOutsideSnapshots();
     const env = createIsolatedEnv('app-open-');

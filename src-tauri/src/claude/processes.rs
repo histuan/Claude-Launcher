@@ -164,8 +164,8 @@ fn is_chromium_child(args: &[String]) -> bool {
 }
 
 /// A process that is not an open account: a Chromium child or, in Antigravity, its own exe running a script for an
-/// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account. A folder
-/// is a project the person opened with it.
+/// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account. Any other
+/// path is a project or a file the person opened with it.
 fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
     is_chromium_child(args)
         || (is_other_app(known_exe)
@@ -173,7 +173,13 @@ fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
             && args
                 .iter()
                 .skip(1)
-                .any(|a| !a.starts_with('-') && !a.contains("://") && !Path::new(a).is_dir()))
+                .find(|a| !a.starts_with('-'))
+                .and_then(|a| Path::new(a).extension())
+                .is_some_and(|e| {
+                    ["js", "cjs", "mjs"]
+                        .iter()
+                        .any(|js| e.eq_ignore_ascii_case(js))
+                }))
 }
 
 fn extract_profile_dir(args: &[String]) -> Option<String> {
@@ -508,6 +514,18 @@ fn helpers_in(plan: ClosePlan, known_exe: Option<&str>) -> Vec<SelectedProcess> 
         }
     }
     helpers
+}
+
+/// The processes with a window and what they started: a browser shows one window and keeps its tabs in other processes.
+#[cfg(any(target_os = "windows", test))]
+fn with_a_window(helpers: &[&SelectedProcess], mut windowed: HashSet<u32>) -> HashSet<u32> {
+    // A parent always comes before its children here.
+    for helper in helpers {
+        if windowed.contains(&helper.parent_pid) {
+            windowed.insert(helper.pid);
+        }
+    }
+    windowed
 }
 
 /// Verifies that an opened process handle still matches the selected target in every detail
@@ -1332,11 +1350,11 @@ mod win {
         grace: Duration,
     ) -> usize {
         let self_pid = std::process::id();
-        let (pids, handles): (Vec<u32>, Vec<OwnedHandle>) = helpers
+        let (helpers, handles): (Vec<&SelectedProcess>, Vec<OwnedHandle>) = helpers
             .iter()
             .filter_map(|helper| {
                 match open_and_verify_for_terminate(helper, profile_dir, known_exe, self_pid) {
-                    OpenTerminateOutcome::Verified(handle) => Some((helper.pid, handle)),
+                    OpenTerminateOutcome::Verified(handle) => Some((helper, handle)),
                     _ => None,
                 }
             })
@@ -1345,18 +1363,21 @@ mod win {
             return 0;
         }
         // A browser that Claude had just started may have its window only now.
-        let windowed = pids_with_visible_window();
-        let mut ended = 0;
-        for (pid, handle) in pids.iter().zip(&handles) {
-            if is_process_exited(handle.0) || windowed.contains(pid) {
-                continue;
-            }
-            if unsafe { TerminateProcess(handle.0, 1) } != 0 {
-                ended += 1;
-            }
+        let spared = super::with_a_window(&helpers, pids_with_visible_window());
+        let ended: Vec<OwnedHandle> = helpers
+            .iter()
+            .zip(handles)
+            .filter(|(helper, handle)| {
+                !spared.contains(&helper.pid)
+                    && !is_process_exited(handle.0)
+                    && unsafe { TerminateProcess(handle.0, 1) } != 0
+            })
+            .map(|(_, handle)| handle)
+            .collect();
+        if !ended.is_empty() {
+            let _ = wait_for_handles(&ended, Instant::now() + Duration::from_secs(1));
         }
-        let _ = wait_for_handles(&handles, Instant::now() + Duration::from_secs(1));
-        ended
+        ended.len()
     }
 
     /// Single verified force-end pass for `profile_dir`, restricting targets to `only_main_pids`
@@ -1918,7 +1939,8 @@ mod tests {
     #[test]
     fn claude_and_antigravity_never_see_each_other() {
         let lab_cmd = format!("\"{ANTIGRAVITY}\" --user-data-dir=\"{LAB}\"");
-        let with_folder = format!("\"{ANTIGRAVITY}\" \"{}\"", env!("CARGO_MANIFEST_DIR"));
+        let with_folder = format!("\"{ANTIGRAVITY}\" \"my project\"");
+        let with_file = format!("\"{ANTIGRAVITY}\" --reuse-window notes.md");
         let processes = [
             raw(1, Some(APP), Some(APP), None),
             raw(2, Some(ANTIGRAVITY), Some(ANTIGRAVITY), None),
@@ -1938,8 +1960,9 @@ mod tests {
                 Some(&format!("\"{ANTIGRAVITY}\" antigravity://open")),
                 None,
             ),
-            // Opened with a project folder: an account, not a helper.
+            // Opened with a project or a file: an account, not a helper.
             raw(6, Some(ANTIGRAVITY), Some(&with_folder), None),
+            raw(7, Some(ANTIGRAVITY), Some(&with_file), None),
         ];
         let pids = |known: &str| -> Vec<(u32, Option<String>)> {
             classify_claude_processes(&processes, Some(known))
@@ -1951,7 +1974,13 @@ mod tests {
         assert_eq!(pids(APP), [(1, None)]);
         assert_eq!(
             pids(ANTIGRAVITY),
-            [(2, None), (3, Some(LAB.to_string())), (5, None), (6, None)]
+            [
+                (2, None),
+                (3, Some(LAB.to_string())),
+                (5, None),
+                (6, None),
+                (7, None)
+            ]
         );
     }
 
@@ -2846,6 +2875,22 @@ mod tests {
     }
 
     #[cfg(target_os = "windows")]
+    #[test]
+    fn a_browser_that_got_its_window_keeps_its_tabs() {
+        let process = |pid, parent_pid| SelectedProcess {
+            pid,
+            parent_pid,
+            created_at: 1,
+            image_name: "browser.exe".to_string(),
+            exe: None,
+            command_line: None,
+            is_main: false,
+        };
+        let all = [process(2, 1), process(3, 2), process(4, 3), process(5, 1)];
+        let spared = with_a_window(&all.iter().collect::<Vec<_>>(), HashSet::from([2, 99]));
+        assert_eq!(spared, HashSet::from([2, 3, 4, 99]));
+    }
+
     #[test]
     fn a_helper_that_stays_is_ended_and_one_that_is_not_the_same_is_left_alone() {
         let mut child = std::process::Command::new("ping")

@@ -9,10 +9,18 @@ Var HadDesktopShortcut
   !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !macroend
 
-; $R0 = the folder of 1.0.x, or "". Its uninstaller deletes the whole folder, so it has to look like one.
+; $R0 = the folder of 1.0.x, or "". Its uninstaller deletes the whole folder, so it has to look like one, and the new
+; version cannot be in it.
 !macro FIND_OLD
   ReadRegStr $R0 HKCU "${OLD_KEY}" "InstallLocation"
-  ${If} $R0 == $INSTDIR
+  StrCpy $R1 $R0 1 -1
+  ${If} $R1 == "\"
+    StrCpy $R0 $R0 -1
+  ${EndIf}
+  StrLen $R1 "$R0\"
+  StrCpy $R1 "$INSTDIR\" $R1
+  ${If} $R0 == ""
+  ${OrIf} $R1 == "$R0\"
   ${OrIfNot} ${FileExists} "$R0\${OLD_NAME}.exe"
   ${OrIfNot} ${FileExists} "$R0\resources\app.asar"
   ${OrIfNot} ${FileExists} "$R0\Uninstall ${OLD_NAME}.exe"
