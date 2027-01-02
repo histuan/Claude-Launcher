@@ -16,7 +16,7 @@ use crate::store;
 const LOCAL_DIR_NAME: &str = "claude-launcher-tauri-dev";
 
 /// 1: 1.0.x (`<slot>.launcher-stash`, or `<launcher>\main-profile\<name>` since 1.0.6). 2: `Paths::stash_for`.
-const VERSION: u32 = 2;
+pub const VERSION: u32 = 2;
 
 /// Every folder a sign-in works with comes from here.
 #[derive(Debug, Clone)]

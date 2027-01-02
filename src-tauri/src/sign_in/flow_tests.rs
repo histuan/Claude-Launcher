@@ -15,7 +15,8 @@ use super::{
     blocks_update, can_continue, ensure_poller_with, moved_by_1_0_x, on_window_ready_with,
     recover_at_startup_with, recover_pending, refuses, refuses_now, refuses_with_live,
     resume_continued_with, run_start_sign_in_with, set_aside_folders, sign_in_enabled, Action,
-    LiveSignInSlot, RecoveryChoice, StartupOutcome, ACTIVE_LIVE_SIGN_IN, SIGN_IN_ENABLED,
+    LiveSignInSlot, RecoveryChoice, StartupOutcome, WindowGate, ACTIVE_LIVE_SIGN_IN,
+    SIGN_IN_ENABLED,
 };
 use crate::accounts::{
     execute_close_account, execute_open_account, execute_remove_account, AccountsState, OpenOutcome,
@@ -31,7 +32,7 @@ static FLOW_SEQ: AtomicU64 = AtomicU64::new(0);
 
 type OpenAgainFn = Arc<dyn Fn() + Send + Sync>;
 type IsStaleFn = Arc<dyn Fn() -> bool + Send + Sync>;
-type SleepHook = Box<dyn Fn(Duration, Duration) + Send + Sync>;
+type SleepHook = Arc<dyn Fn(Duration, Duration) + Send + Sync>;
 type FocusHook = Arc<dyn Fn(OpenAgainFn, IsStaleFn) + Send + Sync>;
 type LaunchHook = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
 type KillHook = Box<dyn Fn(Option<&[u32]>) -> Result<(), String> + Send + Sync>;
@@ -479,11 +480,10 @@ impl FlowSystem for FakeSys {
             let mut g = self.state.lock().unwrap();
             g.sleeps.push(dur);
             g.clock += dur;
-            (g.clock, g.sleep_hook.take())
+            (g.clock, g.sleep_hook.clone())
         };
         if let Some(h) = hook {
             h(dur, now);
-            self.state.lock().unwrap().sleep_hook = Some(h);
         }
     }
 
@@ -817,7 +817,7 @@ fn confirm_finishes_mid_countdown_when_session_is_saved() {
     {
         let mut g = flow.sys.state.lock().unwrap();
         g.clock = Duration::ZERO;
-        g.sleep_hook = Some(Box::new(move |_dur, now| {
+        g.sleep_hook = Some(Arc::new(move |_dur, now| {
             if now == Duration::from_secs(4) {
                 fs::write(&cookie, "claude.ai sessionKey").unwrap();
             }
@@ -844,7 +844,7 @@ fn confirm_cancelled_during_countdown_cancels_without_emitting_not_found() {
     {
         let mut g = flow.sys.state.lock().unwrap();
         g.clock = Duration::ZERO;
-        g.sleep_hook = Some(Box::new(move |_dur, now| {
+        g.sleep_hook = Some(Arc::new(move |_dur, now| {
             if now == Duration::from_secs(2) && !cancelled_flag.swap(true, Ordering::SeqCst) {
                 cancel_flow.cancel();
             }
@@ -961,7 +961,7 @@ fn confirm_never_shows_countdown_again_once_automatic_detection_starts_finishing
     // When confirm sleeps once, automatic detection triggers and finishes.
     let f_poll = Arc::clone(&flow);
     let fired = Arc::new(AtomicBool::new(false));
-    flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+    flow.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
         if dur == Duration::from_millis(500) && !fired.swap(true, Ordering::SeqCst) {
             fs::write(f_poll.sys.cookie_file(), "claude.ai sessionKey").unwrap();
             f_poll.sys.write_keys();
@@ -1404,7 +1404,7 @@ fn finish_with_commit(
     {
         let mut g = flow.sys.state.lock().unwrap();
         g.sleeps.clear();
-        g.sleep_hook = Some(Box::new(move |dur, _| {
+        g.sleep_hook = Some(Arc::new(move |dur, _| {
             if dur == Duration::from_millis(500) {
                 let n = polls.fetch_add(1, Ordering::SeqCst) + 1;
                 if commit_at == Some(n as usize) {
@@ -1563,7 +1563,7 @@ fn detection_handles_both_3x_and_4x_key_layouts_and_ignores_missing_keys() {
             assert_eq!(flow.sys.last_status(), Some(SignInStatus::Waiting));
 
             let cookie = flow.sys.cookie_file();
-            flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+            flow.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
                 if dur == Duration::from_millis(500) {
                     fs::write(&cookie, "claude.ai sessionKey committed").unwrap();
                 }
@@ -1768,7 +1768,7 @@ fn f15_t17_and_t11_sign_in_again_without_session_keeps_card_and_wait_longer_wait
 
     // Once a real sign-in cookie IS written after the reopen, Wait longer finishes cleanly.
     let cookie = flow.sys.cookie_file();
-    flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+    flow.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
         if dur == Duration::from_millis(500) {
             fs::write(&cookie, "claude.ai sessionKey after reopen").unwrap();
         }
@@ -2309,9 +2309,10 @@ fn continue_is_refused_without_a_proven_real_stash_and_falls_back_to_restore() {
     assert!(!no_stash.sys.card.exists());
 }
 
-// Lesson 5: 1.0.5 (.launcher-stash) and 1.0.6 (main-profile) version-1 markers recover with Restore, Continue and Adopted.
+// Lesson 5: 1.0.5 (.launcher-stash) and 1.0.6 (main-profile) version-1 markers recover with Restore and Adopted.
+// Continue is refused and restores: a version-1 marker cannot hold `moving`, so a crash there could not be undone.
 #[test]
-fn lesson_5_version_1_markers_from_1_0_5_and_1_0_6_recover_restore_continue_and_adopted() {
+fn lesson_5_version_1_markers_from_1_0_5_and_1_0_6_restore_or_adopt_but_never_continue() {
     for place in ["1.0.5", "1.0.6"] {
         for how in ["restore", "continue", "adopted"] {
             let flow = make_flow(
@@ -2351,16 +2352,15 @@ fn lesson_5_version_1_markers_from_1_0_5_and_1_0_6_recover_restore_continue_and_
             let MarkerRead::Valid(read_back) = marker::read(&flow.sys.paths) else {
                 panic!("v1 marker ({place}, {how}) must be valid");
             };
+            assert!(!can_continue(&read_back), "{place} {how}");
             let choice = if how == "continue" {
                 RecoveryChoice::Continue
             } else {
                 RecoveryChoice::Restore
             };
             flow.recover(read_back, choice);
-            if how == "continue" {
-                sign_in_in_claude(&flow, true);
-            }
-            let expected_done = how != "restore";
+            assert!(!flow.is_active(), "{place} {how}");
+            let expected_done = how == "adopted";
             assert_eq!(
                 matches!(flow.sys.last_status(), Some(SignInStatus::Done { .. })),
                 expected_done,
@@ -2801,7 +2801,7 @@ fn f15_t6_window_close_after_finish_hits_not_saved_still_cancels_and_restores_ma
     let in_w = Arc::clone(&in_wait);
     let rel_w = Arc::clone(&release_wait);
     let paused = Arc::new(AtomicBool::new(false));
-    flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+    flow.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
         if dur == Duration::from_millis(500) && !paused.swap(true, Ordering::SeqCst) {
             {
                 let (m, cv) = &*in_w;
@@ -3265,7 +3265,8 @@ fn alto_2_guards_release_before_not_found_not_saved_and_final_statuses() {
     );
     flow3.sys.blank_claude();
     fs::write(flow3.sys.cookie_file(), "claude.ai otherCookie").unwrap();
-    flow3.sys.write_keys();
+    flow3.confirm();
+    assert_eq!(flow3.sys.last_status(), Some(SignInStatus::NotFound));
 
     let triggered3 = Arc::new(AtomicBool::new(false));
     let trig3_c = Arc::clone(&triggered3);
@@ -3275,8 +3276,10 @@ fn alto_2_guards_release_before_not_found_not_saved_and_final_statuses() {
             f3_cb.cancel();
         }
     }));
-    flow3.poll();
+    // Cookies were written since the window opened, so this closes Claude, finds no session and opens it again.
+    flow3.finish_by_hand();
     assert!(triggered3.load(Ordering::SeqCst));
+    assert_went_through_sign_in_again_reopen(&flow3);
     assert_eq!(
         flow3.sys.last_status(),
         Some(SignInStatus::Cancelled),
@@ -3316,6 +3319,19 @@ fn alto_2_guards_release_before_not_found_not_saved_and_final_statuses() {
     );
     flow4.sys.state.lock().unwrap().status_hook = None;
     flow4.cancel();
+}
+
+/// The branch that closes the sign-in Claude, finds no session in it and opens it again (not the 45 s cap).
+fn assert_went_through_sign_in_again_reopen(flow: &SignInFlow<FakeSys>) {
+    assert!(
+        flow.sys
+            .logs()
+            .iter()
+            .any(|l| l.contains("the new profile is not signed in")),
+        "{:?}",
+        flow.sys.logs()
+    );
+    assert!(flow.sys.launches() >= 2, "sign-in Claude opened again");
 }
 
 #[test]
@@ -3372,7 +3388,7 @@ fn alto_3_confirm_stops_on_not_saved_without_killing_reopened_claude() {
         Ok(())
     );
     flow.sys.blank_claude();
-    fs::write(flow.sys.cookie_file(), "claude.ai otherCookie").unwrap();
+    fs::write(flow.sys.cookie_file(), "startup").unwrap();
 
     // Pause confirm() in its sleep loop (before any account key exists).
     let in_confirm_sleep = Arc::new(Barrier::new(2));
@@ -3380,10 +3396,15 @@ fn alto_3_confirm_stops_on_not_saved_without_killing_reopened_claude() {
     let b_in = Arc::clone(&in_confirm_sleep);
     let b_rel = Arc::clone(&rel_confirm_sleep);
     let paused = Arc::new(AtomicBool::new(false));
-    flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+    let cookie = flow.sys.cookie_file();
+    flow.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
         if dur == Duration::from_millis(50) && !paused.swap(true, Ordering::SeqCst) {
             b_in.wait();
             b_rel.wait();
+        }
+        // Claude writes its cookies while finish_session waits for them, but there is no session in them.
+        if dur == Duration::from_millis(500) {
+            fs::write(&cookie, "claude.ai otherCookie").unwrap();
         }
     }));
 
@@ -3396,6 +3417,7 @@ fn alto_3_confirm_stops_on_not_saved_without_killing_reopened_claude() {
     flow.sys.write_keys();
     flow.poll();
     assert_eq!(flow.sys.last_status(), Some(SignInStatus::NotSaved));
+    assert_went_through_sign_in_again_reopen(&flow);
     let kills_before_resume = flow
         .sys
         .calls()
@@ -3460,17 +3482,21 @@ fn alto_3_confirm_stops_on_not_saved_without_killing_reopened_claude() {
         Ok(())
     );
     flow_nk.sys.blank_claude();
-    fs::write(flow_nk.sys.cookie_file(), "claude.ai otherCookie").unwrap();
+    fs::write(flow_nk.sys.cookie_file(), "startup").unwrap();
 
     let in_s = Arc::new(Barrier::new(2));
     let rel_s = Arc::new(Barrier::new(2));
     let b_in2 = Arc::clone(&in_s);
     let b_rel2 = Arc::clone(&rel_s);
     let paused2 = Arc::new(AtomicBool::new(false));
-    flow_nk.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+    let cookie_nk = flow_nk.sys.cookie_file();
+    flow_nk.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
         if dur == Duration::from_millis(50) && !paused2.swap(true, Ordering::SeqCst) {
             b_in2.wait();
             b_rel2.wait();
+        }
+        if dur == Duration::from_millis(500) {
+            fs::write(&cookie_nk, "claude.ai otherCookie").unwrap();
         }
     }));
     let f_c2 = Arc::clone(&flow_nk);
@@ -3480,6 +3506,7 @@ fn alto_3_confirm_stops_on_not_saved_without_killing_reopened_claude() {
     flow_nk.sys.write_keys();
     flow_nk.poll();
     assert_eq!(flow_nk.sys.last_status(), Some(SignInStatus::NotSaved));
+    assert_went_through_sign_in_again_reopen(&flow_nk);
     // Remove config.json so confirm() takes the countdown/NotFound branch if it ignores g.not_saved.
     let _ = fs::remove_file(flow_nk.sys.config_file());
     let phases_before = flow_nk.sys.phases().len();
@@ -3512,7 +3539,7 @@ fn alto_3_confirm_never_emits_checking_or_not_found_after_saving_or_cancelled() 
     let b_in = Arc::clone(&in_sleep);
     let b_rel = Arc::clone(&rel_sleep);
     let paused = Arc::new(AtomicBool::new(false));
-    flow.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+    flow.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
         if dur == Duration::from_millis(50) && !paused.swap(true, Ordering::SeqCst) {
             b_in.wait();
             b_rel.wait();
@@ -3557,7 +3584,7 @@ fn alto_3_confirm_never_emits_checking_or_not_found_after_saving_or_cancelled() 
     let b_in2 = Arc::clone(&in_sleep2);
     let b_rel2 = Arc::clone(&rel_sleep2);
     let paused2 = Arc::new(AtomicBool::new(false));
-    flow2.sys.state.lock().unwrap().sleep_hook = Some(Box::new(move |dur, _| {
+    flow2.sys.state.lock().unwrap().sleep_hook = Some(Arc::new(move |dur, _| {
         if dur == Duration::from_millis(50) && !paused2.swap(true, Ordering::SeqCst) {
             b_in2.wait();
             b_rel2.wait();
@@ -3639,10 +3666,10 @@ fn alto_4_startup_continue_waits_for_window_ready_before_polling_and_emitting() 
     fs::write(flow1.sys.cookie_file(), "claude.ai sessionKey ready").unwrap();
     flow1.sys.write_keys();
 
-    let window_ready = Arc::new(AtomicBool::new(false));
+    let window_gate = Arc::new(WindowGate::default());
     let emitted_after_ready: Arc<Mutex<Vec<SignInStatus>>> = Arc::new(Mutex::new(Vec::new()));
     let emitted_c = Arc::clone(&emitted_after_ready);
-    let wr_c = Arc::clone(&window_ready);
+    let gate_c = Arc::clone(&window_gate);
     let emitted_cv = Arc::new(Condvar::new());
     let emitted_cv_c = Arc::clone(&emitted_cv);
 
@@ -3659,11 +3686,11 @@ fn alto_4_startup_continue_waits_for_window_ready_before_polling_and_emitting() 
         state: Arc::new(Mutex::new(FakeState {
             pids: vec![22],
             status_hook: Some(Arc::new(move |status| {
-                // Mirrors LiveFlowSystem::on_status gating on window_ready.
-                if wr_c.load(Ordering::SeqCst) {
-                    emitted_c.lock().unwrap().push(status.clone());
+                // Mirrors LiveFlowSystem::on_status.
+                gate_c.deliver(status.clone(), |s| {
+                    emitted_c.lock().unwrap().push(s.clone());
                     emitted_cv_c.notify_all();
-                }
+                });
             })),
             ..FakeState::default()
         })),
@@ -3677,7 +3704,7 @@ fn alto_4_startup_continue_waits_for_window_ready_before_polling_and_emitting() 
     let ps1 = Arc::clone(&poller_spawns);
     let pr1 = Arc::clone(&poller_running);
     let f2_a = Arc::clone(&flow2);
-    let notice = resume_continued_with(&flow2, &live_slot, &window_ready, marker, move || {
+    let notice = resume_continued_with(&flow2, &live_slot, &window_gate, marker, move || {
         ps1.fetch_add(1, Ordering::SeqCst);
         ensure_poller_with(&f2_a, &pr1, Duration::from_millis(10), |task| {
             std::thread::spawn(task);
@@ -3708,13 +3735,18 @@ fn alto_4_startup_continue_waits_for_window_ready_before_polling_and_emitting() 
     let ps2 = Arc::clone(&poller_spawns);
     let pr2 = Arc::clone(&poller_running);
     let f2_b = Arc::clone(&flow2);
-    on_window_ready_with(&flow2, &window_ready, move || {
-        ps2.fetch_add(1, Ordering::SeqCst);
-        ensure_poller_with(&f2_b, &pr2, Duration::from_millis(10), |task| {
-            std::thread::spawn(task);
-            Ok(())
-        });
-    });
+    on_window_ready_with(
+        &flow2,
+        &window_gate,
+        |status| panic!("the window already read Waiting when it loaded: {status:?}"),
+        move || {
+            ps2.fetch_add(1, Ordering::SeqCst);
+            ensure_poller_with(&f2_b, &pr2, Duration::from_millis(10), |task| {
+                std::thread::spawn(task);
+                Ok(())
+            });
+        },
+    );
     assert_eq!(poller_spawns.load(Ordering::SeqCst), 1);
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -3742,6 +3774,144 @@ fn alto_4_startup_continue_waits_for_window_ready_before_polling_and_emitting() 
         fs::read_to_string(flow2.sys.slot.join("main.txt")).unwrap(),
         "MAIN"
     );
+}
+
+// Cancel (or any other button) on a window shown before `cards_shown`: its outcome waits for the interface.
+#[test]
+fn a_status_from_before_the_window_listens_is_delivered_once_it_does() {
+    let flow = make_flow("gate-replay", WorldOpts::default());
+    let gate = Arc::new(WindowGate::default());
+    let seen: Arc<Mutex<Vec<SignInStatus>>> = Arc::new(Mutex::new(Vec::new()));
+    let (gate_c, seen_c) = (Arc::clone(&gate), Arc::clone(&seen));
+    flow.sys.state.lock().unwrap().status_hook = Some(Arc::new(move |status| {
+        gate_c.deliver(status.clone(), |s| seen_c.lock().unwrap().push(s.clone()));
+    }));
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+    flow.cancel();
+    assert!(seen.lock().unwrap().is_empty());
+
+    let push = |s: &SignInStatus| seen.lock().unwrap().push(s.clone());
+    on_window_ready_with(&flow, &gate, push, || panic!("nothing left to watch"));
+    assert_eq!(*seen.lock().unwrap(), vec![SignInStatus::Cancelled]);
+    // Only once, also when the page loads again.
+    on_window_ready_with(&flow, &gate, push, || panic!("nothing left to watch"));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+// F15 T2: closing the launcher while a start still looks Claude up waits for it, and nothing is touched.
+#[test]
+fn f15_t2_window_close_during_the_lookups_stops_the_start_before_it_touches_anything() {
+    let flow = make_flow("close-during-lookup", WorldOpts::default());
+    let accounts = AccountsState::new(
+        &flow.sys.config.current(),
+        flow.sys.config.photos_dir(),
+        Instant::now(),
+    );
+    let live_slot = LiveSignInSlot::new();
+    let log = TimingsLog::new(flow.sys.root.join("timings.log"));
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+
+    let error = run_start_sign_in_with(
+        true,
+        &flow.sys.config,
+        &accounts,
+        Some(&flow),
+        &live_slot,
+        &log,
+        SignInTarget::New {
+            label: "Work".into(),
+            email: "johndoe@email.com".into(),
+            real_name: String::new(),
+        },
+        || {
+            let f_close = Arc::clone(&flow);
+            let tx = closed_tx.clone();
+            std::thread::spawn(move || {
+                f_close.cancel_and_wait_for_close();
+                tx.send(()).unwrap();
+            });
+            assert!(
+                closed_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+                "closing must wait for the start that is still looking Claude up"
+            );
+            fake_claude_lookup()
+        },
+        |_, _, _| fake_profile_found(Some(flow.sys.slot_str())),
+        |_, _| Ok(false),
+        |_| {},
+        || panic!("the sign-in must not start"),
+    );
+    assert_eq!(error, Some(ActionError::Pending));
+    closed_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    assert!(!flow.is_active());
+    assert!(!live_slot.is_active());
+    assert!(flow.sys.calls().is_empty(), "{:?}", flow.sys.calls());
+    assert!(!flow.sys.paths.marker_file().exists());
+    assert_eq!(
+        fs::read_to_string(flow.sys.slot.join("main.txt")).unwrap(),
+        "MAIN"
+    );
+    // The launcher is going away: a click that arrives now starts nothing either.
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Pending)
+    );
+}
+
+// 1.0.6 lesson 4: the wait for the first window stays over after NotSaved, or it would open a second Claude.
+#[test]
+fn lesson_4_an_old_window_wait_does_not_come_back_after_not_saved() {
+    let flow = make_flow("old-window-wait", WorldOpts::default());
+    let hooks: Arc<Mutex<Option<(OpenAgainFn, IsStaleFn)>>> = Arc::new(Mutex::new(None));
+    let hooks_c = Arc::clone(&hooks);
+    {
+        let mut g = flow.sys.state.lock().unwrap();
+        g.has_window_wait = true;
+        g.focus_hook = Some(Arc::new(move |again, stale| {
+            *hooks_c.lock().unwrap() = Some((again, stale));
+        }));
+    }
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !flow.sys.logs().iter().any(|l| l.contains("account keys")) {
+        assert!(Instant::now() < deadline, "no baseline");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (open_again, is_stale) = hooks.lock().unwrap().clone().unwrap();
+    assert!(!is_stale());
+
+    flow.sys.blank_claude();
+    fs::write(flow.sys.cookie_file(), "startup").unwrap();
+    flow.sys.write_keys();
+    flow.poll();
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::NotSaved));
+    assert!(is_stale(), "the first window wait must stay over");
+    let launches = flow.sys.launches();
+    open_again();
+    assert_eq!(flow.sys.launches(), launches);
+    flow.cancel();
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_link_in_the_main_folders_place_stops_the_start_before_claude_is_closed() {
+    let flow = make_flow("slot-link", WorldOpts::default());
+    let real = flow.sys.slot.with_file_name("Claude-elsewhere");
+    fs::rename(&flow.sys.slot, &real).unwrap();
+    junction(&flow.sys.slot, &real);
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Folder)
+    );
+    assert!(flow.sys.calls().is_empty(), "{:?}", flow.sys.calls());
+    assert!(real.join("main.txt").exists());
 }
 
 // Médio 5: poll, confirm, finish_by_hand and wait_longer all return early while g.starting is true.
