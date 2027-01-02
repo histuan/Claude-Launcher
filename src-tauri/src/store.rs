@@ -1555,7 +1555,7 @@ mod tests {
 
     #[test]
     fn cards_change_places_after_main_and_keep_their_color() {
-        let raw = json!({ "accounts": [
+        let raw = serde_json::json!({ "accounts": [
             { "id": "main", "profileDir": null, "color": "teal" },
             { "id": "work", "label": "Work", "profileDir": "w", "color": "neon" },
             { "id": "home", "label": "Home", "profileDir": "h", "color": "blue" },
@@ -1565,17 +1565,36 @@ mod tests {
         let order = |c: &LauncherConfig| -> Vec<String> {
             c.accounts.iter().map(|a| a.id.clone()).collect()
         };
-        assert_eq!(order(&move_account(&cfg, "club", 1)), ["main", "club", "work", "home"]);
-        assert_eq!(order(&move_account(&cfg, "work", 2)), ["main", "home", "work", "club"]);
+        assert_eq!(
+            order(&move_account(&cfg, "club", 1)),
+            ["main", "club", "work", "home"]
+        );
+        assert_eq!(
+            order(&move_account(&cfg, "work", 2)),
+            ["main", "home", "work", "club"]
+        );
         // Never before Main, never past the end, never Main itself.
-        assert_eq!(order(&move_account(&cfg, "home", 0)), ["main", "home", "work", "club"]);
-        assert_eq!(order(&move_account(&cfg, "work", 99)), ["main", "home", "club", "work"]);
+        assert_eq!(
+            order(&move_account(&cfg, "home", 0)),
+            ["main", "home", "work", "club"]
+        );
+        assert_eq!(
+            order(&move_account(&cfg, "work", 99)),
+            ["main", "home", "club", "work"]
+        );
         assert_eq!(move_account(&cfg, "main", 2), cfg);
         assert_eq!(move_account(&cfg, "nobody", 2), cfg);
 
         let colors: Vec<_> = cfg.accounts.iter().map(|a| a.color).collect();
-        assert_eq!(colors, [Some(CardColor::Teal), None, Some(CardColor::Blue), None]);
-        let changed = set_color(&set_color(&cfg, "home", None), "club", Some(CardColor::Purple));
+        assert_eq!(
+            colors,
+            [Some(CardColor::Teal), None, Some(CardColor::Blue), None]
+        );
+        let changed = set_color(
+            &set_color(&cfg, "home", None),
+            "club",
+            Some(CardColor::Purple),
+        );
         let saved = serde_json::to_value(&changed).unwrap();
         assert!(saved["accounts"][2].get("color").is_none());
         assert_eq!(saved["accounts"][3]["color"], "purple");
