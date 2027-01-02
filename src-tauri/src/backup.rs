@@ -1,5 +1,6 @@
 // Export / Import (Settings): the cards and the settings in one file, to have the same ones on another PC. Never folders,
 // sign-ins or anything of a Claude profile: an imported account has to be signed in there.
+use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -210,6 +211,23 @@ fn import(
     }
 }
 
+/// Nothing at all when a folder cannot be checked, as on a drive that is off: every name would look taken, or free.
+fn import_checked(
+    cfg: &LauncherConfig,
+    backup: &Backup,
+    user_profile: &str,
+    exists: impl Fn(&str) -> io::Result<bool>,
+) -> io::Result<Imported> {
+    let failed = RefCell::new(None);
+    let imported = import(cfg, backup, user_profile, &|dir| {
+        exists(dir).unwrap_or_else(|err| {
+            *failed.borrow_mut() = Some(err);
+            false
+        })
+    });
+    failed.into_inner().map_or(Ok(imported), Err)
+}
+
 /// Never over a file that is there: `name.json`, then `name (2).json`.
 fn write_new(folder: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
     for n in 1..100 {
@@ -277,15 +295,24 @@ pub fn import_cards(
     let home = std::env::var("USERPROFILE").map_err(|e| e.to_string())?;
     let mut photos = Vec::new();
     let mut added = 0;
+    let mut failed = None;
     let mut cfg = store
-        .update(|c| {
-            let imported = import(c, &backup, &home, &|dir| {
-                !matches!(sign_in::exists(dir), Ok(false))
-            });
-            (photos, added) = (imported.photos, imported.added);
-            imported.cfg
-        })
+        .update(
+            |c| match import_checked(c, &backup, &home, sign_in::exists) {
+                Ok(imported) => {
+                    (photos, added) = (imported.photos, imported.added);
+                    imported.cfg
+                }
+                Err(err) => {
+                    failed = Some(err.to_string());
+                    c.clone()
+                }
+            },
+        )
         .map_err(|e| e.to_string())?;
+    if let Some(failed) = failed {
+        return Err(failed);
+    }
     for (id, photo) in photos {
         // The card is there either way, with its initial.
         if let Ok(next) = accounts::apply_set_photo(&store, &accounts, &id, Some(photo)) {
@@ -404,6 +431,16 @@ mod tests {
         let named = store::rename_account(&cfg, "main", "Mine");
         let after = bring(&named, file()).cfg;
         assert_eq!(after.accounts, named.accounts);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_checked_stops_the_import_instead_of_looking_for_a_name_forever() {
+        let backup = from(json(r#"{"accounts":[{"label":"Work"}]}"#));
+        let cfg = store::default_config();
+        let off = |_: &str| Err(io::Error::other("cannot be reached"));
+        assert!(import_checked(&cfg, &backup, HOME, off).is_err());
+        let there = import_checked(&cfg, &backup, HOME, |_| Ok(false)).unwrap();
+        assert_eq!(there.added, 1);
     }
 
     #[test]
