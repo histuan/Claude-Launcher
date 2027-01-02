@@ -378,9 +378,9 @@ export const portuguese: Strings = {
       title: (source) => `Passo 1 de 2 · Copiar de “${source}”`,
       body: (source) => `Abra “${source}” no Claude quando quiser e depois:`,
       steps: [
-        'Settings → Memory (Configurações → Memória)',
-        'Export memory → Export (baixa um .zip com seus arquivos de memória)',
-        'Solte o .zip aqui embaixo, ou use “Escolher um arquivo…”, e marque os arquivos que quer levar',
+        'Customize → Memory (“Abrir o Claude” vai direto para lá)',
+        'Export memory → Export, e salve o .zip em Downloads',
+        'Ele entra aqui sozinho: marque os arquivos que quer levar. Salvou em outro lugar? Solte o .zip aqui embaixo',
       ],
       opening: 'Abrindo o Claude…',
       placeholder: 'Solte aqui o .zip exportado, ou cole as memórias (um arquivo .txt ou .md também serve)',
@@ -399,9 +399,9 @@ export const portuguese: Strings = {
       title: (target) => `Passo 2 de 2 · Importar em “${target}”`,
       body: (target) => `As memórias estão na área de transferência. Abra “${target}” no Claude quando quiser e depois:`,
       steps: [
-        'Settings → Memory → Import memory from other AI providers → Start import',
+        'Customize → Memory → Import memory from other AI providers → Start import',
         'O Claude mostra um texto para o outro provedor: você já tem as memórias, então cole (Ctrl+V)',
-        'Confirme',
+        'Confirme, depois leia as entradas novas lá e apague as repetidas',
       ],
       partsBody: (target, parts, limit) => `As memórias estão em ${parts} partes (arquivos inteiros, cada uma com menos de ${limit} `
         + `caracteres). Abra “${target}” no Claude e importe uma de cada vez:`,

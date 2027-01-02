@@ -169,6 +169,7 @@ fn main() {
             memories::memories_begin,
             memories::memories_proceed,
             memories::memories_open_claude,
+            memories::memories_exported,
             memories::memories_use_parts,
             memories::memories_replace_parts,
             memories::memories_copy_part,

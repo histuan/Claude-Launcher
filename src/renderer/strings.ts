@@ -421,9 +421,9 @@ const english = {
       title: (source: string) => `Step 1 of 2 · Copy from “${source}”`,
       body: (source: string) => `Open “${source}” in Claude when you're ready, then:`,
       steps: [
-        'Settings → Memory',
-        'Export memory → Export (a .zip of your memory files downloads)',
-        'Drop the .zip below, or choose it with “Choose a file…”, then check the files to bring',
+        'Customize → Memory (“Open Claude” goes straight there)',
+        'Export memory → Export, and save the .zip in Downloads',
+        'It comes in here by itself: check the files to bring. Saved somewhere else? Drop the .zip below',
       ],
       opening: 'Opening Claude…',
       placeholder: 'Drop the exported .zip here, or paste the memories (a .txt or .md file works too)',
@@ -445,9 +445,9 @@ const english = {
       title: (target: string) => `Step 2 of 2 · Import into “${target}”`,
       body: (target: string) => `The memories are on the clipboard. Open “${target}” in Claude when you're ready, then:`,
       steps: [
-        'Settings → Memory → Import memory from other AI providers → Start import',
+        'Customize → Memory → Import memory from other AI providers → Start import',
         'Claude shows a prompt for the other provider: you already have the memories, so paste them (Ctrl+V)',
-        'Confirm',
+        'Confirm, then read the new entries there and delete the repeated ones',
       ],
       /** Over the limit: whole files in parts, one Start import each. */
       partsBody: (target: string, parts: number, limit: string) => `The memories are in ${parts} parts `

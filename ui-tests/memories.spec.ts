@@ -67,6 +67,36 @@ test.describe('Receive memories assistant', () => {
     await expectShot(page, '19-mem-step2-copied');
   });
 
+  test('the exported .zip comes in by itself from Downloads, and never over something in the box', async ({ page }) => {
+    await mountLauncher(page);
+    await page.evaluate((base64) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer;
+      const looks = { n: 0 };
+      Object.assign(window, { looks });
+      window.launcher.memories.exported = () => Promise.resolve(++looks.n === 2 ? bytes : new ArrayBuffer(0));
+    }, SAMPLE_MEMORY_ZIP_BASE64);
+    const looks = () => page.evaluate(() => (window as unknown as { looks: { n: number } }).looks.n);
+    const begin = async (): Promise<void> => {
+      await openCardMenu(page, 1);
+      await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
+      await page.locator('#menu button').first().click();
+      await page.locator('#dialog-confirm').click();
+    };
+    await begin();
+    await page.locator('#memories-text').fill('pasted');
+    await page.waitForTimeout(3_500);
+    expect(await looks()).toBe(0);
+    await page.locator('#memories-text').fill('');
+    await expect.poll(looks).toBe(1);
+    await expect(page.locator('#memories-files')).toBeHidden();
+    await expect(page.locator('#memories-total')).toContainText('4 of 5 files');
+    await page.waitForTimeout(3_500);
+    expect(await looks(), 'nothing else is read once the list is there').toBe(2);
+    await page.locator('#memories-cancel').click();
+    await page.waitForTimeout(3_500);
+    expect(await looks()).toBe(2);
+  });
+
   test('multi-part zip import and Split into smaller parts', async ({ page }) => {
     await mountLauncher(page);
 

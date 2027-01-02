@@ -1,12 +1,15 @@
 // "Receive memories from…": the guided steps, ported from src/main/memoryTransfer.ts. The memory text (one or more
 // parts, each imported on its own) lives only in this object: never on disk, never in the log, gone on Done, on Cancel
 // and when the launcher closes. The window splits the text (src/core/memories.ts).
+use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::SystemTime;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
-use crate::accounts::{self, AccountsState};
+use crate::accounts::{self, AccountsState, OpenAt};
 use crate::api::{Account, ActionError};
 use crate::clipboard;
 use crate::log::TimingsLog;
@@ -18,6 +21,8 @@ use crate::updates::Updates;
 /// Same limits as src/core/memories.ts, in UTF-16 units like the length of a JavaScript string.
 const MAX_CHARS: usize = 40_000;
 const MAX_PARTS: usize = 200;
+/// MAX_ZIP_FILE_BYTES in src/core/memoryZip.ts.
+const MAX_EXPORT_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -33,6 +38,8 @@ struct Session {
     target: String,
     step: Step,
     parts: Vec<String>,
+    /// Only an export newer than this is taken: an older one can be of another account, or was already read.
+    exports_after: SystemTime,
 }
 
 trait Clipboard {
@@ -97,6 +104,7 @@ impl MemoryTransfer {
             target: target.to_string(),
             step: Step::Warning,
             parts: Vec::new(),
+            exports_after: SystemTime::now(),
         });
     }
 
@@ -112,6 +120,29 @@ impl MemoryTransfer {
             Some(s) if s.step == Step::Import => Ok(s.target.clone()),
             _ => Err("Memories: cannot open Claude at this step".to_string()),
         }
+    }
+
+    /// The export that reached the downloads since the last look, once each. Claude names it `claude-memory-<date>.zip`.
+    fn take_export(&self, downloads: &Path) -> Result<Option<PathBuf>, String> {
+        let mut guard = self.lock();
+        let session = at(&mut guard, Step::Copy)?;
+        let newest = fs::read_dir(downloads)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                name.contains("memory") && name.ends_with(".zip")
+            })
+            .filter_map(|e| {
+                let meta = e.metadata().ok().filter(|m| m.is_file())?;
+                (meta.len() <= MAX_EXPORT_BYTES).then_some((meta.modified().ok()?, e.path()))
+            })
+            .max()
+            .filter(|(when, _)| *when > session.exports_after);
+        Ok(newest.map(|(when, path)| {
+            session.exports_after = when;
+            path
+        }))
     }
 
     /// Takes the parts at `from` and puts the first one on the clipboard. Refused or not copied: nothing changes.
@@ -212,11 +243,29 @@ pub fn memories_open_claude(
     log: State<'_, TimingsLog>,
 ) -> Result<Option<ActionError>, String> {
     let id = memories.account_to_open()?;
-    let error = accounts::open_and_stay(&app, &id);
+    let error = accounts::open_and_stay(&app, &id, Some(OpenAt::Memory));
     if let Some(error) = &error {
         log.write(format!("memories: open {id} failed ({error:?})"));
     }
     Ok(error)
+}
+
+/// The .zip the person just exported, read and never copied. Empty = not there yet.
+#[tauri::command(async)]
+pub fn memories_exported(
+    app: AppHandle,
+    memories: State<'_, MemoryTransfer>,
+    log: State<'_, TimingsLog>,
+) -> Result<tauri::ipc::Response, String> {
+    let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
+    let bytes = match memories.take_export(&downloads)? {
+        Some(path) => {
+            log.write("memories: export found in Downloads");
+            fs::read(path).map_err(|e| e.to_string())?
+        }
+        None => Vec::new(),
+    };
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command(async)]
@@ -311,6 +360,38 @@ mod tests {
         memories.begin(&clip, "work", "main");
         memories.proceed().unwrap();
         (memories, clip)
+    }
+
+    #[test]
+    fn only_an_export_made_during_the_copy_is_taken_and_once() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("memory-export-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (memories, clip) = at_copy();
+        let start = SystemTime::now();
+        let file = |name: &str, minutes: i64| {
+            let path = dir.join(name);
+            let out = fs::File::create(&path).unwrap();
+            let by = Duration::from_secs(60 * minutes.unsigned_abs());
+            out.set_modified(if minutes < 0 { start - by } else { start + by })
+                .unwrap();
+            path
+        };
+        file("claude-memory-old.zip", -5);
+        file("photos.zip", 5);
+        file("claude-memory.zip.crdownload", 5);
+        fs::create_dir_all(dir.join("memory-folder.zip")).unwrap();
+        assert_eq!(memories.take_export(&dir), Ok(None));
+        let first = file("claude-memory-2027-01-02.zip", 1);
+        assert_eq!(memories.take_export(&dir), Ok(Some(first)));
+        assert_eq!(memories.take_export(&dir), Ok(None));
+        let again = file("claude-memory-2027-01-02 (1).zip", 2);
+        assert_eq!(memories.take_export(&dir), Ok(Some(again)));
+        memories
+            .take_parts(&clip, Step::Copy, parts(&["tea"]))
+            .unwrap();
+        assert!(memories.take_export(&dir).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

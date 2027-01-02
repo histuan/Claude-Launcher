@@ -168,7 +168,7 @@ fn work(app: &AppHandle) {
                 requests.with(|r| r.for_the_window(request));
             }
             Step::Open(mut request) => {
-                request.error = accounts::open_and_stay(app, &request.id);
+                request.error = accounts::open_and_stay(app, &request.id, None);
                 if request.error.is_some() {
                     requests.with(|r| r.for_the_window(request));
                 }

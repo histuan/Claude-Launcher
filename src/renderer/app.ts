@@ -809,6 +809,7 @@ const memoriesFileInput = byId<HTMLInputElement>('memories-file-input');
 memoriesFile.textContent = strings.memories.copy.chooseFile;
 /** Set while a transfer runs: what Next / Done / Cancel do. */
 let memoriesStep: 'copy' | 'import' | null = null;
+let exportTimer: ReturnType<typeof setInterval> | undefined;
 /** The files of the exported .zip while step 1 shows their checklist (null = pasted text or a .txt / .md file). */
 let zipFiles: MemoryFile[] | null = null;
 const checkedPaths = new Set<string>();
@@ -863,10 +864,21 @@ function showCopyStep(source: Account, target: Account): void {
   memoriesNext.onclick = () => void useMemories(target);
   if (!memoriesDialog.open) openModal(memoriesDialog);
   memoriesOpen.focus();
+  clearInterval(exportTimer);
+  if (api.memories.exported) exportTimer = setInterval(() => void takeExport(), 1500);
+}
+
+/** The export that reaches Downloads comes in by itself, unless there is already something in the box. */
+async function takeExport(): Promise<void> {
+  const free = (): boolean => memoriesStep === 'copy' && !zipFiles && memoriesText.value === '';
+  if (!free()) return;
+  const bytes = await api.memories.exported!().catch(() => null); // Downloads can be on a drive that is off
+  if (bytes?.byteLength && free()) await loadMemoryFile(new File([bytes], 'export.zip'));
 }
 
 function showImportStep(target: Account): void {
   memoriesStep = 'import';
+  clearInterval(exportTimer);
   const text = strings.memories.import;
   const name = cardName(target);
   const many = partCount > 1;
@@ -1088,6 +1100,7 @@ async function useMemories(target: Account): Promise<void> {
 async function closeMemories(done = false): Promise<void> {
   if (memoriesStep === null) return;
   memoriesStep = null;
+  clearInterval(exportTimer);
   memoriesText.value = '';
   leaveZip();
   importFiles = null;

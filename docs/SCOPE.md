@@ -63,6 +63,8 @@ same keys. The messages Windows draws before the page exists are in `src-tauri/s
 - **Remove** — with confirmation. Deletes that account's profile folder. Not available on the Main card.
 - **Receive memories from…** — guided copy and paste of the memories of another signed-in account into this one
   (`docs/phases-v1.md`, Phase 5.1). The text stays only in the launcher's memory and is cleared on Done or Cancel.
+  1.1.0: **Open Claude** goes to the memory page, and while step 1 waits, a `.zip` with "memory" in its name that reaches
+  Downloads after the warning was accepted is read by itself. Older ones are never read: they can be of another account.
 - **Close this account** — ends that account's Claude. The launcher **stays open** afterwards (intended: the person
   usually closes one account to do something else in the launcher).
 
