@@ -10,6 +10,7 @@
 //   holding the process handle open, kills mains first then descendants, and waits on the handles.
 // - A program with its own window that was opened from Claude (a browser, an editor) is left running.
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -165,7 +166,8 @@ fn is_chromium_child(args: &[String]) -> bool {
 
 /// A process that is not an open account: a Chromium child or, in Antigravity, its own exe running a script for an
 /// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account. Any other
-/// path is a project or a file the person opened with it.
+/// path is a project or a file the person opened with it, a folder called `three.js` included.
+/// shortcut: a single .js file opened with Antigravity closed passes for a script, until its next start.
 fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
     is_chromium_child(args)
         || (is_other_app(known_exe)
@@ -174,11 +176,14 @@ fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
                 .iter()
                 .skip(1)
                 .find(|a| !a.starts_with('-'))
-                .and_then(|a| Path::new(a).extension())
-                .is_some_and(|e| {
-                    ["js", "cjs", "mjs"]
-                        .iter()
-                        .any(|js| e.eq_ignore_ascii_case(js))
+                .is_some_and(|a| {
+                    let path = Path::new(a);
+                    let script = |e: &OsStr| {
+                        ["js", "cjs", "mjs"]
+                            .iter()
+                            .any(|js| e.eq_ignore_ascii_case(js))
+                    };
+                    path.extension().is_some_and(script) && !path.is_dir()
                 }))
 }
 
@@ -1921,6 +1926,19 @@ mod tests {
 
     const ANTIGRAVITY: &str = r"C:\Users\alex\AppData\Local\Programs\antigravity\Antigravity.exe";
     const LAB: &str = r"C:\Users\alex\AntigravityProfiles\lab\data";
+
+    #[test]
+    fn a_project_folder_with_the_name_of_a_script_is_not_a_helper() {
+        let folder = std::env::temp_dir().join(format!("launcher-{}-three.js", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let args = [
+            ANTIGRAVITY.to_string(),
+            folder.to_string_lossy().to_string(),
+        ];
+        assert!(!is_helper(&args, Some(ANTIGRAVITY)));
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(is_helper(&args, Some(ANTIGRAVITY)));
+    }
 
     /// Claude's Main and Antigravity's first account both run with no flags: each app sees only its own.
     #[test]
