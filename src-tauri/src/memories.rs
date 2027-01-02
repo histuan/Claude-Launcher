@@ -243,8 +243,8 @@ impl MemoryTransfer {
         true
     }
 
-    /// The launcher is closing.
-    pub fn forget_on_exit(&self) {
+    /// The launcher is closing, or the page that showed the steps is gone.
+    pub fn forget_now(&self) {
         self.forget(&WindowsClipboard);
     }
 }

@@ -81,7 +81,7 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
 
 /// The last thing the launcher does, also when the update installer is about to end it.
 pub(crate) fn before_exit(app: &tauri::AppHandle) {
-    app.state::<memories::MemoryTransfer>().forget_on_exit();
+    app.state::<memories::MemoryTransfer>().forget_now();
     claude::cookies::stop_new_copies();
     if let Some(timings) = app.try_state::<log::TimingsLog>() {
         timings.flush();

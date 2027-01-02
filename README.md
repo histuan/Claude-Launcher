@@ -100,7 +100,7 @@ If the launcher is closed in the middle, the next start asks first: **Restore ma
 - **Make the cards yours:** a color and a photo for each one, in the order you want (drag them, or Alt + arrows).
 - **Settings** (the gear, or Ctrl+,): light and dark themes, English or Portuguese, privacy mode for screenshots, opening
   with Windows, and a one-minute tour.
-- **Edit details** (card ⋯ menu): card name, e-mail and account name. **Change photo**: a PNG, JPG or WebP picture, shown
+- **Rename** and **Edit details** (card ⋯ menu): the name of the card, and its e-mail and account name. **Change photo**: a PNG, JPG or WebP picture, shown
   as a circle; **Back to the initial** removes it.
 
 <img src="docs/screenshots/1.1.0-menu.png" alt="The card menu, with Open at, Sign in again, the colors and the other actions" width="560">
@@ -157,7 +157,9 @@ What it reads on your PC:
 - on a temporary copy of that profile's cookie database, deleted afterwards, the name, host, expiry date and value length of
   the claude.ai session cookie. That is how a card knows whether it is signed in. Cookie values are never read;
 - your Windows display name, for the greeting;
-- the picture you pick for a card and the memory export files you pick in **Receive memories from…**.
+- the picture you pick for a card, and the accounts file you pick in **Import accounts**;
+- while **Receive memories from…** is open, the memory export files you pick and the `claude-memory` `.zip` files that
+  arrive in Downloads.
 
 It does not read your chats.
 

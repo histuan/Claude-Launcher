@@ -30,6 +30,16 @@ test.describe('Shortcuts', () => {
     await expect.poll(async () => (await mock.getCalls(page)).openAccount).toEqual([['studio']]);
   });
 
+  test('a shortcut used with the settings open goes back to the cards first', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await page.locator('#settings-open').click();
+    await mock.nextError(page, 'openAccount', 'noWindow');
+    await mock.openRequest(page, { id: 'studio', error: null });
+    await expect(page.locator('#dialog')).toHaveAttribute('open', '');
+    await expect(page.locator('.settings')).toBeHidden();
+    await expect(page.locator('#cards')).toBeVisible();
+  });
+
   test('two shortcuts in a row open one after the other', async ({ page }) => {
     await mountLauncher(page, withSettings);
     await page.evaluate(() => {

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import {
   activeElementSummary, assertCornerButtonsFitOneRow, expectShot, mock, mountLauncher, openCardMenu,
 } from './app.js';
@@ -201,6 +202,16 @@ test.describe('Accounts and main screen', () => {
     await expect(page.locator('#dialog')).toHaveAttribute('open', '');
     await expect(page.locator('#dialog-title')).toHaveText('Sign-in is turned off');
     await expectShot(page, '21-signin-off-dialog');
+  });
+
+  test('privacy mode leaves the log path out of the sign-in message', async ({ page }) => {
+    for (const privacy of [false, true]) {
+      await mountLauncher(page, { state: { signInAvailable: false, settings: { ...DEFAULT_SETTINGS, privacy } } });
+      const { signInLog } = await page.evaluate(() => window.launcher.getState());
+      await page.locator('#add-account').click({ force: true });
+      await expect(page.locator('#dialog-title')).toHaveText('Sign-in is turned off');
+      expect((await page.locator('#dialog-body').innerText()).includes(signInLog)).toBe(!privacy);
+    }
   });
 
   test('diagnostics copy success and failure feedback', async ({ page }) => {

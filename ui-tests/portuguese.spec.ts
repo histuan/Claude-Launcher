@@ -103,10 +103,30 @@ test.describe('Portuguese', () => {
       await expect(page.locator('#tour-offer')).toBeVisible();
       await mock.update(page, { phase: 'available', version: '1.12.10' });
       await page.click('#update-later');
+      await expect(page.locator('#update-link')).toBeVisible();
       const [offer, links] = await page.evaluate(() => ['#tour-offer', '#update-link'].map((s) => document.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect));
       expect(offer!.right).toBeLessThan(links!.left);
     });
   }
+
+  test('another language waits for a dialog that is open', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await page.evaluate(() => {
+      const set = window.launcher.settings!.set.bind(window.launcher.settings);
+      window.launcher.settings!.set = async (change) => {
+        await new Promise((r) => { setTimeout(r, 400); });
+        return set(change);
+      };
+    });
+    await page.click('#settings-open');
+    await page.getByLabel('Language').selectOption('pt');
+    await page.keyboard.press('Escape');
+    await page.locator('#whatsnew-link').click();
+    await page.waitForTimeout(800);
+    await expect(page.locator('#whatsnew')).toHaveAttribute('open', '');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#add-account')).toContainText('Adicionar conta');
+  });
 
   test('another language is drawn at once, back in the settings', async ({ page }) => {
     await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });

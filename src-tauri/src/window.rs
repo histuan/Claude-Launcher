@@ -13,6 +13,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::accounts::{self, AccountsState};
 use crate::dwm;
 use crate::log::TimingsLog;
+use crate::memories::MemoryTransfer;
 use crate::sign_in::{self, SignInManager};
 use crate::store::ConfigStore;
 use crate::text;
@@ -606,7 +607,9 @@ waited for the Windows name {name_ms} ms)"
         updates::start_check(&app);
         accounts::on_cards_shown(app);
     } else {
-        updates::tell_again(&app); // the page was drawn again in another language
+        // The page was drawn again in another language.
+        app.state::<MemoryTransfer>().forget_now();
+        updates::tell_again(&app);
     }
 }
 

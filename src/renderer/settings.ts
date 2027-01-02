@@ -96,9 +96,7 @@ export class SettingsPage {
       const saved = await task().then(() => true, () => false);
       if (!saved) this.failed = true;
       this.waiting -= 1;
-      // The texts are read once, so another language is a new page. Nothing is waiting to be saved and nothing else is open.
-      // It takes the place of this one: the mouse's Back button must not bring the old language back.
-      if (this.waiting === 0 && this.spoken !== language) location.replace(`?lang=${this.spoken}${this.isOpen ? '&settings' : ''}`);
+      void this.speak();
       if (this.waiting === 0 && this.failed) {
         this.failed = false;
         const focused = document.activeElement?.id;
@@ -111,6 +109,16 @@ export class SettingsPage {
     });
     this.last = done;
     return done;
+  }
+
+  /**
+   * The texts are read once, so another language is a new page, once nothing is being saved or asked. It takes the place
+   * of this one: the mouse's Back button must not bring the old language back.
+   */
+  private async speak(): Promise<void> {
+    if (this.spoken === language) return;
+    while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 500));
+    if (this.waiting === 0 && this.spoken !== language) location.replace(`?lang=${this.spoken}${this.isOpen ? '&settings' : ''}`);
   }
 
   private set(change: Partial<Settings>): Promise<boolean> {

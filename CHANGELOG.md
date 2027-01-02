@@ -11,7 +11,7 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 ### Added
 
 - **Settings** (the gear in the top-right corner, or Ctrl+,): theme, privacy mode, greeting, whether the launcher closes
-  after opening an account, opening it when Windows starts, the log folder, and a reset. Only in the Tauri version.
+  after opening an account, opening it when Windows starts, the log folder, and a reset.
 - **Antigravity accounts**: with Google Antigravity installed, a switch in the top right corner changes between your Claude
   and your Antigravity accounts. Each Antigravity card opens in its own window, with its own Google account, and several
   can be open at once.
@@ -54,8 +54,7 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - The edges of text fields are easier to see, **Home** and **End** work in the menus, and the links in the corner are easier to
   click.
 - **Copy diagnostics** shows **Copied** for 1 second instead of 2.
-- **Receive memories** keeps the memory text out of the Windows clipboard history (Win+V) and of your other devices. Only
-  in the Tauri version.
+- **Receive memories** keeps the memory text out of the Windows clipboard history (Win+V) and of your other devices.
 
 ## [1.0.5] - 2026-12-21
 

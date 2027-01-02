@@ -42,11 +42,15 @@ const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 
 /** Antigravity's side of the switch (2.0.0). */
 let appSwitch: AppSwitch | null = null;
+/** Set at the start, in a shell that has settings. */
+let settingsView: SettingsPage | null = null;
 const inAntigravity = (): boolean => (
   (appSwitch?.side ?? state.settings?.provider) === 'antigravity' && state.antigravity !== undefined);
 const shownAccounts = (): Account[] => (inAntigravity() ? state.antigravity! : state.accounts);
 /** The same message about the app whose cards are on screen. */
 const aboutApp = (text: string, antigravity = inAntigravity()): string => (antigravity ? text.replaceAll(strings.apps.claude, strings.apps.antigravity) : text);
+
+const ofAntigravity = (id: string): boolean => state.antigravity?.some((a) => a.id === id) ?? false;
 
 const cardName = (a: Account): string => a.label ?? strings.mainAccount;
 const isMain = (a: Account): boolean => a.profileDir === null;
@@ -107,6 +111,11 @@ function updateGreetingForTime(now: Date = new Date()): void {
 /** Only the settings page changes the settings: an answer asked for before a change would bring the old ones back. */
 function useState(next: LauncherState): void {
   state = { ...next, settings: state.settings };
+  if (!appSwitch || state.antigravity) return;
+  // The last card of an app that is not installed was removed: there is no other side anymore.
+  appSwitch.element.remove();
+  appSwitch = null;
+  settingsView?.setProvider('claude');
 }
 
 function renderName(): void {
@@ -321,6 +330,7 @@ async function openAccount(account: Account, button: HTMLButtonElement, at?: Ope
 }
 
 async function openNow(id: string, at?: OpenAt): Promise<void> {
+  const antigravity = ofAntigravity(id); // the switch can change sides while this waits
   const mine = api.openAccount(id, at);
   opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
@@ -330,7 +340,7 @@ async function openNow(id: string, at?: OpenAt): Promise<void> {
       hidden.delete(id);
       windowless.delete(id);
     }
-    await showResult(result); // on success the launcher closes by itself
+    await showResult(result, antigravity); // on success the launcher closes by itself
   } finally {
     if (opening === mine) opening = null;
   }
@@ -776,9 +786,10 @@ async function setPhoto(account: Account, dataUrl: string | null): Promise<void>
 
 async function remove(account: Account): Promise<void> {
   const name = cardName(account);
+  const antigravity = ofAntigravity(account.id);
   /** A running account gets "Cancel" / "Close and remove" (its folder is locked while Claude runs). */
   const askRunning = (): Promise<string | null> => ask({
-    title: strings.remove.title, body: aboutApp(strings.remove.runningBody(name)), confirm: strings.remove.closeAndRemove, danger: true,
+    title: strings.remove.title, body: aboutApp(strings.remove.runningBody(name), antigravity), confirm: strings.remove.closeAndRemove, danger: true,
   });
   const isRunning = running.has(account.id);
   const ok = isRunning
@@ -791,12 +802,13 @@ async function remove(account: Account): Promise<void> {
     if ((await askRunning()) === null) return;
     result = await api.removeAccount(account.id, true);
   }
-  await showResult(result);
+  await showResult(result, antigravity);
   await refreshRunning();
 }
 
 async function closeAccount(account: Account): Promise<void> {
-  await showResult(await api.closeAccount(account.id));
+  const antigravity = ofAntigravity(account.id);
+  await showResult(await api.closeAccount(account.id), antigravity);
   await refreshRunning();
 }
 
@@ -1392,7 +1404,8 @@ async function showResult(result: ActionResult, antigravity = inAntigravity()): 
   renderSignInAvailability();
   if (result.error) {
     const text = strings.errors[result.error];
-    const body = result.error === 'noProfile' ? `${text.body}\n\n${state.signInLog}` : text.body;
+    // The path has the Windows user name in it.
+    const body = result.error === 'noProfile' && !state.settings?.privacy ? `${text.body}\n\n${state.signInLog}` : text.body;
     await ask({
       title: aboutApp(text.title, antigravity), body: aboutApp(body, antigravity), confirm: strings.ok, cancel: false,
     });
@@ -1401,7 +1414,7 @@ async function showResult(result: ActionResult, antigravity = inAntigravity()): 
 
 /** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
 async function openRequest(request: OpenRequest): Promise<void> {
-  const side: Provider = state.antigravity?.some((a) => a.id === request.id) ? 'antigravity' : 'claude';
+  const side: Provider = ofAntigravity(request.id) ? 'antigravity' : 'claude';
   appSwitch?.set(side);
   const account = shownAccounts().find((a) => a.id === request.id);
   const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
@@ -1428,6 +1441,7 @@ async function openRequested(): Promise<void> {
       // Something is being asked or done here: the launcher came to the front and that goes first.
       if (document.querySelector('dialog[open]:not(#tour)')) continue;
       tour.stop(); // it only shows
+      if (settingsView?.isOpen) settingsView.close(); // everything there is already saved
       await openRequest(request);
     }
   } finally {
@@ -1454,6 +1468,8 @@ let updateRunning = false;
 let updateOffer: string | null = null;
 /** Later was chosen: a re-sent notice only updates the corner link, it does not open the dialog again. */
 let updateDeferred = false;
+/** The notice waiting for another dialog to close. */
+let updateRetry: ReturnType<typeof setTimeout> | undefined;
 
 updateNotes.addEventListener('click', () => void api.updates.openNotes());
 updateReleases.addEventListener('click', () => void api.updates.openReleases());
@@ -1495,6 +1511,7 @@ async function reopenUpdate(): Promise<void> {
 }
 
 function showUpdate(status: UpdateStatus): void {
+  clearTimeout(updateRetry); // newer news take its place
   if (status.phase === 'none') {
     updateOffer = null;
     if (updateDialog.open && !updateRunning) updateDialog.close();
@@ -1508,7 +1525,7 @@ function showUpdate(status: UpdateStatus): void {
     if (updateDeferred && !updateDialog.open) return renderUpdateLink();
     if (!updateDialog.open && document.querySelector('dialog[open]')) {
       renderUpdateLink();
-      setTimeout(() => showUpdate(status), 1_000);
+      updateRetry = setTimeout(() => showUpdate(status), 1_000);
       return;
     }
   }
@@ -1701,6 +1718,7 @@ if (state.settings && api.settings) {
   }, async () => await ask({
     title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
   }) !== null, startTour, toast);
+  settingsView = settingsPage;
   const addSwitch = (): void => {
     if (!state.antigravity || appSwitch) return;
     appSwitch = new AppSwitch(state.settings!.provider, (provider) => {
