@@ -291,7 +291,7 @@ impl World {
                 self.asked.set(self.asked.get() + 1);
                 RecoveryChoice::Restore
             }) {
-                StartupOutcome::Done | StartupOutcome::Continue(_) => None,
+                StartupOutcome::Done { .. } | StartupOutcome::Continue(_) => None,
                 StartupOutcome::Notice(notice) => Some(notice),
             }
         })

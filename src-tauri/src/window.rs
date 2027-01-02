@@ -12,6 +12,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::accounts::{self, AccountsState};
 use crate::dwm;
 use crate::log::TimingsLog;
+use crate::sign_in::SignInManager;
 use crate::store::ConfigStore;
 use crate::text;
 
@@ -170,6 +171,7 @@ fn build_recovery_dialog_template(
     const WS_VISIBLE: u32 = 0x1000_0000;
     const WS_TABSTOP: u32 = 0x0001_0000;
     const SS_LEFT: u32 = 0x0000;
+    const SS_NOPREFIX: u32 = 0x0080;
     const BS_PUSHBUTTON: u32 = 0x0000;
     const BS_DEFPUSHBUTTON: u32 = 0x0001;
     const IDOK: u16 = 1;
@@ -180,7 +182,7 @@ fn build_recovery_dialog_template(
     let push_i16 = |b: &mut Vec<u8>, v: i16| b.extend_from_slice(&v.to_le_bytes());
     let push_u32 = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
     let push_wstr = |b: &mut Vec<u8>, s: &str| {
-        for u in s.encode_utf16() {
+        for u in s.encode_utf16().filter(|&u| u != 0) {
             push_u16(b, u);
         }
         push_u16(b, 0);
@@ -229,10 +231,11 @@ fn build_recovery_dialog_template(
         push_u16(b, 0); // creation data length
     };
 
-    // Item 1: Static body text (class atom 0x0082 = Static, read by ChildStaticTexts)
+    // Item 1: Static body text (class atom 0x0082 = Static, read by ChildStaticTexts).
+    // SS_NOPREFIX prevents `&` in card names from turning into an underlined accelerator.
     push_item(
         &mut buf,
-        WS_CHILD | WS_VISIBLE | SS_LEFT,
+        WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
         12,
         12,
         244,
@@ -269,6 +272,26 @@ fn build_recovery_dialog_template(
     buf
 }
 
+/// Maps a `WM_COMMAND` `wParam` for the recovery dialog to its `EndDialog` result.
+/// Only `BN_CLICKED` (0, which also covers Esc -> `IDCANCEL` and Enter -> default button) ends
+/// the dialog; focus/hover/double-click notifications are ignored.
+fn recovery_command_result(wparam: usize) -> Option<isize> {
+    const BN_CLICKED: u16 = 0;
+    const IDOK: u16 = 1;
+    const IDCANCEL: u16 = 2;
+    const IDNO: u16 = 7;
+
+    let notify = ((wparam >> 16) & 0xFFFF) as u16;
+    if notify != BN_CLICKED {
+        return None;
+    }
+    match (wparam & 0xFFFF) as u16 {
+        IDNO => Some(IDNO as isize),
+        IDOK | IDCANCEL => Some(IDCANCEL as isize),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn show_recovery_choice_dialog(
     title: &str,
@@ -279,7 +302,7 @@ fn show_recovery_choice_dialog(
     use std::ptr;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DialogBoxIndirectParamW, EndDialog, SetForegroundWindow, DLGTEMPLATE, IDCANCEL, IDNO, IDOK,
+        DialogBoxIndirectParamW, EndDialog, SetForegroundWindow, DLGTEMPLATE, IDCANCEL, IDNO,
         WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
     };
 
@@ -295,12 +318,8 @@ fn show_recovery_choice_dialog(
                 1 // let Windows focus the default button (Restore main profile)
             }
             WM_COMMAND => {
-                let id = (wparam & 0xFFFF) as i32;
-                if id == IDNO {
-                    let _ = EndDialog(hwnd, IDNO as isize);
-                    1
-                } else if id == IDOK || id == IDCANCEL {
-                    let _ = EndDialog(hwnd, IDCANCEL as isize);
+                if let Some(res) = recovery_command_result(wparam) {
+                    let _ = EndDialog(hwnd, res);
                     1
                 } else {
                     0
@@ -487,6 +506,7 @@ pub fn cards_shown(
     window: WebviewWindow,
     state: State<'_, WindowState>,
     accounts: State<'_, AccountsState>,
+    sign_in: State<'_, SignInManager>,
     log: State<'_, TimingsLog>,
 ) {
     if !state.cards_shown_done.swap(true, Ordering::SeqCst) {
@@ -500,6 +520,7 @@ pub fn cards_shown(
 (config {config_ms} ms, window {window_ms} ms, first state {first_state_ms} ms: \
 waited for the Windows name {name_ms} ms)"
         ));
+        sign_in.on_window_ready();
         accounts::on_cards_shown(app);
     }
 }
@@ -568,27 +589,191 @@ mod tests {
         }
     }
 
+    #[derive(Debug, PartialEq, Eq)]
+    struct ParsedDlgItem {
+        offset: usize,
+        style: u32,
+        id: u16,
+        atom: u16,
+        text: String,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct ParsedDlgTemplate {
+        style: u32,
+        title: String,
+        font_size: u16,
+        font_name: String,
+        items: Vec<ParsedDlgItem>,
+    }
+
+    fn parse_dialog_template(bytes: &[u8]) -> ParsedDlgTemplate {
+        const DS_SETFONT: u32 = 0x40;
+        let mut pos = 0usize;
+        let read_u16 = |p: &mut usize| -> u16 {
+            let v = u16::from_le_bytes([bytes[*p], bytes[*p + 1]]);
+            *p += 2;
+            v
+        };
+        let read_u32 = |p: &mut usize| -> u32 {
+            let v = u32::from_le_bytes([bytes[*p], bytes[*p + 1], bytes[*p + 2], bytes[*p + 3]]);
+            *p += 4;
+            v
+        };
+        let read_wstr = |p: &mut usize| -> String {
+            let mut units = Vec::new();
+            loop {
+                let u = read_u16(p);
+                if u == 0 {
+                    break;
+                }
+                units.push(u);
+            }
+            String::from_utf16(&units).expect("valid UTF-16 in DLGTEMPLATE")
+        };
+        let align_dword = |p: &mut usize| {
+            while !(*p).is_multiple_of(4) {
+                assert_eq!(bytes[*p], 0, "padding byte at offset {} must be 0", *p);
+                *p += 1;
+            }
+        };
+
+        let style = read_u32(&mut pos);
+        let _ex_style = read_u32(&mut pos);
+        let cdit = read_u16(&mut pos);
+        let _x = read_u16(&mut pos);
+        let _y = read_u16(&mut pos);
+        let _cx = read_u16(&mut pos);
+        let _cy = read_u16(&mut pos);
+        assert_eq!(read_u16(&mut pos), 0, "no menu expected");
+        assert_eq!(read_u16(&mut pos), 0, "default #32770 class expected");
+        let title = read_wstr(&mut pos);
+        assert_ne!(style & DS_SETFONT, 0, "DS_SETFONT must be set");
+        let font_size = read_u16(&mut pos);
+        let font_name = read_wstr(&mut pos);
+
+        let mut items = Vec::with_capacity(usize::from(cdit));
+        for _ in 0..cdit {
+            align_dword(&mut pos);
+            let offset = pos;
+            assert_eq!(offset % 4, 0, "every DLGITEMTEMPLATE must be DWORD-aligned");
+            let item_style = read_u32(&mut pos);
+            let _item_ex_style = read_u32(&mut pos);
+            let _ix = read_u16(&mut pos);
+            let _iy = read_u16(&mut pos);
+            let _icx = read_u16(&mut pos);
+            let _icy = read_u16(&mut pos);
+            let id = read_u16(&mut pos);
+            assert_eq!(
+                read_u16(&mut pos),
+                0xFFFF,
+                "predefined class marker expected"
+            );
+            let atom = read_u16(&mut pos);
+            let text = read_wstr(&mut pos);
+            assert_eq!(read_u16(&mut pos), 0, "no extra creation data expected");
+            items.push(ParsedDlgItem {
+                offset,
+                style: item_style,
+                id,
+                atom,
+                text,
+            });
+        }
+        align_dword(&mut pos);
+        assert_eq!(
+            pos,
+            bytes.len(),
+            "entire DLGTEMPLATE buffer must be consumed cleanly"
+        );
+        ParsedDlgTemplate {
+            style,
+            title,
+            font_size,
+            font_name,
+            items,
+        }
+    }
+
     #[test]
-    fn recovery_dialog_template_is_aligned_and_contains_body_and_both_buttons() {
+    fn recovery_dialog_template_parses_completely_with_alignment_defaults_noprefix_and_nuls() {
+        const SS_NOPREFIX: u32 = 0x0080;
+        const BS_DEFPUSHBUTTON: u32 = 0x0001;
+
         let bytes = build_recovery_dialog_template(
             "A sign-in was interrupted",
-            "Body mentioning Work",
+            "Body mentioning R&D Work",
             text::RECOVERY_RESTORE,
             text::RECOVERY_CONTINUE,
         );
         assert_eq!(bytes.len() % 4, 0, "DLGTEMPLATE must be DWORD-aligned");
-        // cdit (item count) at offset 8: Static + Restore + Continue = 3.
-        assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 3);
-        let utf16: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| u16::from_le_bytes(*c))
-            .collect();
-        let text_dump = String::from_utf16_lossy(&utf16);
-        assert!(text_dump.contains("A sign-in was interrupted"));
-        assert!(text_dump.contains("Body mentioning Work"));
-        assert!(text_dump.contains("Restore main profile"));
-        assert!(text_dump.contains("Continue sign-in"));
+        let parsed = parse_dialog_template(&bytes);
+        assert_eq!(parsed.title, "A sign-in was interrupted");
+        assert_eq!(parsed.font_size, 9);
+        assert_eq!(parsed.font_name, "Segoe UI");
+        assert_eq!(parsed.items.len(), 3);
+
+        // Item 0: Static body with SS_NOPREFIX so `&` is displayed literally.
+        assert_eq!(parsed.items[0].atom, 0x0082);
+        assert_ne!(
+            parsed.items[0].style & SS_NOPREFIX,
+            0,
+            "Static body must set SS_NOPREFIX"
+        );
+        assert_eq!(parsed.items[0].text, "Body mentioning R&D Work");
+
+        // Item 1: Default button (BS_DEFPUSHBUTTON) must be Restore (IDOK = 1).
+        assert_eq!(parsed.items[1].atom, 0x0080);
+        assert_eq!(parsed.items[1].id, 1);
+        assert_eq!(
+            parsed.items[1].style & BS_DEFPUSHBUTTON,
+            BS_DEFPUSHBUTTON,
+            "Restore must be the default button"
+        );
+        assert_eq!(parsed.items[1].text, text::RECOVERY_RESTORE);
+
+        // Item 2: Secondary button must be Continue (IDNO = 7) and NOT default.
+        assert_eq!(parsed.items[2].atom, 0x0080);
+        assert_eq!(parsed.items[2].id, 7);
+        assert_eq!(
+            parsed.items[2].style & BS_DEFPUSHBUTTON,
+            0,
+            "Continue must never be the default button"
+        );
+        assert_eq!(parsed.items[2].text, text::RECOVERY_CONTINUE);
+
+        // Interior NULs in any string must be stripped so they never corrupt DLGTEMPLATE framing.
+        let with_nuls = build_recovery_dialog_template(
+            "Title\0Injected",
+            "Body\0With\0&Nul",
+            "Restore\0Now",
+            "Continue\0Later",
+        );
+        let parsed_nuls = parse_dialog_template(&with_nuls);
+        assert_eq!(parsed_nuls.title, "TitleInjected");
+        assert_eq!(parsed_nuls.items.len(), 3);
+        assert_eq!(parsed_nuls.items[0].text, "BodyWith&Nul");
+        assert_eq!(parsed_nuls.items[1].text, "RestoreNow");
+        assert_eq!(parsed_nuls.items[2].text, "ContinueLater");
+    }
+
+    #[test]
+    fn recovery_command_result_accepts_only_bn_clicked() {
+        const BN_CLICKED: usize = 0;
+        const BN_DBLCLK: usize = 5;
+        const BN_SETFOCUS: usize = 6;
+        const BN_KILLFOCUS: usize = 7;
+        const IDOK: usize = 1;
+        const IDCANCEL: usize = 2;
+        const IDNO: usize = 7;
+
+        let make = |notify: usize, id: usize| (notify << 16) | id;
+        assert_eq!(recovery_command_result(make(BN_CLICKED, IDNO)), Some(7));
+        assert_eq!(recovery_command_result(make(BN_CLICKED, IDOK)), Some(2));
+        assert_eq!(recovery_command_result(make(BN_CLICKED, IDCANCEL)), Some(2));
+        assert_eq!(recovery_command_result(make(BN_CLICKED, 99)), None);
+        assert_eq!(recovery_command_result(make(BN_SETFOCUS, IDNO)), None);
+        assert_eq!(recovery_command_result(make(BN_KILLFOCUS, IDOK)), None);
+        assert_eq!(recovery_command_result(make(BN_DBLCLK, IDNO)), None);
     }
 }

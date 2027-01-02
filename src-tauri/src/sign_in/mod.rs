@@ -18,7 +18,7 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -27,10 +27,11 @@ use crate::api::{Account, ActionError, ActionResult, MarkerAccount, SignInStatus
 use crate::claude;
 use crate::claude::cookies::claude_version;
 use crate::claude::profile::{
-    resolve_default_profile_live, validate_main_path, MainProfileGuardError, STASH_SUFFIX,
+    describe_profile_lookup, resolve_default_profile_live, validate_main_path, DefaultProfile,
+    MainProfileGuardError, STASH_SUFFIX,
 };
-use crate::claude::ClaudeLookup;
-use crate::log::TimingsLog;
+use crate::claude::{ClaudeLookup, ProcessQueryError};
+use crate::log::{self, TimingsLog};
 use crate::store::{self, ConfigStore};
 use crate::text;
 use crate::window;
@@ -47,9 +48,92 @@ fn sign_in_enabled() -> bool {
     std::hint::black_box(SIGN_IN_ENABLED)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ActiveLiveSignIn {
+    target_card_id: Option<String>,
+}
+
+/// Tracks a sign-in that is starting or active in memory (even before the marker hits disk).
+/// Refuses Open, Close and Remove on Main and on the target card while held.
+pub(super) struct LiveSignInSlot {
+    inner: Mutex<Option<ActiveLiveSignIn>>,
+}
+
+pub(super) struct LiveSignInGuard<'a> {
+    slot: &'a LiveSignInSlot,
+    committed: bool,
+}
+
+impl LiveSignInSlot {
+    pub(super) const fn new() -> Self {
+        Self {
+            inner: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn try_reserve(
+        &self,
+        target_card_id: Option<String>,
+    ) -> Option<LiveSignInGuard<'_>> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_some() {
+            return None;
+        }
+        *g = Some(ActiveLiveSignIn { target_card_id });
+        Some(LiveSignInGuard {
+            slot: self,
+            committed: false,
+        })
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    pub(super) fn clear(&self) {
+        *self.inner.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub(super) fn refuses(&self, account: &Account) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(live) = g.as_ref() else {
+            return false;
+        };
+        store::is_main(account)
+            || live
+                .target_card_id
+                .as_deref()
+                .is_some_and(|id| id == account.id)
+    }
+}
+
+impl LiveSignInGuard<'_> {
+    pub(super) fn set_target_card(&self, card_id: String) {
+        let mut g = self.slot.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(live) = g.as_mut() {
+            live.target_card_id = Some(card_id);
+        }
+    }
+
+    pub(super) fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for LiveSignInGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.slot.clear();
+        }
+    }
+}
+
 /// Set while the live Tauri app has a sign-in starting or active in memory (even before the marker
 /// hits disk). Never touched by unit tests calling `refuses(&paths, ...)` directly.
-static ACTIVE_LIVE_FLOW: AtomicBool = AtomicBool::new(false);
+static ACTIVE_LIVE_SIGN_IN: LiveSignInSlot = LiveSignInSlot::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryChoice {
@@ -59,8 +143,9 @@ pub enum RecoveryChoice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartupOutcome {
-    /// Nothing left to show or resume.
-    Done,
+    /// Nothing left to show or resume (`reopen_main` is true when a marker with `main_was_running`
+    /// was cleanly restored or adopted, matching 1.0.6).
+    Done { reopen_main: bool },
     /// Show this warning notice to the person.
     Notice(Notice),
     /// Resume this verified signing-in marker (Main profile is proven set aside as a real folder).
@@ -212,10 +297,49 @@ impl SignIn<'_> {
     }
 
     /// Called when `finish` finds that the Main profile is already back in its slot (no stash):
-    /// never closes Claude or deletes the slot, only cleans up the marker and any leftover `.launcher-old`.
+    /// never closes Claude or deletes the slot. If the stash reappeared (or cannot be checked),
+    /// fails without deleting anything and keeps the marker; only moves `.launcher-old` when the
+    /// card folder is free.
     pub(super) fn abort_main_in_slot(&self, mut marker: Marker) -> SignInStatus {
         let result = (|| {
-            self.undo(&mut marker)?;
+            if real_dir_exists(&marker.stash)? || exists(&marker.stash)? {
+                return Err(io::Error::other(
+                    "the set-aside Main profile is still present",
+                ));
+            }
+            if marker.stashed && !exists(&marker.slot)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the Main profile is not in its folder and not where it was set aside",
+                ));
+            }
+            let card = marker.account.profile_dir.clone();
+            let olds = old_folders(&card)?;
+            let partial = format!("{card}{NEW_SUFFIX}");
+            let mut card_touched = Vec::new();
+            if exists(&partial)? {
+                card_touched.push(partial.clone());
+            }
+            let restore_old = !marker.account.is_new && !exists(&card)? && !olds.is_empty();
+            if restore_old {
+                card_touched.push(card.clone());
+                card_touched.extend(olds.iter().cloned());
+            }
+            let touched_refs: Vec<_> = card_touched.iter().map(String::as_str).collect();
+            self.require_free(false, &touched_refs)?;
+
+            if marker.state != State::SigningIn {
+                self.set_state(&mut marker, State::SigningIn)?;
+            }
+            self.disk.remove_tree(&partial)?;
+            if restore_old {
+                if let Some(old) = olds.last() {
+                    self.disk.move_dir(old, &card)?;
+                }
+            }
+            self.disk.remove_empty_dir(&self.paths.stash_root());
+            self.remove_discard();
+            self.delete_marker()?;
             Ok(SignInStatus::Failed { stash_path: None })
         })();
         self.settled(&marker, result)
@@ -513,14 +637,15 @@ pub(super) fn set_aside_folders(paths: &Paths) -> io::Result<Vec<String>> {
 }
 
 /// Whether `Continue sign-in` is safe at startup: ONLY when the marker is still `signing-in`,
-/// the card's drive is reachable, 1.0.x did not already move the session, and the Main profile
-/// is proven to be set aside as a real folder (never when `stashed == false` or stash is missing/link).
+/// the card's drive is reachable, 1.0.x is proven not to have moved the session (`Ok(false)`),
+/// and the Main profile is proven to be set aside as a real folder (never when `stashed == false`
+/// or stash is missing/link).
 pub fn can_continue(marker: &Marker) -> bool {
     marker.state == State::SigningIn
         && marker.stashed
         && matches!(real_dir_exists(&marker.stash), Ok(true))
         && exists(&marker.account.profile_dir).is_ok()
-        && !matches!(moved_by_1_0_x(marker), Ok(true))
+        && matches!(moved_by_1_0_x(marker), Ok(false))
 }
 
 /// Each folder with the place it came from, for the person to move it back. An MSIX Main folder is just named `Claude`,
@@ -564,7 +689,7 @@ pub fn recover_pending(
                 Ok(folders) if folders.is_empty() => {
                     flow.disk.remove_empty_dir(&flow.paths.stash_root());
                     flow.remove_discard();
-                    StartupOutcome::Done
+                    StartupOutcome::Done { reopen_main: false }
                 }
                 Ok(folders) => {
                     (flow.log)(
@@ -594,10 +719,10 @@ pub fn recover_pending(
         }
     };
 
-    // With the card's drive disconnected nothing can be restored yet: only the notice at the end is shown.
+    // With the card's drive disconnected (or 1.0.x move check unreadable) nothing can be restored yet.
     if marker.state == State::SigningIn
         && exists(&marker.account.profile_dir).is_ok()
-        && !matches!(moved_by_1_0_x(&marker), Ok(true))
+        && matches!(moved_by_1_0_x(&marker), Ok(false))
     {
         let allow_continue = can_continue(&marker);
         let choice = ask(
@@ -622,7 +747,9 @@ pub fn recover_pending(
         }
     ));
     let SignInStatus::Failed { stash_path } = status else {
-        return StartupOutcome::Done;
+        return StartupOutcome::Done {
+            reopen_main: marker.main_was_running,
+        };
     };
     StartupOutcome::Notice(failed_recovery_notice(flow.paths, &marker, stash_path))
 }
@@ -645,6 +772,56 @@ fn notice((title, body): (&'static str, String)) -> Notice {
     Notice { title, body }
 }
 
+fn decide_startup_recovery_choice(
+    n: Notice,
+    allow_continue: bool,
+    enabled: bool,
+    ask: impl FnOnce(&str, &str, bool) -> bool,
+) -> RecoveryChoice {
+    let offer = allow_continue && enabled;
+    let body = if offer {
+        n.body
+    } else {
+        // When Continue is disabled (step 7A), keep the Restore-only wording.
+        n.body.replace(
+            "Restore it now, or continue the sign-in.",
+            "Press OK to restore it now.",
+        )
+    };
+    if ask(n.title, &body, offer) && offer {
+        RecoveryChoice::Continue
+    } else {
+        RecoveryChoice::Restore
+    }
+}
+
+fn recover_at_startup_with<FAsk, FReopen, FResume, FNotify>(
+    flow: &SignIn,
+    enabled: bool,
+    ask: FAsk,
+    reopen_main: FReopen,
+    resume_continued: FResume,
+    notify: FNotify,
+) where
+    FAsk: Fn(&str, &str, bool) -> bool,
+    FReopen: FnOnce(),
+    FResume: FnOnce(Marker) -> Option<Notice>,
+    FNotify: FnOnce(Notice),
+{
+    match recover_pending(flow, &|n, allow_continue| {
+        decide_startup_recovery_choice(n, allow_continue, enabled, |t, b, o| ask(t, b, o))
+    }) {
+        StartupOutcome::Done { reopen_main: true } => reopen_main(),
+        StartupOutcome::Done { reopen_main: false } => {}
+        StartupOutcome::Notice(notice) => notify(notice),
+        StartupOutcome::Continue(marker) => {
+            if let Some(notice) = resume_continued(marker) {
+                notify(notice);
+            }
+        }
+    }
+}
+
 pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &TimingsLog) {
     let write = |line: String| {
         eprintln!("{line}");
@@ -658,6 +835,7 @@ pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &T
     if let Some(exe) = known_exe.as_deref() {
         manager.set_known_exe(exe);
     }
+    let reopen_exe = known_exe.clone();
     let programs = LivePrograms { known_exe };
     let flow = SignIn {
         paths: &paths,
@@ -671,33 +849,33 @@ pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &T
         },
         log: &write,
     };
-    match recover_pending(&flow, &|n, allow_continue| {
-        let offer = allow_continue && sign_in_enabled();
-        let body = if offer {
-            n.body
-        } else {
-            // When Continue is disabled (step 7A), keep the Restore-only wording.
-            n.body.replace(
-                "Restore it now, or continue the sign-in.",
-                "Press OK to restore it now.",
-            )
-        };
-        if window::ask_recovery_choice(n.title, &body, offer) {
-            RecoveryChoice::Continue
-        } else {
-            RecoveryChoice::Restore
-        }
-    }) {
-        StartupOutcome::Done => {}
-        StartupOutcome::Notice(notice) => {
-            window::show_warning_box_async(notice.title, notice.body);
-        }
-        StartupOutcome::Continue(marker) => {
-            if let Some(notice) = manager.resume_continued(marker) {
-                window::show_warning_box_async(notice.title, notice.body);
+    recover_at_startup_with(
+        &flow,
+        sign_in_enabled(),
+        window::ask_recovery_choice,
+        || {
+            // Parity with 1.0.6 (`SignInFlow::restore` + `openDefaultClaude`): after a clean
+            // Restore or Adopted recovery, reopen Main Claude when it had a visible window.
+            let exe = reopen_exe.filter(|p| Path::new(p).exists()).or_else(|| {
+                match accounts::find_claude_logged(config, log) {
+                    ClaudeLookup::Found { app, .. } => {
+                        manager.set_known_exe(&app.exe);
+                        Some(app.exe)
+                    }
+                    _ => None,
+                }
+            });
+            if let Some(exe) = exe {
+                if let Err(err) = claude::launch_claude(&exe, None) {
+                    write(format!(
+                        "recovery: could not reopen Main Claude after restore: {err}"
+                    ));
+                }
             }
-        }
-    }
+        },
+        |marker| manager.resume_continued(marker),
+        |notice| window::show_warning_box_async(notice.title, notice.body),
+    );
 }
 
 // ---------- While a sign-in is not finished ----------
@@ -742,11 +920,21 @@ pub fn blocks_update(paths: &Paths, flow_active: bool) -> bool {
         || !matches!(set_aside_folders(paths), Ok(folders) if folders.is_empty())
 }
 
-pub fn refuses_now(action: Action, account: &Account) -> bool {
-    if store::is_main(account) && ACTIVE_LIVE_FLOW.load(Ordering::SeqCst) {
+fn refuses_with_live(
+    live: &LiveSignInSlot,
+    paths: Option<&Paths>,
+    action: Action,
+    account: &Account,
+) -> bool {
+    if live.refuses(account) {
         return true;
     }
-    Paths::from_env().is_none_or(|paths| refuses(&paths, action, account))
+    paths.is_none_or(|p| refuses(p, action, account))
+}
+
+pub fn refuses_now(action: Action, account: &Account) -> bool {
+    let paths = Paths::from_env();
+    refuses_with_live(&ACTIVE_LIVE_SIGN_IN, paths.as_ref(), action, account)
 }
 
 // ---------- Live Tauri integration & IPC commands ----------
@@ -757,7 +945,9 @@ struct LiveFlowSystem {
     disk: Disk,
     known_exe: Mutex<Option<String>>,
     origin: Instant,
-    poller_running: AtomicBool,
+    poller_running: Arc<AtomicBool>,
+    window_ready: Arc<AtomicBool>,
+    live_slot: &'static LiveSignInSlot,
 }
 
 impl LiveFlowSystem {
@@ -907,14 +1097,16 @@ impl FlowSystem for LiveFlowSystem {
             SignInStatus::Done { .. } | SignInStatus::Cancelled | SignInStatus::Failed { .. }
         );
         if final_status {
-            ACTIVE_LIVE_FLOW.store(false, Ordering::SeqCst);
+            self.live_slot.clear();
         }
         if let SignInStatus::Done { ref account } = status {
             if let Some(accounts) = self.app.try_state::<AccountsState>() {
                 accounts.forget_signed_in(&account.id);
             }
         }
-        let _ = self.app.emit("launcher:sign-in", &status);
+        if self.window_ready.load(Ordering::SeqCst) {
+            let _ = self.app.emit("launcher:sign-in", &status);
+        }
     }
 
     fn log(&self, line: String) {
@@ -935,6 +1127,7 @@ impl FlowSystem for LiveFlowSystem {
 
 pub struct SignInManager {
     flow: Option<Arc<SignInFlow<LiveFlowSystem>>>,
+    live_slot: &'static LiveSignInSlot,
 }
 
 impl SignInManager {
@@ -947,12 +1140,17 @@ impl SignInManager {
                     disk: Disk::new(),
                     known_exe: Mutex::new(None),
                     origin: Instant::now(),
-                    poller_running: AtomicBool::new(false),
+                    poller_running: Arc::new(AtomicBool::new(false)),
+                    window_ready: Arc::new(AtomicBool::new(false)),
+                    live_slot: &ACTIVE_LIVE_SIGN_IN,
                 },
                 FlowTimings::default(),
             )
         });
-        Self { flow }
+        Self {
+            flow,
+            live_slot: &ACTIVE_LIVE_SIGN_IN,
+        }
     }
 
     fn set_known_exe(&self, exe: &str) {
@@ -961,8 +1159,9 @@ impl SignInManager {
         }
     }
 
+    #[allow(dead_code)] // Used by step 7B window-close and update checks.
     pub fn is_active(&self) -> bool {
-        self.flow.as_ref().is_some_and(|f| f.is_active())
+        self.live_slot.is_active() || self.flow.as_ref().is_some_and(|f| f.is_active())
     }
 
     pub fn current_status(&self) -> Option<SignInStatus> {
@@ -970,65 +1169,168 @@ impl SignInManager {
     }
 
     fn ensure_poller(&self) {
-        let Some(flow) = self.flow.as_ref().map(Arc::clone) else {
+        let Some(flow) = &self.flow else {
             return;
         };
-        if flow.sys.poller_running.swap(true, Ordering::SeqCst) {
+        ensure_poller_with(
+            flow,
+            &flow.sys.poller_running,
+            Duration::from_secs(1),
+            |task| {
+                std::thread::Builder::new()
+                    .name("sign-in-poll".to_string())
+                    .spawn(task)
+                    .map(|_| ())
+            },
+        );
+    }
+
+    /// Called from `window::cards_shown` once `AccountsState`, `SignInManager`, the main window
+    /// and JS event listeners are ready. Enables live event emission and starts polling if a
+    /// startup `Continue` sign-in is waiting.
+    pub fn on_window_ready(&self) {
+        let Some(flow) = &self.flow else {
             return;
-        }
-        let _ = std::thread::Builder::new()
-            .name("sign-in-poll".to_string())
-            .spawn(move || loop {
-                while flow.is_active() {
-                    std::thread::sleep(Duration::from_secs(1));
-                    if flow.is_active() {
-                        flow.poll();
-                    }
-                }
-                flow.sys.poller_running.store(false, Ordering::SeqCst);
-                if !flow.is_active() || flow.sys.poller_running.swap(true, Ordering::SeqCst) {
-                    break;
-                }
-            });
+        };
+        on_window_ready_with(flow, &flow.sys.window_ready, || self.ensure_poller());
     }
 
     fn resume_continued(&self, marker: Marker) -> Option<Notice> {
         let Some(flow) = &self.flow else {
             return None;
         };
-        ACTIVE_LIVE_FLOW.store(true, Ordering::SeqCst);
-        let status = flow.recover(marker.clone(), RecoveryChoice::Continue);
-        if flow.is_active() {
-            self.ensure_poller();
-            return None;
-        }
-        ACTIVE_LIVE_FLOW.store(false, Ordering::SeqCst);
-        if let SignInStatus::Failed { stash_path } = status {
-            return Some(failed_recovery_notice(
-                flow.sys.paths(),
-                &marker,
-                stash_path,
-            ));
-        }
-        None
+        resume_continued_with(flow, self.live_slot, &flow.sys.window_ready, marker, || {
+            self.ensure_poller()
+        })
     }
 }
 
-fn run_start_sign_in(
+fn ensure_poller_with<S, FSpawn>(
+    flow: &Arc<SignInFlow<S>>,
+    poller_running: &Arc<AtomicBool>,
+    poll_interval: Duration,
+    spawn: FSpawn,
+) where
+    S: FlowSystem,
+    FSpawn: FnOnce(Box<dyn FnOnce() + Send + 'static>) -> io::Result<()>,
+{
+    if !flow.is_active() {
+        return;
+    }
+    if poller_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let flow_for_thread = Arc::clone(flow);
+    let flag_for_thread = Arc::clone(poller_running);
+    if let Err(err) = spawn(Box::new(move || loop {
+        while flow_for_thread.is_active() {
+            std::thread::sleep(poll_interval);
+            if flow_for_thread.is_active() {
+                flow_for_thread.poll();
+            }
+        }
+        flag_for_thread.store(false, Ordering::SeqCst);
+        if !flow_for_thread.is_active() || flag_for_thread.swap(true, Ordering::SeqCst) {
+            break;
+        }
+    })) {
+        eprintln!("Could not start sign-in poller: {err}");
+        poller_running.store(false, Ordering::SeqCst);
+    }
+}
+
+fn on_window_ready_with<S, FStartPoller>(
+    flow: &Arc<SignInFlow<S>>,
+    window_ready: &AtomicBool,
+    start_poller: FStartPoller,
+) where
+    S: FlowSystem,
+    FStartPoller: FnOnce(),
+{
+    window_ready.store(true, Ordering::SeqCst);
+    if flow.is_active() {
+        start_poller();
+    }
+}
+
+fn resume_continued_with<S, FStartPoller>(
+    flow: &Arc<SignInFlow<S>>,
+    live_slot: &LiveSignInSlot,
+    window_ready: &AtomicBool,
+    marker: Marker,
+    start_poller: FStartPoller,
+) -> Option<Notice>
+where
+    S: FlowSystem,
+    FStartPoller: FnOnce(),
+{
+    let live_guard = live_slot.try_reserve(Some(marker.account.id.clone()))?;
+    let status = flow.recover(marker.clone(), RecoveryChoice::Continue);
+    if flow.is_active() {
+        live_guard.commit();
+        // Do not start polling before `cards_shown` (`window_ready`): `AccountsState`,
+        // `SignInManager`, the main window and JS listeners do not exist yet.
+        if window_ready.load(Ordering::SeqCst) {
+            start_poller();
+        }
+        return None;
+    }
+    if let SignInStatus::Failed { stash_path } = status {
+        return Some(failed_recovery_notice(
+            flow.sys.paths(),
+            &marker,
+            stash_path,
+        ));
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_start_sign_in_with<S, FFind, FProfile, FRunning, FBeforeStart, FStarted>(
+    enabled: bool,
     store: &ConfigStore,
-    sign_in: &SignInManager,
+    accounts: &AccountsState,
+    flow: Option<&Arc<SignInFlow<S>>>,
+    live_slot: &LiveSignInSlot,
     log: &TimingsLog,
     target: SignInTarget,
-) -> Option<ActionError> {
-    if !sign_in_enabled() {
+    find_claude: FFind,
+    resolve_profile: FProfile,
+    is_card_running: FRunning,
+    on_before_start: FBeforeStart,
+    on_started: FStarted,
+) -> Option<ActionError>
+where
+    S: FlowSystem,
+    FFind: FnOnce() -> ClaudeLookup,
+    FProfile: FnOnce(Option<&str>, &str, &str) -> DefaultProfile,
+    FRunning: FnOnce(&str, &str) -> Result<bool, ProcessQueryError>,
+    FBeforeStart: FnOnce(&str),
+    FStarted: FnOnce(),
+{
+    if !enabled {
         return Some(ActionError::NoProfile);
     }
-    let Some(flow) = &sign_in.flow else {
+    let Some(flow) = flow else {
         return Some(ActionError::NoProfile);
     };
-    if sign_in.is_active() {
+    // Reserve the shared action lock and live sign-in slot BEFORE any slow lookup so another
+    // `start_sign_in`, `open_account`, `close_account` or `remove_account` cannot race through.
+    let _action_guard = match accounts.try_acquire_sign_in_action() {
+        Some(guard) => guard,
+        None => return Some(ActionError::Pending),
+    };
+    if flow.is_active() {
         return Some(ActionError::Pending);
     }
+    let initial_target_id = match &target {
+        SignInTarget::Existing { account_id } => Some(account_id.clone()),
+        SignInTarget::New { .. } => None,
+    };
+    let live_guard = match live_slot.try_reserve(initial_target_id) {
+        Some(guard) => guard,
+        None => return Some(ActionError::Pending),
+    };
 
     let t0 = Instant::now();
     let kind = match &target {
@@ -1037,7 +1339,7 @@ fn run_start_sign_in(
     };
     log.write(format!("--- {kind}"));
 
-    let claude = accounts::find_claude_logged(store, log);
+    let claude = find_claude();
     let (exe, family) = match claude {
         ClaudeLookup::Found { app, .. } => (app.exe, app.family),
         other => return claude::lookup_error(&other),
@@ -1048,11 +1350,18 @@ fn run_start_sign_in(
     // Never use the cached profile path: only a fresh lookup is safe before moving the Main profile.
     let t1 = Instant::now();
     let local_appdata = flow.sys.paths().local_appdata.clone();
-    let found = resolve_default_profile_live(family.as_deref(), Some(&exe), Some(&local_appdata));
+    let found = resolve_profile(family.as_deref(), &exe, &local_appdata);
     log.write(format!(
         "start: find the main profile: {} ms",
         t1.elapsed().as_millis()
     ));
+    let report = describe_profile_lookup(&found, &log::format_utc_iso(SystemTime::now()));
+    if found.slot.is_none() {
+        eprintln!("{report}");
+    }
+    if let Err(err) = fs::write(store.sign_in_log_path(), report) {
+        eprintln!("Could not write {}: {err}", store.sign_in_log_path());
+    }
     let Some(slot) = found.slot else {
         return Some(ActionError::NoProfile);
     };
@@ -1086,10 +1395,7 @@ fn run_start_sign_in(
         SignInTarget::Existing { account_id } => {
             let card = cfg.accounts.iter().find(|a| a.id == account_id)?;
             let profile_dir = card.profile_dir.clone()?;
-            if !matches!(
-                claude::is_profile_running_strict(Some(&profile_dir), Some(&exe)),
-                Ok(false)
-            ) {
+            if !matches!(is_card_running(&profile_dir, &exe), Ok(false)) {
                 return Some(ActionError::Running);
             }
             MarkerAccount {
@@ -1103,17 +1409,15 @@ fn run_start_sign_in(
         }
     };
 
-    sign_in.set_known_exe(&exe);
-    ACTIVE_LIVE_FLOW.store(true, Ordering::SeqCst);
+    live_guard.set_target_card(account.id.clone());
+    on_before_start(&exe);
     match flow.start(&slot, account) {
         Ok(()) => {
-            sign_in.ensure_poller();
+            live_guard.commit();
+            on_started();
             None
         }
         Err(err) => {
-            if !flow.is_active() {
-                ACTIVE_LIVE_FLOW.store(false, Ordering::SeqCst);
-            }
             log.write(format!(
                 "start: stopped ({err:?}): {} ms",
                 t0.elapsed().as_millis()
@@ -1121,6 +1425,36 @@ fn run_start_sign_in(
             Some(err)
         }
     }
+}
+
+fn run_start_sign_in(
+    store: &ConfigStore,
+    accounts: &AccountsState,
+    sign_in: &SignInManager,
+    log: &TimingsLog,
+    target: SignInTarget,
+) -> Option<ActionError> {
+    run_start_sign_in_with(
+        sign_in_enabled(),
+        store,
+        accounts,
+        sign_in.flow.as_ref(),
+        sign_in.live_slot,
+        log,
+        target,
+        || accounts::find_claude_logged(store, log),
+        |family, exe, local_appdata| {
+            resolve_default_profile_live(family, Some(exe), Some(local_appdata))
+        },
+        |profile_dir, exe| claude::is_profile_running_strict(Some(profile_dir), Some(exe)),
+        |exe| {
+            sign_in.set_known_exe(exe);
+            if let Some(flow) = &sign_in.flow {
+                flow.sys.window_ready.store(true, Ordering::SeqCst);
+            }
+        },
+        || sign_in.ensure_poller(),
+    )
 }
 
 #[tauri::command]
@@ -1131,7 +1465,7 @@ pub async fn start_sign_in(app: AppHandle, target: SignInTarget) -> ActionResult
         let accounts = app_task.state::<AccountsState>();
         let sign_in = app_task.state::<SignInManager>();
         let log = app_task.state::<TimingsLog>();
-        let error = run_start_sign_in(&store, &sign_in, &log, target);
+        let error = run_start_sign_in(&store, &accounts, &sign_in, &log, target);
         let latest = store.current();
         ActionResult {
             state: accounts::build_state(&app_task, &store, &accounts, &latest),

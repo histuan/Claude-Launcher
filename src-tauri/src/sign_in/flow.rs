@@ -19,8 +19,11 @@
 // - Transient process query errors during `finish` retry before failing safely with marker kept (F15 T7).
 // - Sign in again's not-signed-in guard resets `cookie_base` before reopening Claude so `Wait longer`
 //   never force-ends again until a new cookie write occurs after the reopen (F15 T11, T17).
+use std::collections::VecDeque;
+use std::io;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::ThreadId;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::api::{ActionError, MarkerAccount, SignInStatus, StartStep};
@@ -124,6 +127,13 @@ pub trait FlowSystem: Send + Sync + 'static {
     fn has_window_wait(&self) -> bool {
         true
     }
+    /// Spawns the background window-wait thread. Overridable in tests to simulate spawn failures.
+    fn spawn_window_wait(&self, task: Box<dyn FnOnce() + Send + 'static>) -> io::Result<()> {
+        std::thread::Builder::new()
+            .name("sign-in-window-wait".to_string())
+            .spawn(task)
+            .map(|_| ())
+    }
     fn focus_default(
         &self,
         open_again: Arc<dyn Fn() + Send + Sync>,
@@ -158,12 +168,19 @@ struct FlowState {
     opening_again: bool,
     current_status: Option<SignInStatus>,
     last_outcome: Option<SignInStatus>,
+    /// FIFO queue serializing state transitions with `sys.on_status` delivery so stale statuses
+    /// (e.g. `Checking` / `NotFound`) can never be emitted after `Saving` / `NotSaved` / `Cancelled`.
+    pending_statuses: VecDeque<(u64, SignInStatus)>,
+    status_seq: u64,
+    drained_seq: u64,
+    draining_thread: Option<ThreadId>,
 }
 
 impl FlowState {
     fn reset_active(&mut self) {
         self.marker = None;
         self.session_id = self.session_id.wrapping_add(1);
+        self.checking = false;
         self.not_saved = false;
         self.cookie_base = None;
         self.window_cookies = None;
@@ -171,6 +188,14 @@ impl FlowState {
         self.baseline_set = true;
         self.window_wait = self.window_wait.wrapping_add(1);
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinishOrigin {
+    Auto,
+    Confirm,
+    Hand,
+    WaitLonger,
 }
 
 pub struct SignInFlow<S: FlowSystem> {
@@ -194,10 +219,24 @@ fn div_ceil_duration(total: Duration, step: Duration) -> usize {
 
 struct StartingGuard<'a, S: FlowSystem> {
     flow: &'a SignInFlow<S>,
+    armed: bool,
+}
+
+impl<'a, S: FlowSystem> StartingGuard<'a, S> {
+    fn new(flow: &'a SignInFlow<S>) -> Self {
+        Self { flow, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
 }
 
 impl<S: FlowSystem> Drop for StartingGuard<'_, S> {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let mut g = self.flow.lock();
         g.starting = false;
         if g.marker.is_none() {
@@ -209,10 +248,24 @@ impl<S: FlowSystem> Drop for StartingGuard<'_, S> {
 
 struct BusyGuard<'a, S: FlowSystem> {
     flow: &'a SignInFlow<S>,
+    armed: bool,
+}
+
+impl<'a, S: FlowSystem> BusyGuard<'a, S> {
+    fn new(flow: &'a SignInFlow<S>) -> Self {
+        Self { flow, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
 }
 
 impl<S: FlowSystem> Drop for BusyGuard<'_, S> {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let mut g = self.flow.lock();
         g.busy = false;
         self.flow.cv.notify_all();
@@ -221,13 +274,34 @@ impl<S: FlowSystem> Drop for BusyGuard<'_, S> {
 
 struct CheckingGuard<'a, S: FlowSystem> {
     flow: &'a SignInFlow<S>,
+    session_id: u64,
+    armed: bool,
+}
+
+impl<'a, S: FlowSystem> CheckingGuard<'a, S> {
+    fn new(flow: &'a SignInFlow<S>, session_id: u64) -> Self {
+        Self {
+            flow,
+            session_id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
 }
 
 impl<S: FlowSystem> Drop for CheckingGuard<'_, S> {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let mut g = self.flow.lock();
-        g.checking = false;
-        self.flow.cv.notify_all();
+        if g.session_id == self.session_id {
+            g.checking = false;
+            self.flow.cv.notify_all();
+        }
     }
 }
 
@@ -291,7 +365,7 @@ impl<S: FlowSystem> SignInFlow<S> {
     /// True from the very first step of `start()` until the sign-in settles (`Done`, `Cancelled`, `Failed`).
     pub fn is_active(&self) -> bool {
         let g = self.lock();
-        g.starting || g.marker.is_some()
+        g.starting || g.busy || g.marker.is_some()
     }
 
     pub fn current_status(&self) -> Option<SignInStatus> {
@@ -318,17 +392,88 @@ impl<S: FlowSystem> SignInFlow<S> {
         })
     }
 
-    fn emit_status(&self, status: SignInStatus) {
-        {
-            let mut g = self.lock();
-            if is_final_status(&status) {
-                g.current_status = None;
-                g.last_outcome = Some(status.clone());
-            } else {
-                g.current_status = Some(status.clone());
-            }
+    fn enqueue_status_locked(g: &mut FlowState, status: SignInStatus) -> u64 {
+        if is_final_status(&status) {
+            g.current_status = None;
+            g.last_outcome = Some(status.clone());
+        } else {
+            g.current_status = Some(status.clone());
         }
-        self.sys.on_status(status);
+        g.status_seq += 1;
+        let seq = g.status_seq;
+        g.pending_statuses.push_back((seq, status));
+        seq
+    }
+
+    fn drain_statuses_up_to(&self, target_seq: u64) {
+        let me = std::thread::current().id();
+        let mut drained_any = false;
+        loop {
+            let next = {
+                let mut g = self.lock();
+                if g.draining_thread == Some(me) {
+                    // Re-entrant call from inside `sys.on_status` on the same thread:
+                    // the outer frame drains all newly enqueued statuses right after returning.
+                    return;
+                }
+                if g.draining_thread.is_some() {
+                    if g.drained_seq >= target_seq {
+                        return;
+                    }
+                    drop(self.cv.wait(g).unwrap_or_else(|e| e.into_inner()));
+                    continue;
+                }
+                if g.pending_statuses.is_empty() && (drained_any || g.drained_seq >= target_seq) {
+                    return;
+                }
+                let Some((seq, status)) = g.pending_statuses.pop_front() else {
+                    return;
+                };
+                g.draining_thread = Some(me);
+                (seq, status)
+            };
+            drained_any = true;
+            struct DrainGuard<'a, S: FlowSystem> {
+                flow: &'a SignInFlow<S>,
+                seq: u64,
+            }
+            impl<S: FlowSystem> Drop for DrainGuard<'_, S> {
+                fn drop(&mut self) {
+                    let mut g = self.flow.lock();
+                    if self.seq > g.drained_seq {
+                        g.drained_seq = self.seq;
+                    }
+                    g.draining_thread = None;
+                    self.flow.cv.notify_all();
+                }
+            }
+            let guard = DrainGuard {
+                flow: self,
+                seq: next.0,
+            };
+            self.sys.on_status(next.1);
+            drop(guard);
+        }
+    }
+
+    fn emit_status(&self, status: SignInStatus) {
+        let seq = {
+            let mut g = self.lock();
+            Self::enqueue_status_locked(&mut g, status)
+        };
+        self.drain_statuses_up_to(seq);
+    }
+
+    fn emit_status_if(&self, check: impl FnOnce(&FlowState) -> bool, status: SignInStatus) -> bool {
+        let seq = {
+            let mut g = self.lock();
+            if !check(&g) {
+                return false;
+            }
+            Self::enqueue_status_locked(&mut g, status)
+        };
+        self.drain_statuses_up_to(seq);
+        true
     }
 
     fn step(&self, step: StartStep) {
@@ -351,12 +496,12 @@ impl<S: FlowSystem> SignInFlow<S> {
     pub fn start(self: &Arc<Self>, slot: &str, account: MarkerAccount) -> Result<(), ActionError> {
         {
             let mut g = self.lock();
-            if g.starting || g.marker.is_some() {
+            if g.starting || g.busy || g.marker.is_some() {
                 return Err(ActionError::Pending);
             }
             g.starting = true;
         }
-        let _starting_guard = StartingGuard { flow: self };
+        let mut starting_guard = StartingGuard::new(self);
         let t0 = self.sys.now();
 
         // 1. Validate paths and pre-check everything BEFORE closing Main Claude (1.0.6 lessons 1 & 2).
@@ -469,10 +614,17 @@ impl<S: FlowSystem> SignInFlow<S> {
         }
         self.log_since("start: open the sign-in window", t2);
 
-        // 5. Capture baseline once the sign-in window shows (or immediately when no window wait).
+        // 5. Release `starting`, capture baseline once the sign-in window shows, and emit Waiting.
+        let seq = {
+            let mut g = self.lock();
+            g.starting = false;
+            starting_guard.disarm();
+            self.cv.notify_all();
+            Self::enqueue_status_locked(&mut g, SignInStatus::Waiting)
+        };
         self.begin_window_wait(session_id, marker, true);
         self.log_since("start: total", t0);
-        self.emit_status(SignInStatus::Waiting);
+        self.drain_statuses_up_to(seq);
         Ok(())
     }
 
@@ -529,6 +681,9 @@ impl<S: FlowSystem> SignInFlow<S> {
     fn begin_window_wait(self: &Arc<Self>, session_id: u64, marker: Marker, take_baseline: bool) {
         let wait_id = {
             let mut g = self.lock();
+            if g.session_id != session_id || g.marker.is_none() || g.busy {
+                return;
+            }
             g.window_wait = g.window_wait.wrapping_add(1);
             g.window_wait
         };
@@ -576,14 +731,19 @@ impl<S: FlowSystem> SignInFlow<S> {
             })
         };
 
-        let _ = std::thread::Builder::new()
-            .name("sign-in-window-wait".to_string())
-            .spawn(move || {
-                flow.sys.focus_default(open_again, is_stale);
-                if take_baseline {
-                    flow.capture_baseline(session_id, &slot);
-                }
-            });
+        let spawn_slot = slot.clone();
+        if let Err(err) = self.sys.spawn_window_wait(Box::new(move || {
+            flow.sys.focus_default(open_again, is_stale);
+            if take_baseline {
+                flow.capture_baseline(session_id, &spawn_slot);
+            }
+        })) {
+            self.sys
+                .log(format!("start: could not watch the sign-in window: {err}"));
+            if take_baseline {
+                self.capture_baseline(session_id, &slot);
+            }
+        }
     }
 
     fn capture_baseline(&self, session_id: u64, slot: &str) {
@@ -619,16 +779,16 @@ impl<S: FlowSystem> SignInFlow<S> {
     pub fn poll(self: &Arc<Self>) {
         let (session_id, slot, baseline) = {
             let g = self.lock();
+            if g.starting || g.busy || g.not_saved || !g.baseline_set {
+                return;
+            }
             let Some(marker) = g.marker.as_ref() else {
                 return;
             };
-            if g.busy || g.not_saved || !g.baseline_set {
-                return;
-            }
             (g.session_id, marker.slot.clone(), g.baseline.clone())
         };
         if self.detect_new_account_key(&slot, &baseline) {
-            self.finish_session(session_id);
+            self.finish_session(session_id, FinishOrigin::Auto, None);
         }
     }
 
@@ -636,7 +796,7 @@ impl<S: FlowSystem> SignInFlow<S> {
     pub fn confirm(self: &Arc<Self>) {
         let (session_id, slot) = {
             let mut g = self.lock();
-            if g.busy || g.checking || g.not_saved {
+            if g.starting || g.busy || g.checking || g.not_saved {
                 return;
             }
             let Some(slot) = g.marker.as_ref().map(|m| m.slot.clone()) else {
@@ -645,15 +805,20 @@ impl<S: FlowSystem> SignInFlow<S> {
             g.checking = true;
             (g.session_id, slot)
         };
-        let _checking_guard = CheckingGuard { flow: self };
+        let mut checking_guard = CheckingGuard::new(self, session_id);
 
-        // Wait until the initial window baseline is ready (wakes immediately on cancel/finish).
+        // Wait until the initial window baseline is ready (wakes immediately on cancel/finish/notSaved).
         {
             let mut g = self.lock();
-            while !g.baseline_set && g.session_id == session_id && g.marker.is_some() && !g.busy {
+            while !g.baseline_set
+                && g.session_id == session_id
+                && g.marker.is_some()
+                && !g.busy
+                && !g.not_saved
+            {
                 g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
             }
-            if g.session_id != session_id || g.marker.is_none() || g.busy {
+            if g.session_id != session_id || g.marker.is_none() || g.busy || g.not_saved {
                 return;
             }
         }
@@ -663,7 +828,7 @@ impl<S: FlowSystem> SignInFlow<S> {
         loop {
             let baseline = {
                 let g = self.lock();
-                if g.session_id != session_id || g.marker.is_none() || g.busy {
+                if g.session_id != session_id || g.marker.is_none() || g.busy || g.not_saved {
                     return;
                 }
                 g.baseline.clone()
@@ -671,15 +836,8 @@ impl<S: FlowSystem> SignInFlow<S> {
             if self.detect_new_account_key(&slot, &baseline)
                 || profile_ever_signed_in(Path::new(&slot))
             {
-                self.finish_session(session_id);
+                self.finish_session(session_id, FinishOrigin::Confirm, Some(&mut checking_guard));
                 return;
-            }
-            // Re-check after reading disk so Cancel is never re-enabled once finishing started.
-            {
-                let g = self.lock();
-                if g.session_id != session_id || g.marker.is_none() || g.busy {
-                    return;
-                }
             }
             let now = self.sys.now();
             if now >= deadline {
@@ -690,57 +848,110 @@ impl<S: FlowSystem> SignInFlow<S> {
                 break;
             }
             if shown != Some(left) {
-                self.emit_status(SignInStatus::Checking { seconds_left: left });
+                let emitted = self.emit_status_if(
+                    |g| g.session_id == session_id && g.marker.is_some() && !g.busy && !g.not_saved,
+                    SignInStatus::Checking { seconds_left: left },
+                );
+                if !emitted {
+                    return;
+                }
                 shown = Some(left);
+            } else {
+                let g = self.lock();
+                if g.session_id != session_id || g.marker.is_none() || g.busy || g.not_saved {
+                    return;
+                }
             }
             self.sys.sleep(self.timings.poll);
         }
 
-        let still_waiting = {
-            let g = self.lock();
-            g.session_id == session_id && g.marker.is_some() && !g.busy
+        // Release `checking` BEFORE emitting `NotFound` so an immediate click works, and serialize
+        // the check + enqueue so `NotFound` can never fire after `Saving`, `NotSaved` or `Cancelled`.
+        let seq = {
+            let mut g = self.lock();
+            if g.session_id == session_id {
+                g.checking = false;
+                checking_guard.disarm();
+                self.cv.notify_all();
+            }
+            if g.session_id == session_id && g.marker.is_some() && !g.busy && !g.not_saved {
+                Some(Self::enqueue_status_locked(&mut g, SignInStatus::NotFound))
+            } else {
+                None
+            }
         };
-        if still_waiting {
-            self.emit_status(SignInStatus::NotFound);
+        if let Some(seq) = seq {
+            self.drain_statuses_up_to(seq);
         }
     }
 
     /// "I'm signed in" after `NotFound`: finishes without the key/cookie-name signal (cookie write still required).
     pub fn finish_by_hand(self: &Arc<Self>) {
         let session_id = {
-            let mut g = self.lock();
-            if g.marker.is_none() || g.busy || g.checking || g.not_saved {
+            let g = self.lock();
+            if g.starting || g.marker.is_none() || g.busy || g.checking || g.not_saved {
                 return;
-            }
-            if g.cookie_base.is_none() {
-                g.cookie_base = g.window_cookies.clone();
             }
             g.session_id
         };
-        self.sys.log("finish: by hand (I'm signed in)".to_string());
-        self.finish_session(session_id);
+        self.finish_session(session_id, FinishOrigin::Hand, None);
     }
 
     /// "Wait longer" after `NotSaved`: another ~45 s wait for the cookie write using the saved `cookie_base`.
     pub fn wait_longer(self: &Arc<Self>) {
         let session_id = {
-            let mut g = self.lock();
-            if g.marker.is_none() || g.busy || !g.not_saved {
+            let g = self.lock();
+            if g.starting || g.marker.is_none() || g.busy || !g.not_saved {
                 return;
             }
-            g.not_saved = false;
             g.session_id
         };
-        self.finish_session(session_id);
+        self.finish_session(session_id, FinishOrigin::WaitLonger, None);
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_finish_auto_current(self: &Arc<Self>) {
+        let session_id = self.lock().session_id;
+        self.finish_session(session_id, FinishOrigin::Auto, None);
     }
 
     // ---------- Finish (steps 6-7) ----------
 
-    fn finish_session(self: &Arc<Self>, session_id: u64) {
+    fn finish_session(
+        self: &Arc<Self>,
+        session_id: u64,
+        origin: FinishOrigin,
+        checking_guard: Option<&mut CheckingGuard<'_, S>>,
+    ) {
         let (marker, mut cookie_base) = {
             let mut g = self.lock();
-            if g.session_id != session_id || g.marker.is_none() || g.busy {
+            if g.starting || g.session_id != session_id || g.marker.is_none() || g.busy {
                 return;
+            }
+            match origin {
+                FinishOrigin::WaitLonger => {
+                    if !g.not_saved {
+                        return;
+                    }
+                    g.not_saved = false;
+                }
+                FinishOrigin::Hand => {
+                    if g.checking || g.not_saved {
+                        return;
+                    }
+                    if g.cookie_base.is_none() {
+                        g.cookie_base = g.window_cookies.clone();
+                    }
+                }
+                FinishOrigin::Auto | FinishOrigin::Confirm => {
+                    if g.not_saved {
+                        return;
+                    }
+                }
+            }
+            if let Some(cg) = checking_guard {
+                g.checking = false;
+                cg.disarm();
             }
             g.busy = true;
             self.cv.notify_all();
@@ -755,7 +966,10 @@ impl<S: FlowSystem> SignInFlow<S> {
             };
             (marker, g.cookie_base.clone())
         };
-        let _busy_guard = BusyGuard { flow: self };
+        let mut busy_guard = BusyGuard::new(self);
+        if matches!(origin, FinishOrigin::Hand) {
+            self.sys.log("finish: by hand (I'm signed in)".to_string());
+        }
 
         // Before Claude is ended or anything moves: without a proven stash, the slot holds the Main profile (F15 I1/I2).
         match self.slot_is_throwaway(&marker) {
@@ -776,14 +990,21 @@ impl<S: FlowSystem> SignInFlow<S> {
                 {
                     self.reopen_main_if_needed(marker.main_was_running);
                 }
-                self.emit_status(outcome);
+                let seq = {
+                    let mut g = self.lock();
+                    g.busy = false;
+                    busy_guard.disarm();
+                    self.cv.notify_all();
+                    Self::enqueue_status_locked(&mut g, outcome)
+                };
+                self.drain_statuses_up_to(seq);
                 return;
             }
             Err(err) => {
                 self.sys.log(format!(
                     "finish: could not check the set-aside folder: {err}"
                 ));
-                self.fail_session(&marker);
+                self.fail_session_releasing(&marker, Some(&mut busy_guard));
                 return;
             }
         }
@@ -800,12 +1021,16 @@ impl<S: FlowSystem> SignInFlow<S> {
             t0,
         );
         if !written {
-            {
+            let seq = {
                 let mut g = self.lock();
                 g.not_saved = true;
                 g.cookie_base = cookie_base;
-            }
-            self.emit_status(SignInStatus::NotSaved);
+                g.busy = false;
+                busy_guard.disarm();
+                self.cv.notify_all();
+                Self::enqueue_status_locked(&mut g, SignInStatus::NotSaved)
+            };
+            self.drain_statuses_up_to(seq);
             return;
         }
 
@@ -823,7 +1048,7 @@ impl<S: FlowSystem> SignInFlow<S> {
             Err(err) => {
                 self.sys
                     .log(format!("finish: close the sign-in Claude: error ({err})"));
-                self.fail_session(&marker);
+                self.fail_session_releasing(&marker, Some(&mut busy_guard));
                 return;
             }
         };
@@ -832,7 +1057,7 @@ impl<S: FlowSystem> SignInFlow<S> {
             t0,
         );
         if matches!(closed, CloseResult::StillRunning | CloseResult::Reopened) {
-            self.fail_session(&marker);
+            self.fail_session_releasing(&marker, Some(&mut busy_guard));
             return;
         }
 
@@ -844,14 +1069,20 @@ impl<S: FlowSystem> SignInFlow<S> {
             );
             // F15 T11: recalibrate cookie_base before reopening so Wait longer waits for a new write.
             let fresh_base = cookie_db_stats(Path::new(&marker.slot));
-            {
+            let _ = self.sys.launch_default();
+            // Release `busy` BEFORE `begin_window_wait` (so the new window wait is not immediately
+            // stale) and BEFORE emitting `NotSaved` (so an immediate click on Wait longer / Cancel works).
+            let seq = {
                 let mut g = self.lock();
                 g.cookie_base = Some(fresh_base);
                 g.not_saved = true;
-            }
-            let _ = self.sys.launch_default();
+                g.busy = false;
+                busy_guard.disarm();
+                self.cv.notify_all();
+                Self::enqueue_status_locked(&mut g, SignInStatus::NotSaved)
+            };
             self.begin_window_wait(session_id, marker, false);
-            self.emit_status(SignInStatus::NotSaved);
+            self.drain_statuses_up_to(seq);
             return;
         }
 
@@ -877,7 +1108,14 @@ impl<S: FlowSystem> SignInFlow<S> {
             }
             _ => {}
         }
-        self.emit_status(outcome);
+        let seq = {
+            let mut g = self.lock();
+            g.busy = false;
+            busy_guard.disarm();
+            self.cv.notify_all();
+            Self::enqueue_status_locked(&mut g, outcome)
+        };
+        self.drain_statuses_up_to(seq);
     }
 
     // ---------- Cancel & window-close settlement (F15 T2, T6) ----------
@@ -936,7 +1174,7 @@ impl<S: FlowSystem> SignInFlow<S> {
             };
             marker
         };
-        let _busy_guard = BusyGuard { flow: self };
+        let mut busy_guard = BusyGuard::new(self);
 
         match self.close_default(CloseOpts {
             initial_pids: None,
@@ -946,13 +1184,13 @@ impl<S: FlowSystem> SignInFlow<S> {
         }) {
             Ok(CloseResult::NotRunning | CloseResult::Graceful | CloseResult::Forced) => {}
             Ok(CloseResult::StillRunning | CloseResult::Reopened) => {
-                self.fail_session(&marker);
+                self.fail_session_releasing(&marker, Some(&mut busy_guard));
                 return;
             }
             Err(err) => {
                 self.sys
                     .log(format!("sign-in: could not close Claude on cancel: {err}"));
-                self.fail_session(&marker);
+                self.fail_session_releasing(&marker, Some(&mut busy_guard));
                 return;
             }
         }
@@ -966,7 +1204,14 @@ impl<S: FlowSystem> SignInFlow<S> {
         if matches!(outcome, SignInStatus::Cancelled) {
             self.reopen_main_if_needed(marker.main_was_running);
         }
-        self.emit_status(outcome);
+        let seq = {
+            let mut g = self.lock();
+            g.busy = false;
+            busy_guard.disarm();
+            self.cv.notify_all();
+            Self::enqueue_status_locked(&mut g, outcome)
+        };
+        self.drain_statuses_up_to(seq);
     }
 
     // ---------- Startup recovery (Restore / Continue) ----------
@@ -1157,16 +1402,29 @@ impl<S: FlowSystem> SignInFlow<S> {
     }
 
     fn fail_session(&self, marker: &Marker) -> SignInStatus {
-        {
-            let mut g = self.lock();
-            g.reset_active();
-        }
-        self.cv.notify_all();
+        self.fail_session_releasing(marker, None)
+    }
+
+    fn fail_session_releasing(
+        &self,
+        marker: &Marker,
+        busy_guard: Option<&mut BusyGuard<'_, S>>,
+    ) -> SignInStatus {
         let set_aside = marker.stashed && !matches!(exists(&marker.stash), Ok(false));
         let status = SignInStatus::Failed {
             stash_path: set_aside.then(|| marker.stash.clone()),
         };
-        self.emit_status(status.clone());
+        let seq = {
+            let mut g = self.lock();
+            g.reset_active();
+            if let Some(bg) = busy_guard {
+                g.busy = false;
+                bg.disarm();
+            }
+            self.cv.notify_all();
+            Self::enqueue_status_locked(&mut g, status.clone())
+        };
+        self.drain_statuses_up_to(seq);
         status
     }
 }
