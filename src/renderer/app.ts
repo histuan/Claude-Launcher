@@ -615,15 +615,18 @@ byId('dialog-cancel').textContent = strings.cancel;
 byId('dialog-cancel').addEventListener('click', () => dialog.close());
 byId('dialog-other').addEventListener('click', () => dialog.close('other'));
 
-let asked: Promise<unknown> = Promise.resolve();
+/** The question on screen and the ones waiting for it, if any. */
+let asked: Promise<void> | null = null;
 
 /**
  * One question at a time. An error can arrive while Remove still asks: drawn over it, its OK would also confirm the
  * removal. Resolves with the typed text (or '' without a field) on confirm, null on cancel.
  */
 function ask(opts: Parameters<typeof askNow>[0]): Promise<string | null> {
-  const answer = asked.then(() => askNow(opts));
-  asked = answer.catch(() => undefined);
+  const answer = asked ? asked.then(() => askNow(opts)) : askNow(opts);
+  const over = (): void => { if (asked === mine) asked = null; };
+  const mine: Promise<void> = answer.then(over, over);
+  asked = mine;
   return answer;
 }
 
