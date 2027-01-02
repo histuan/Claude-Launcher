@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -114,8 +115,13 @@ pub fn start_check(app: &AppHandle) {
 
 /// The page that knew about the version on offer is gone.
 pub fn tell_again(app: &AppHandle) {
-    if let Some(version) = app.state::<Updates>().offered() {
-        let _ = app.emit("launcher:update", UpdateStatus::Available { version });
+    let updates = app.state::<Updates>();
+    if let Some(version) = updates.offered() {
+        let deferred = updates.is_deferred();
+        let _ = app.emit(
+            "launcher:update",
+            json!({ "phase": "available", "version": version, "deferred": deferred }),
+        );
     }
 }
 
