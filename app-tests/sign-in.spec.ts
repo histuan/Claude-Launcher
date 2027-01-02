@@ -90,7 +90,7 @@ test.describe('Real Tauri app: sign-in (Step 7)', () => {
     test.skip(process.env.CI !== 'true', 'A sign-in closes the Main Claude: only in CI, where no real one exists');
   });
 
-  interface World { env: IsolatedEnv; f: ReturnType<typeof folders>; start: (onSpawn?: (pid: number) => void) => Promise<RunningApp> }
+  interface World { env: IsolatedEnv; f: ReturnType<typeof folders>; start: (onSpawn?: (pid: number) => void, args?: string[]) => Promise<RunningApp> }
 
   /** One isolated PC with a Main profile; everything it opens is closed at the end. */
   async function inWorld(run: (world: World) => Promise<void>, accounts: string[] = []): Promise<void> {
@@ -112,8 +112,8 @@ test.describe('Real Tauri app: sign-in (Step 7)', () => {
     try {
       await run({
         env, f,
-        start: async (onSpawn) => {
-          const app = await launchTauriApp(env, { onSpawn });
+        start: async (onSpawn, args) => {
+          const app = await launchTauriApp(env, { onSpawn, args });
           apps.push(app);
           return app;
         },
@@ -259,13 +259,14 @@ test.describe('Real Tauri app: sign-in (Step 7)', () => {
       expect(ownerOf(f.stash)).toBe('MAIN');
 
       let pid = 0;
-      const starting = start((spawned) => { pid = spawned; });
+      // From a shortcut, which alone opens no window: the sign-in that goes on needs one.
+      const starting = start((spawned) => { pid = spawned; }, ['--open', 'main']);
       await expect.poll(() => pid).toBeGreaterThan(0);
       const question = await waitForNativeDialog(pid, 20_000);
       expect(question.title).toBe('A sign-in was interrupted');
       clickNativeDialogButton(question.hwnd, CONTINUE_BUTTON);
       const { page } = await starting;
-      await waitForSignInWindow(page, env);
+      await expect(page.locator('#signin-title')).toHaveText(strings.signIn.waiting.title, { timeout: 40_000 });
 
       await signInLikeAPerson(page, env);
       await expect(page.locator('.card')).toHaveCount(2, { timeout: 40_000 });

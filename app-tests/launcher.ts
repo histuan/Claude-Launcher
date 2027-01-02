@@ -172,11 +172,10 @@ export function captureOutsideSnapshots(): OutsideSnapshot {
 }
 
 export function assertNothingChangedOutside(before: OutsideSnapshot, env?: IsolatedEnv): void {
-  if (env) {
-    // Development builds must never write to the production folder name even inside the temp APPDATA.
-    const prodDirInTemp = path.join(env.appdata, 'claude-launcher');
-    if (existsSync(prodDirInTemp)) {
-      throw new Error(`Tauri dev build created production folder name inside temp APPDATA: ${prodDirInTemp}`);
+  if (env && isDebugBuild()) {
+    // Development builds must never write to the real launcher's folders, here inside the temporary profile.
+    for (const dir of [path.join(env.appdata, 'claude-launcher'), path.join(env.localAppData, 'ClaudeLauncher')]) {
+      if (existsSync(dir)) throw new Error(`A development build used the real launcher's folder name: ${dir}`);
     }
   }
   for (const [target, prev] of before.paths) {

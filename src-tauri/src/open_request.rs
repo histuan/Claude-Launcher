@@ -27,6 +27,8 @@ enum Stage {
     Quiet,
     /// The window exists or is being created: the page takes the accounts.
     Window,
+    /// The account opened and the launcher is about to close with its window. What is asked for now cancels that.
+    Closing,
     /// Nothing left to do with no window on screen.
     Quitting,
 }
@@ -87,14 +89,27 @@ impl Requests {
         self.window_wanted = true;
     }
 
-    /// Asked for in the moment it takes to quit: true when a thread has to start again.
-    fn resume(&mut self) -> bool {
-        let more =
-            self.stage == Stage::Quitting && (self.window_wanted || !self.waiting.is_empty());
-        if more {
-            self.stage = Stage::Quiet;
+    /// True when the launcher may close with its window: the page has nothing left to open.
+    fn close(&mut self) -> bool {
+        if !self.waiting.is_empty() {
+            return false;
         }
-        more
+        self.window_wanted = false;
+        self.stage = Stage::Closing;
+        true
+    }
+
+    /// Asked for in the moment it takes to quit: who goes on, a thread with no window (`Quiet`) or the page.
+    fn resume(&mut self) -> Option<Stage> {
+        if !self.window_wanted && self.waiting.is_empty() {
+            return None;
+        }
+        self.stage = match self.stage {
+            Stage::Quitting => Stage::Quiet,
+            Stage::Closing => Stage::Window,
+            _ => return None,
+        };
+        Some(self.stage)
     }
 }
 
@@ -111,6 +126,11 @@ impl OpenRequests {
 pub fn from_args(args: impl IntoIterator<Item = String>) -> Option<String> {
     let mut args = args.into_iter().skip_while(|a| a != "--open").skip(1);
     args.next().filter(|id| !id.trim().is_empty())
+}
+
+/// Opens with the window even when it was started to open an account without it.
+pub fn want_window(app: &AppHandle) {
+    app.state::<OpenRequests>().with(|r| r.add(None));
 }
 
 /// The last step of starting: the window, or the account with no window. `notice` is what the person must read first.
@@ -161,33 +181,43 @@ fn work(app: &AppHandle) {
 
 /// The event loop is about to end. True = not yet: another shortcut was clicked in the meantime.
 pub fn keep_running(app: &AppHandle) -> bool {
-    let more = app.state::<OpenRequests>().with(Requests::resume);
-    if more {
-        let app = app.clone();
-        // Not on this thread: WebView2 would wait for it forever.
-        std::thread::spawn(move || work(&app));
+    match app.state::<OpenRequests>().with(Requests::resume) {
+        None => false,
+        Some(Stage::Window) => {
+            app.state::<accounts::AccountsState>().allow_actions();
+            show_page(app);
+            true
+        }
+        Some(_) => {
+            let app = app.clone();
+            // Not on this thread: WebView2 would wait for it forever.
+            std::thread::spawn(move || work(&app));
+            true
+        }
     }
-    more
 }
 
-/// True while the page still has accounts to open: the launcher does not close after the first one.
-pub fn has_more(app: &AppHandle) -> bool {
-    app.state::<OpenRequests>().with(|r| !r.waiting.is_empty())
+/// False while the page still has accounts to open: the launcher does not close after the first one. After a true,
+/// `keep_running` decides about what comes until it really closes.
+pub fn may_close(app: &AppHandle) -> bool {
+    app.state::<OpenRequests>().with(Requests::close)
+}
+
+/// The page asks for what is waiting when it is told.
+fn show_page(app: &AppHandle) {
+    window::reveal_existing_window(app);
+    let _ = app.emit("launcher:open-request", ());
 }
 
 /// Another launcher started and handed over its command line.
 pub fn second_launch(app: &AppHandle, args: Vec<String>) {
     let id = from_args(args);
-    let asked = id.is_some();
     let stage = app.state::<OpenRequests>().with(|r| {
         r.add(id);
         r.stage
     });
     if stage == Stage::Window {
-        window::reveal_existing_window(app);
-        if asked {
-            let _ = app.emit("launcher:open-request", ());
-        }
+        show_page(app);
     }
 }
 
@@ -241,10 +271,14 @@ mod tests {
         assert_eq!(r.next(), Step::Open(request("work")));
         assert_eq!(r.next(), Step::Open(request("home")));
         assert_eq!(r.next(), Step::Quit);
-        assert!(!r.resume(), "nothing came meanwhile");
+        assert_eq!(r.resume(), None, "nothing came meanwhile");
         r.add(Some("work".into()));
-        assert!(r.resume(), "a shortcut clicked while it quits still opens");
-        assert!(!r.resume(), "only one thread");
+        assert_eq!(
+            r.resume(),
+            Some(Stage::Quiet),
+            "a shortcut clicked while it quits still opens"
+        );
+        assert_eq!(r.resume(), None, "only one thread");
         assert_eq!(r.next(), Step::Open(request("work")));
     }
 
@@ -277,6 +311,28 @@ mod tests {
         r.add(None);
         assert_eq!(r.next(), Step::ShowWindow);
         assert_eq!(r.stage, Stage::Window);
-        assert!(!r.resume());
+        assert_eq!(r.resume(), None);
+    }
+
+    #[test]
+    fn what_comes_while_the_window_closes_keeps_it_open() {
+        let mut r = Requests::default();
+        r.start(None);
+        r.add(Some("work".into()));
+        assert!(!r.close(), "the page still has one to open");
+        assert_eq!(r.stage, Stage::Window);
+        r.waiting.clear();
+
+        assert!(r.close());
+        assert_eq!(r.resume(), None, "nothing came: it closes");
+
+        r.add(Some("home".into()));
+        assert_eq!(r.resume(), Some(Stage::Window));
+        assert_eq!(r.waiting, [request("home")], "the page takes it");
+        r.waiting.clear();
+
+        assert!(r.close());
+        r.add(None);
+        assert_eq!(r.resume(), Some(Stage::Window), "opened again by hand");
     }
 }

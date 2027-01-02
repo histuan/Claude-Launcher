@@ -329,7 +329,12 @@ impl AccountsState {
     }
 
     /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
-    fn allow_actions(&self) {
+    /// An account is being opened, closed, removed or signed in.
+    pub fn is_action_busy(&self) -> bool {
+        self.action_busy.load(Ordering::SeqCst) != ACTION_IDLE
+    }
+
+    pub fn allow_actions(&self) {
         self.action_busy.store(ACTION_IDLE, Ordering::SeqCst);
     }
 
@@ -1254,7 +1259,8 @@ pub fn open_account(
 
     // Read now: the person may have changed it while Claude was opening.
     let latest = store.current();
-    let stay = latest.settings.after_open == AfterOpen::Stay || crate::open_request::has_more(&app);
+    let stay =
+        latest.settings.after_open == AfterOpen::Stay || !crate::open_request::may_close(&app);
     if outcome.should_exit && stay {
         accounts.allow_actions();
     } else if outcome.should_exit {
