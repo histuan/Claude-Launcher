@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import {
   activeElementSummary, assertCornerButtonsFitOneRow, expectShot, mock, mountLauncher, openCardMenu,
 } from './app.js';
+import { FIXED_TIME } from './fixtures.js';
 
 test.describe('Accounts and main screen', () => {
   test('main screen, hover states and keyboard Tab order', async ({ page }) => {
@@ -42,6 +43,16 @@ test.describe('Accounts and main screen', () => {
       'diagnostics | Copy diagnostics',
       'version | v1.0.5',
     ]);
+  });
+
+  test('the greeting changes when the PC wakes up in the same part of another day', async ({ page }) => {
+    await page.clock.install();
+    await mountLauncher(page);
+    const greeting = page.locator('#greeting-text');
+    await expect(greeting).toHaveText('Good afternoon, ');
+    await page.clock.setFixedTime(new Date(FIXED_TIME.getTime() + 24 * 60 * 60 * 1000));
+    await page.clock.runFor(31_000);
+    await expect(greeting).not.toHaveText('Good afternoon, '); // never the same line twice in a row
   });
 
   test('greeting name hover and inline edit', async ({ page }) => {

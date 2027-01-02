@@ -33,6 +33,17 @@ export function slotFor(date: Date = new Date()): GreetingSlot {
   return 'night';
 }
 
+export interface GreetingLines {
+  greetings: Readonly<Record<GreetingSlot, readonly string[]>>;
+  anyTimeGreetings: readonly string[];
+  dayGreetings: Readonly<Partial<Record<number, readonly string[]>>>;
+}
+
+/** Every line that fits a local time: its slot (classic first), then the day of the week, then the any-time ones. */
+export function greetingLines(all: GreetingLines, date: Date = new Date()): string[] {
+  return [...all.greetings[slotFor(date)], ...(all.dayGreetings[date.getDay()] ?? []), ...all.anyTimeGreetings];
+}
+
 const unit = (r: number): number => (Number.isFinite(r) ? Math.min(Math.max(r, 0), 1) : 0);
 
 /**

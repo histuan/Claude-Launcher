@@ -11,7 +11,7 @@ import {
 } from '../core/memories.js';
 import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
-import { pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
+import { greetingLines, pickGreeting, slotFor, splitGreeting } from '../core/greeting.js';
 import { updateView } from '../core/updateView.js';
 import type { Provider } from '../core/settings.js';
 import { AppSwitch } from './appSwitch.js';
@@ -65,7 +65,8 @@ const initial = (name: string): string => (Array.from(name.trim())[0] ?? '?').to
 // ---------- Greeting (SCOPE §2.1, Phase 8A) ----------
 
 const LAST_GREETING_KEY = 'launcher:lastGreeting';
-let greetingSlot: GreetingSlot | null = null;
+/** Day and slot of the greeting on screen: the PC can sleep and wake up in the same slot of another day. */
+let greetingMoment = '';
 let greetingTemplate: string | null = null;
 
 function readLastGreeting(): string | null {
@@ -96,11 +97,11 @@ function renderGreetingText(): void {
 
 /** Picks once at start and re-picks only when the time-of-day slot changes. */
 function updateGreetingForTime(now: Date = new Date()): void {
-  const nextSlot = slotFor(now);
-  if (nextSlot === greetingSlot && greetingTemplate !== null) return;
+  const moment = `${now.toDateString()} ${slotFor(now)}`;
+  if (moment === greetingMoment && greetingTemplate !== null) return;
   const last = greetingTemplate ?? readLastGreeting();
-  greetingSlot = nextSlot;
-  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, {
+  greetingMoment = moment;
+  greetingTemplate = pickGreeting(greetingLines(strings, now), strings.rareGreetings, {
     last, varied: state.settings?.greeting !== 'classic',
   });
   saveLastGreeting(greetingTemplate);

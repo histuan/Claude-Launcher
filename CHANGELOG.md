@@ -36,6 +36,7 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - **Report a problem** in Settings → Help opens the form on GitHub with the diagnostics copied, ready to paste. Nothing is
   sent until you send the form.
 - A one-minute **tour** of every part of the window, offered once and always in Settings → Help.
+- More greetings for each part of the day, some for Mondays, Fridays and weekends, and a few that fit any time.
 
 ### Fixed
 
