@@ -151,7 +151,7 @@ spawn('powershell', ['-NoProfile', '-Command', `
   Register-CimIndicationEvent -ClassName Win32_ProcessStartTrace -SourceIdentifier a
   Register-CimIndicationEvent -ClassName Win32_ProcessStopTrace -SourceIdentifier b
   while ($true) { $e = Wait-Event; Remove-Event -EventIdentifier $e.EventIdentifier; $n = $e.SourceEventArgs.NewEvent
-    if ($n.ProcessName -match 'launcher|setup|installer|uninstall|Un_') {
+    if ($n.ProcessName -match 'launch|setup|install|Multi-A|Un_') {
       Add-Content -LiteralPath '${log}' ('{0:HH:mm:ss.fff} {1} {2} {3} exit={4}' -f $e.TimeGenerated, $e.SourceIdentifier, $n.ProcessID, $n.ProcessName, $n.ExitStatus) } }`], { stdio: 'ignore' }).unref();
 await sleep(5_000);
 const oldKey = `${uninstallKeys}\\2a59b0c9-6058-5ac0-a55c-0e1b53437313`;
