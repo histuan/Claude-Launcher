@@ -55,7 +55,7 @@ test.describe('Portuguese', () => {
     await page.locator('#memories-file-input, #memories input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(400_000, 'a') });
     await expect(page.locator('#memories-error')).toContainText(/^Este texto tem mais de [\d.]+ caracteres/);
     await page.click('#memories-cancel');
-    await page.evaluate(() => { window.launcher.memories.exported = () => Promise.resolve(null); });
+    await page.evaluate(() => { window.launcher.memories.exported = () => Promise.resolve(new ArrayBuffer(0)); });
     await openCardMenu(page, 0);
     await page.getByRole('menuitem', { name: 'Receber memórias de…' }).click();
     await page.getByRole('menuitem', { name: 'Instruções em vez disso…' }).click();
