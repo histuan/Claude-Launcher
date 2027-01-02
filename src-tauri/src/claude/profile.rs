@@ -352,6 +352,17 @@ pub struct DefaultProfile {
     errors: Vec<String>,
 }
 
+#[cfg(test)]
+impl DefaultProfile {
+    pub fn for_test(slot: Option<String>, errors: Vec<String>) -> Self {
+        Self {
+            slot,
+            checked: Vec::new(),
+            errors,
+        }
+    }
+}
+
 /// Finds the default Claude profile in Electron's exact order:
 /// 1. `--user-data-dir` of the running default Claude's Chromium children (`process`);
 /// 2. `%LOCALAPPDATA%\Claude-Data\<PackageFamilyName lowercased>` (`package`);
