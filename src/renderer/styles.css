@@ -114,7 +114,8 @@ main {
 .name-wrap:has(+ #greeting-suffix:not(:empty)) .pencil { left: calc(100% + .65em); }
 .pencil::before { content: ''; position: absolute; right: 100%; top: 0; bottom: 0; width: .75em; }
 .pencil svg { width: 16px; height: 16px; }
-.name-wrap:hover .pencil, .pencil:focus-visible { opacity: 1; pointer-events: auto; }
+/* With no name there is nothing to point at, so the pencil is always there. */
+.name-wrap:hover .pencil, .pencil:focus-visible, .name-wrap:not(:has(.name)) .pencil { opacity: 1; pointer-events: auto; }
 .pencil:hover { color: var(--accent); }
 .name-input {
   field-sizing: content; min-width: 3ch; max-width: 100%; margin: -1px 0; padding: 0 6px;
@@ -542,7 +543,7 @@ body:has(> .settings:not([hidden])) > .tour-offer { display: none; }
 #tour-card .dialog-buttons { margin-top: 16px; }
 #tour-skip { margin-right: auto; }
 /* Narrow enough to stand beside one card in the middle of the smallest window */
-@media (max-width: 920px) {
+@media (max-width: 940px) {
   #tour-card { width: 240px; padding: 16px; }
   #tour-card .dialog-buttons button { padding: 8px 11px; }
   #tour-skip { margin-left: -11px; }

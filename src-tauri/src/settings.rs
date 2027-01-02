@@ -180,6 +180,16 @@ mod tests {
     }
 
     #[test]
+    fn the_language_is_the_one_picked_and_a_bad_one_follows_windows() {
+        let language = |v| Settings::parse(Some(&json!({ "language": v }))).language;
+        assert!(language("pt").is_portuguese());
+        assert!(!language("en").is_portuguese());
+        assert_eq!(language("es"), Language::System);
+        // Test builds do not depend on the language of the PC.
+        assert!(!Language::System.is_portuguese());
+    }
+
+    #[test]
     fn a_change_keeps_the_settings_it_does_not_name() {
         let before = Settings {
             theme: Theme::Light,

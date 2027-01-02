@@ -112,6 +112,13 @@ pub fn start_check(app: &AppHandle) {
         .spawn(move || app.state::<Updates>().start());
 }
 
+/// The page that knew about the version on offer is gone.
+pub fn tell_again(app: &AppHandle) {
+    if let Some(version) = app.state::<Updates>().offered() {
+        let _ = app.emit("launcher:update", UpdateStatus::Available { version });
+    }
+}
+
 /// The reason goes to stderr only: it can carry addresses and folders.
 fn run<T>(
     what: &str,

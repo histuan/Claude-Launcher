@@ -45,8 +45,15 @@ impl WindowState {
         let _ = self.config_ms.set(self.started.elapsed().as_millis());
     }
 
+    /// Also when the person closed the window and something still needs one: it starts hidden like the first.
     pub fn record_window_created(&self) {
         let _ = self.window_ms.set(self.started.elapsed().as_millis());
+        self.shown.store(false, Ordering::SeqCst);
+    }
+
+    /// True for the first one to show this window.
+    fn first_show(&self) -> bool {
+        !self.shown.swap(true, Ordering::SeqCst)
     }
 
     pub fn config_ms(&self) -> u128 {
@@ -428,8 +435,7 @@ pub fn show_self_check_notice_async() {
 }
 
 fn show_window_once(app: &AppHandle, window: &WebviewWindow) -> bool {
-    let state = app.state::<WindowState>();
-    let first_show = !state.shown.swap(true, Ordering::SeqCst);
+    let first_show = app.state::<WindowState>().first_show();
     if first_show {
         let _ = window.show();
         let _ = window.set_focus();
@@ -573,8 +579,8 @@ pub fn cards_shown(
     sign_in: State<'_, SignInManager>,
     log: State<'_, TimingsLog>,
 ) {
+    let _ = show_window_once(&app, &window);
     if !state.cards_shown_done.swap(true, Ordering::SeqCst) {
-        let _ = show_window_once(&app, &window);
         let cards_ms = state.started.elapsed().as_millis();
         let config_ms = state.config_ms();
         let window_ms = state.window_ms();
@@ -587,6 +593,8 @@ waited for the Windows name {name_ms} ms)"
         sign_in.on_window_ready();
         updates::start_check(&app);
         accounts::on_cards_shown(app);
+    } else {
+        updates::tell_again(&app); // the page was drawn again in another language
     }
 }
 
@@ -619,6 +627,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_made_after_the_first_was_closed_is_shown_too() {
+        let state = WindowState::new(Instant::now());
+        state.record_window_created();
+        assert!(state.first_show());
+        assert!(!state.first_show(), "the 5 s fallback has nothing to do");
+        state.record_window_created();
+        assert!(state.first_show());
+    }
+
+    #[test]
     fn release_page_url_validates_semver_versions() {
         assert_eq!(
             release_page_url(RELEASES_URL, "1.0.5"),
@@ -640,6 +658,9 @@ mod tests {
         ));
         assert!(is_allowed_navigation(
             &Url::parse("tauri://localhost/renderer/index.html").unwrap()
+        ));
+        assert!(is_allowed_navigation(
+            &Url::parse("http://tauri.localhost/renderer/index.html?lang=pt&settings").unwrap()
         ));
 
         for blocked in [
