@@ -92,6 +92,8 @@ If the launcher is closed in the middle, the next start asks first: **Restore ma
 
 ## Using it
 
+<img src="docs/screenshots/1.1.0-demo.gif" alt="18 seconds of the launcher: a second account opens, the switch to Antigravity and back, and the themes and privacy mode in Settings" width="720">
+
 - **Open an account:** click its card. Each account runs in its own Claude window, side by side with the others;
   **● Running** shows which ones are open. The keys **1** to **9** open the first nine cards, and **Open at…** (card ⋯ menu)
   starts on a new chat, a Code session, a Cowork task or the usage page.
