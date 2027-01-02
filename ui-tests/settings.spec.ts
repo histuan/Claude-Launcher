@@ -15,7 +15,36 @@ test.describe('Settings', () => {
     await mock.openRequest(page, { id: 'studio', error: null });
     await expect(page.locator('.settings')).toBeHidden();
     await picker.setFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
-    await expect(page.locator('#toast')).not.toBeEmpty();
+    await expect(page.locator('#toast')).toHaveText('This file did not come from Export accounts.');
+  });
+
+  const slowSet = (page: Page, fails: boolean): Promise<void> => page.evaluate((refuse) => {
+    const set = window.launcher.settings!.set.bind(window.launcher.settings);
+    window.launcher.settings!.set = async (change) => {
+      await new Promise((r) => { setTimeout(r, 500); });
+      if (refuse) throw new Error('disk full');
+      return set(change);
+    };
+  }, fails);
+
+  test('a change that fails while the person leaves is still said', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await slowSet(page, true);
+    await page.click('#settings-open');
+    await page.getByLabel('Privacy mode').check();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.settings')).toBeHidden();
+    await expect(page.locator('#toast')).toHaveText('The setting could not be saved. Nothing was changed.');
+  });
+
+  test('the tour asked for while the page is already closing starts once it is closed', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await slowSet(page, false);
+    await page.click('#settings-open');
+    await page.getByLabel('Privacy mode').check();
+    await page.keyboard.press('Escape');
+    await page.click('#setting-tour');
+    await expect(page.locator('#tour')).toBeVisible();
   });
 
   test('the gear is hidden in a shell without settings', async ({ page }) => {

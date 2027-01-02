@@ -44,7 +44,8 @@ export class SettingsPage {
   private last: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private failed = false;
-  private leaving = false;
+  /** Set while the page waits to close. */
+  private leaving: Promise<void> | null = null;
 
   constructor(
     private readonly api: LauncherApi,
@@ -83,10 +84,14 @@ export class SettingsPage {
 
   /** Once everything is saved: the main screen can close the launcher, and another language draws the page again. */
   async close(): Promise<void> {
-    if (this.leaving || !this.isOpen) return;
-    this.leaving = true;
+    if (!this.isOpen) return;
+    await (this.leaving ??= this.leave());
+  }
+
+  private async leave(): Promise<void> {
+    await Promise.resolve(); // `leaving` is set first
     while (this.waiting > 0) await this.last;
-    this.leaving = false;
+    this.leaving = null;
     this.page.hidden = true;
     this.closed();
   }
@@ -174,7 +179,7 @@ export class SettingsPage {
 
   /** The message is at the top, so the page goes up to it. A file can be picked after a shortcut closed the page. */
   private fail(message: string): void {
-    if (!this.isOpen) return this.say(message);
+    if (!this.isOpen || this.leaving) return this.say(message);
     this.error.textContent = message;
     this.page.scrollTop = 0;
   }
@@ -216,9 +221,10 @@ export class SettingsPage {
       }
       message = text.imported(result.added);
       this.spoken = result.state.language ?? language;
-      this.settings = result.state.settings ?? this.settings;
+      // The side on screen stays, whatever the file says.
+      this.settings = { ...this.settings, ...result.state.settings, provider: this.settings.provider };
       void applyTheme(this.api, this.settings).catch(() => undefined);
-      this.changed(result.state);
+      this.changed({ ...result.state, settings: this.settings });
     });
     this.draw();
     this.page.querySelector<HTMLElement>('#setting-import')?.focus();
