@@ -461,6 +461,28 @@ pub fn select_processes_to_close_matching(
     })
 }
 
+/// What Claude started and may leave running when it closes by itself (extension servers, for example). Not a Claude
+/// Code session with what it started: that one is the person's work, and a sign-in stops instead of ending it.
+#[cfg(any(target_os = "windows", test))]
+fn helpers_in(plan: ClosePlan, known_exe: Option<&str>) -> Vec<SelectedProcess> {
+    let mut code: HashSet<u32> = HashSet::new();
+    let mut helpers = Vec::new();
+    for target in plan.targets.into_iter().filter(|t| !t.is_main) {
+        let is_code = target.image_name.eq_ignore_ascii_case("claude.exe")
+            && !target
+                .exe
+                .as_deref()
+                .is_some_and(|exe| is_desktop_exe(exe, known_exe));
+        // A parent always comes before its children here.
+        if is_code || code.contains(&target.parent_pid) {
+            code.insert(target.pid);
+        } else {
+            helpers.push(target);
+        }
+    }
+    helpers
+}
+
 /// Verifies that an opened process handle still matches the selected target in every detail
 /// (PID, parent PID, creation time, executable path, command line and profile boundary).
 pub fn matches_verified_target(
@@ -1243,6 +1265,66 @@ mod win {
         }
     }
 
+    /// The helpers of these Claude processes, read while they still run: once Claude is gone nothing says they were its.
+    pub fn profile_helpers(
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        pids: &[u32],
+    ) -> Vec<SelectedProcess> {
+        let self_pid = std::process::id();
+        let plan = build_session_snapshot(known_exe, true).and_then(|(session, nodes)| {
+            select_processes_to_close_matching(
+                &nodes,
+                profile_dir,
+                known_exe,
+                self_pid,
+                session,
+                Some(pids),
+            )
+        });
+        let Ok(plan) = plan else {
+            return Vec::new();
+        };
+        super::helpers_in(plan, known_exe)
+            .into_iter()
+            .filter_map(|mut helper| {
+                matches!(inspect_target_identity(&mut helper), InspectOutcome::Ready)
+                    .then_some(helper)
+            })
+            .collect()
+    }
+
+    /// Gives the helpers of a Claude that closed `grace` to end by themselves, then ends the rest: one of them holding
+    /// a file is enough for Windows to refuse to move the profile folder. Returns how many had to be ended.
+    pub fn end_helpers(
+        helpers: &[SelectedProcess],
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        grace: Duration,
+    ) -> usize {
+        let self_pid = std::process::id();
+        let handles: Vec<OwnedHandle> = helpers
+            .iter()
+            .filter_map(|helper| {
+                match open_and_verify_for_terminate(helper, profile_dir, known_exe, self_pid) {
+                    OpenTerminateOutcome::Verified(handle) => Some(handle),
+                    _ => None,
+                }
+            })
+            .collect();
+        if handles.is_empty() || wait_for_handles(&handles, Instant::now() + grace) {
+            return 0;
+        }
+        let mut ended = 0;
+        for handle in handles.iter().filter(|h| !is_process_exited(h.0)) {
+            if unsafe { TerminateProcess(handle.0, 1) } != 0 {
+                ended += 1;
+            }
+        }
+        let _ = wait_for_handles(&handles, Instant::now() + Duration::from_secs(1));
+        ended
+    }
+
     /// Single verified force-end pass for `profile_dir`, restricting targets to `only_main_pids`
     /// when set (so a newly-reopened Claude is never ended).
     pub fn force_close_profile_pids(
@@ -1363,14 +1445,14 @@ mod win {
         Ok(false)
     }
 
-    enum InspectOutcome {
+    pub(super) enum InspectOutcome {
         Ready,
         Exited,
         Changed,
         Unreadable,
     }
 
-    fn inspect_target_identity(target: &mut SelectedProcess) -> InspectOutcome {
+    pub(super) fn inspect_target_identity(target: &mut SelectedProcess) -> InspectOutcome {
         if target.exe.is_some() && target.command_line.is_some() {
             return InspectOutcome::Ready;
         }
@@ -1638,9 +1720,10 @@ mod win {
 pub(super) use win::query_claude_raw_processes;
 #[cfg(target_os = "windows")]
 pub use win::{
-    bring_to_front, close_profile, force_close_profile_pids, is_folder_in_use, is_pid_alive,
-    is_profile_running_strict, query_claude_processes, query_claude_processes_strict,
-    query_claude_windows, query_claude_windows_strict, request_close_profile_pids,
+    bring_to_front, close_profile, end_helpers, force_close_profile_pids, is_folder_in_use,
+    is_pid_alive, is_profile_running_strict, profile_helpers, query_claude_processes,
+    query_claude_processes_strict, query_claude_windows, query_claude_windows_strict,
+    request_close_profile_pids,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -1689,6 +1772,25 @@ pub fn request_close_profile_pids(
     _known_exe: Option<&str>,
     _pids: &[u32],
 ) {
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn profile_helpers(
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _pids: &[u32],
+) -> Vec<SelectedProcess> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn end_helpers(
+    _helpers: &[SelectedProcess],
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _grace: Duration,
+) -> usize {
+    0
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -2579,6 +2681,63 @@ mod tests {
         let dir = exe.parent().expect("folder").to_string_lossy().into_owned();
         assert!(matches!(is_folder_in_use(&[&dir], None), Ok(true)));
         assert!(matches!(is_folder_in_use(&[WORK], None), Ok(false)));
+    }
+
+    #[test]
+    fn helpers_are_what_claude_started_but_never_a_claude_code_session() {
+        let main = format!("\"{APP}\"");
+        let child = format!("\"{APP}\" --type=renderer");
+        let procs = vec![
+            node(100, 10, 1, 1000, "Claude.exe", Some(APP), Some(&main)),
+            node(101, 100, 1, 1010, "Claude.exe", Some(APP), Some(&child)),
+            node(102, 101, 1, 1020, "node.exe", None, None),
+            node(103, 102, 1, 1030, "python.exe", None, None),
+            node(110, 100, 1, 1040, "claude.exe", Some(CLI), Some(CLI)),
+            node(111, 110, 1, 1050, "node.exe", None, None),
+            node(900, 50, 1, 3000, "multi-account-launcher.exe", None, None),
+        ];
+        let plan =
+            select_processes_to_close_matching(&procs, None, None, 900, 1, Some(&[100])).unwrap();
+        let pids: Vec<u32> = helpers_in(plan, None).iter().map(|h| h.pid).collect();
+        assert_eq!(pids, vec![101, 102, 103]);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_helper_that_stays_is_ended_and_one_that_is_not_the_same_is_left_alone() {
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("a program that stays");
+        let entries = win::query_system_processes().expect("the list");
+        let found = entries
+            .iter()
+            .find(|n| n.pid == child.id())
+            .expect("in the list");
+        let mut helper = SelectedProcess {
+            pid: found.pid,
+            parent_pid: found.parent_pid,
+            created_at: found.created_at,
+            image_name: "PING.EXE".to_string(),
+            exe: None,
+            command_line: None,
+            is_main: false,
+        };
+        assert!(matches!(
+            win::inspect_target_identity(&mut helper),
+            win::InspectOutcome::Ready
+        ));
+        let other = SelectedProcess {
+            created_at: helper.created_at + 1,
+            ..helper.clone()
+        };
+        let grace = std::time::Duration::from_millis(50);
+        assert_eq!(end_helpers(&[other], None, None, grace), 0);
+        assert!(child.try_wait().unwrap().is_none(), "still running");
+        assert_eq!(end_helpers(&[helper.clone()], None, None, grace), 1);
+        child.wait().unwrap();
+        assert_eq!(end_helpers(&[helper], None, None, grace), 0);
     }
 
     #[test]
