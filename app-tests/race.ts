@@ -151,15 +151,15 @@ spawn('powershell', ['-NoProfile', '-Command', `
   Register-CimIndicationEvent -Query "SELECT * FROM __InstanceCreationEvent WITHIN 0.2 WHERE TargetInstance ISA 'Win32_Process'" -SourceIdentifier a
   Register-CimIndicationEvent -ClassName Win32_ProcessStopTrace -SourceIdentifier b
   while ($true) { $e = Wait-Event; Remove-Event -EventIdentifier $e.EventIdentifier; $n = $e.SourceEventArgs.NewEvent
-    $line = if ($e.SourceIdentifier -eq 'a') { '+{0} {1}' -f $n.TargetInstance.ProcessId, $n.TargetInstance.CommandLine } else { '-{0} {1} {2}' -f $n.ProcessID, $n.ProcessName, $n.ExitStatus }
+    $line = if ($e.SourceIdentifier -eq 'a') { '+{0} {1}' -f $n.TargetInstance.ProcessId, $n.TargetInstance.Name } else { '-{0} {1} {2}' -f $n.ProcessID, $n.ProcessName, $n.ExitStatus }
     Add-Content -LiteralPath '${log}' ('{0:ss.fff} {1}' -f $e.TimeGenerated, $line) }`], { stdio: 'ignore' }).unref();
 await sleep(5_000);
 const oldKey = `${uninstallKeys}\\2a59b0c9-6058-5ac0-a55c-0e1b53437313`;
 let failed = 0;
 for (let n = 1; n <= 10; n++) {
   const post = (description: string): void => {
-    spawn('curl', ['-s', '-X', 'POST', '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`, `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/statuses/${process.env.GITHUB_SHA}`,
-      '-d', JSON.stringify({ state: 'pending', context: process.env.WHO, description: description.slice(0, 139) })], { stdio: 'ignore' }).unref();
+    void fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/statuses/${process.env.GITHUB_SHA}`, { method: 'POST',
+      headers: { authorization: `Bearer ${process.env.GH_TOKEN}` }, body: JSON.stringify({ state: 'pending', context: process.env.WHO, description: description.slice(0, 139) }) }).catch(() => undefined);
   };
   const mark = (t: string): void => {
     appendFileSync(log, `--- ${n} ${new Date().toISOString()} ${t}\n`);
@@ -168,14 +168,14 @@ for (let n = 1; n <= 10; n++) {
     const timer = setInterval(() => {
       const all = readFileSync(log, 'utf8');
       const short = all.slice(seen).replace(/C:\\Users\\runneradmin\\AppData\\Local/g, '%L').replace(/"|\r/g, '').split('\n')
-        .filter((l) => /!RM|Setup-90|Uninstall Multi|UPDATED|FAILED/.test(l)).map((l) => l.slice(0, 120)).join(' | ');
+        .filter((l) => /!RM .*type(3|4|1000)|FAILED/.test(l)).map((l) => l.slice(0, 120)).join(' | ');
       if (!short) return;
       seen = all.length;
       for (let i = 0; i < Math.min(short.length, 405); i += 135) post(`${n}.${sent++} ${short.slice(i, i + 130)}`);
     }, 200);
     setTimeout(() => clearInterval(timer), 15_000);
   };
-  mark('start');
+  mark('start'); post(`${n} start, failed so far ${failed}`);
   feed = '';
   install(oldDir); mark('old installed');
   const oldFolder = registry(oldKey.replace('\\Microsoft\\Windows\\CurrentVersion\\Uninstall', ''), 'InstallLocation')!;
@@ -206,7 +206,7 @@ for (let n = 1; n <= 10; n++) {
   mark('uninstalled');
   await sleep(4_000);
 }
-console.log('failed', failed);
+console.log('failed', failed); post(`END failed ${failed}`);
 await sleep(3000);
 console.log(readFileSync(log, 'utf8'));
 process.exit(0);
