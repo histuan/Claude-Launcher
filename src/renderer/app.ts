@@ -13,6 +13,8 @@ import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
 import { pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
 import { updateView } from '../core/updateView.js';
+import type { Provider } from '../core/settings.js';
+import { AppSwitch } from './appSwitch.js';
 import { h } from './dom.js';
 import { applyTheme, SettingsPage } from './settings.js';
 import { strings } from './strings.js';
@@ -34,6 +36,12 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 
 const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
   + 'stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
+
+/** Antigravity's side of the switch (2.0.0). */
+const inAntigravity = (): boolean => state.settings?.provider === 'antigravity' && state.antigravity !== undefined;
+const shownAccounts = (): Account[] => (inAntigravity() ? state.antigravity! : state.accounts);
+/** The same message about the app whose cards are on screen. */
+const aboutApp = (text: string): string => (inAntigravity() ? text.replaceAll(strings.apps.claude, strings.apps.antigravity) : text);
 
 const cardName = (a: Account): string => a.label ?? strings.mainAccount;
 const isMain = (a: Account): boolean => a.profileDir === null;
@@ -140,7 +148,7 @@ function renderCards(): void {
   if (dragged) return; // drawn when it is dropped
   const hide = state.settings?.privacy === true;
   byId('cards').classList.toggle('private', hide);
-  const cards = state.accounts.map((account, i) => {
+  const cards = shownAccounts().map((account, i) => {
     const name = cardName(account);
     const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
       avatar(account, name),
@@ -175,6 +183,28 @@ function renderCards(): void {
   byId('cards').replaceChildren(...cards);
 }
 
+// ---------- From one app to the other (2.0.0) ----------
+
+const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/** The new cards come in from the side of the switch they belong to. */
+function slideCards(from: 1 | -1): void {
+  if (stillness.matches) return;
+  const cards = [...byId('cards').children];
+  cards.forEach((card, i) => card.animate(
+    [{ opacity: 0, transform: `translateX(${from * 28}px)` }, { opacity: 1, transform: 'none' }],
+    { duration: 380, delay: 25 * Math.min(from > 0 ? i : cards.length - 1 - i, 8), easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' },
+  ));
+}
+
+let fading: ReturnType<typeof setTimeout> | undefined;
+/** The colors change slowly only here: a theme picked in the settings shows at once. */
+function fadeLook(): void {
+  document.documentElement.classList.add('fading');
+  clearTimeout(fading);
+  fading = setTimeout(() => document.documentElement.classList.remove('fading'), 400);
+}
+
 // ---------- Card order (1.4.0): drag, or Alt + arrows on a card. Main stays first. ----------
 
 let dragged: HTMLElement | null = null;
@@ -186,7 +216,7 @@ function slideBefore(card: HTMLElement, next: Node | null): void {
   const others = [...byId('cards').children].filter((c): c is HTMLElement => c !== card && c instanceof HTMLElement);
   const before = others.map((c) => c.offsetLeft);
   byId('cards').insertBefore(card, next);
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (stillness.matches) return;
   others.forEach((c, i) => {
     const moved = before[i]! - c.offsetLeft;
     if (moved !== 0) c.animate([{ transform: `translateX(${moved}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' });
@@ -227,7 +257,7 @@ byId('cards').addEventListener('dragend', () => {
   const to = [...byId('cards').children].indexOf(dragged);
   dragged = null;
   // Esc, or dropped outside the cards: they go back to where they were.
-  if (!dropped || state.accounts[to]?.id === id) return renderCards();
+  if (!dropped || shownAccounts()[to]?.id === id) return renderCards();
   void moveCard(id, to).catch(renderCards);
 });
 byId('cards').addEventListener('keydown', (e) => {
@@ -236,13 +266,13 @@ byId('cards').addEventListener('keydown', (e) => {
   e.preventDefault();
   if (moving || e.repeat) return;
   const id = open.parentElement!.dataset.id!;
-  const to = state.accounts.findIndex((a) => a.id === id) + (e.key === 'ArrowLeft' ? -1 : 1);
-  if (to < 1 || to >= state.accounts.length) return;
+  const to = shownAccounts().findIndex((a) => a.id === id) + (e.key === 'ArrowLeft' ? -1 : 1);
+  if (to < 1 || to >= shownAccounts().length) return;
   moving = true;
   void moveCard(id, to).then(() => {
     focusCard(id, '.card-open');
-    const place = state.accounts.findIndex((a) => a.id === id);
-    if (place >= 0) toast(strings.cardMoved(cardName(state.accounts[place]!), place + 1, state.accounts.length));
+    const place = shownAccounts().findIndex((a) => a.id === id);
+    if (place >= 0) toast(strings.cardMoved(cardName(shownAccounts()[place]!), place + 1, shownAccounts().length));
   }, () => undefined).finally(() => { moving = false; });
 });
 
@@ -359,16 +389,17 @@ function openMenu(account: Account, owner: HTMLElement): void {
   if (menuOwner === owner) return closeMenu();
   closeMenu();
   const item = menuItem;
-  const items: HTMLElement[] = isMain(account) ? []
+  const google = inAntigravity();
+  const items: HTMLElement[] = isMain(account) ? [] : google ? []
     : [signInOff() ? item(strings.menu.signIn, null, { title: signInOffText() }) : item(strings.menu.signIn, () => void signIn(account))];
-  if (state.settings && !isSignedOut(account)) items.unshift(openAtItem(account, owner));
+  if (state.settings && !google && !isSignedOut(account)) items.unshift(openAtItem(account, owner));
   items.push(
     item(strings.menu.rename, () => void rename(account)),
     item(strings.menu.editDetails, () => void editDetails(account)),
     state.simulated ? simulatedItem(strings.menu.changePhoto) : item(strings.menu.changePhoto, () => pickPhoto(account)),
     ...(!state.photos[account.id] ? [] : state.simulated ? [simulatedItem(strings.menu.removePhoto)]
       : [item(strings.menu.removePhoto, () => void setPhoto(account, null))]),
-    memoriesItem(account, owner),
+    ...(google ? [] : [memoriesItem(account, owner)]),
     running.has(account.id)
       ? item(strings.menu.close, () => void closeAccount(account))
       : item(strings.menu.close, null, { title: strings.menu.closeOff }),
@@ -587,7 +618,7 @@ function askDetails(opts: {
       const name = detailsName.value.trim();
       const checked = checkDetails(detailsEmail.value, detailsRealName.value);
       const error = opts.name !== undefined && !name ? strings.details.nameMissing
-        : 'error' in checked ? strings.details.errors[checked.error] : null;
+        : 'error' in checked ? aboutApp(strings.details.errors[checked.error]) : null;
       if (error) {
         e.preventDefault();
         detailsError.textContent = error;
@@ -606,7 +637,8 @@ function askDetails(opts: {
 
 async function editDetails(account: Account): Promise<void> {
   const details = await askDetails({
-    title: strings.details.editTitle(cardName(account)), body: strings.details.editBody, confirm: strings.details.save,
+    title: strings.details.editTitle(cardName(account)),
+    body: inAntigravity() ? strings.antigravity.editBody : strings.details.editBody, confirm: strings.details.save,
     email: account.email ?? '', realName: account.realName ?? '',
   });
   if (!details) return;
@@ -664,12 +696,12 @@ async function remove(account: Account): Promise<void> {
   const name = cardName(account);
   /** A running account gets "Cancel" / "Close and remove" (its folder is locked while Claude runs). */
   const askRunning = (): Promise<string | null> => ask({
-    title: strings.remove.title, body: strings.remove.runningBody(name), confirm: strings.remove.closeAndRemove, danger: true,
+    title: strings.remove.title, body: aboutApp(strings.remove.runningBody(name)), confirm: strings.remove.closeAndRemove, danger: true,
   });
   const isRunning = running.has(account.id);
   const ok = isRunning
     ? await askRunning()
-    : await ask({ title: strings.remove.title, body: strings.remove.body(name), confirm: strings.remove.confirm, danger: true });
+    : await ask({ title: strings.remove.title, body: aboutApp(strings.remove.body(name)), confirm: strings.remove.confirm, danger: true });
   if (ok === null) return;
   let result = await api.removeAccount(account.id, isRunning);
   // The "Running" indicator is refreshed every ~3 s: the account may have started in between.
@@ -1070,7 +1102,8 @@ async function explainSignInOff(): Promise<boolean> {
 }
 
 function renderSignInAvailability(): void {
-  const off = signInOff();
+  add.textContent = `+ ${inAntigravity() ? strings.antigravity.addAccount : strings.addAccount}`;
+  const off = !inAntigravity() && signInOff();
   add.setAttribute('aria-disabled', String(off));
   add.title = off ? signInOffText() : '';
   const note = byId('signin-note');
@@ -1078,7 +1111,31 @@ function renderSignInAvailability(): void {
   note.hidden = !off;
 }
 
+/** The card is there first; opening it shows Antigravity's own sign-in. */
+async function addGoogle(): Promise<void> {
+  const text = strings.antigravity;
+  const details = await askDetails({
+    title: text.addTitle, body: text.addBody, confirm: text.addConfirm, name: '', email: '', realName: '',
+  });
+  if (!details) return;
+  let id: string;
+  try {
+    const added = await api.antigravity!.add(details.name, details.email, details.realName ?? '');
+    useState(added.state);
+    id = added.id;
+  } catch {
+    await ask({ ...text.addFailed, confirm: strings.ok, cancel: false });
+    return;
+  }
+  renderCards();
+  if (state.settings?.copyEmail) await api.settings?.copyEmail(id).catch(() => false);
+  const card = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(id)}"] .card-open`);
+  const account = shownAccounts().find((a) => a.id === id);
+  if (card && account) await openAccount(account, card);
+}
+
 async function addNew(): Promise<void> {
+  if (inAntigravity()) return addGoogle();
   if (await explainSignInOff()) return;
   const details = await askDetails({
     title: strings.add.title, body: strings.add.body, confirm: strings.add.confirm, name: '', email: '', realName: '',
@@ -1218,13 +1275,15 @@ async function showResult(result: ActionResult): Promise<void> {
   if (result.error) {
     const text = strings.errors[result.error];
     const body = result.error === 'noProfile' ? `${text.body}\n\n${state.signInLog}` : text.body;
-    await ask({ title: text.title, body, confirm: strings.ok, cancel: false });
+    await ask({ title: aboutApp(text.title), body: aboutApp(body), confirm: strings.ok, cancel: false });
   }
 }
 
 /** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
 async function openRequest(request: OpenRequest): Promise<void> {
-  const account = state.accounts.find((a) => a.id === request.id);
+  const side: Provider = state.antigravity?.some((a) => a.id === request.id) ? 'antigravity' : 'claude';
+  if (appSwitch && side !== state.settings!.provider) appSwitch.set(side);
+  const account = shownAccounts().find((a) => a.id === request.id);
   const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
   const error = account && button ? request.error : 'gone';
   if (error) return showResult({ state, error });
@@ -1410,7 +1469,6 @@ document.title = strings.appName;
 byId('app-name').textContent = strings.appName;
 byId('cards').setAttribute('aria-label', strings.accounts);
 const add = byId('add-account');
-add.textContent = `+ ${strings.addAccount}`;
 add.addEventListener('click', () => void addNew());
 
 state = await api.getState();
@@ -1435,8 +1493,10 @@ diagnostics.addEventListener('click', async () => {
 });
 // Settings (1.2.0): only in a shell that has them.
 const gear = byId<HTMLButtonElement>('settings-open');
+let appSwitch: AppSwitch | null = null;
 if (state.settings && api.settings) {
   const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear.parentElement!];
+  const appApi = api.settings;
   const settingsPage = new SettingsPage(api, state.settings, (next) => {
     const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
     state = next;
@@ -1453,6 +1513,21 @@ if (state.settings && api.settings) {
   }, async () => await ask({
     title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
   }) !== null);
+  if (state.antigravity) {
+    appSwitch = new AppSwitch(state.settings.provider, (provider) => {
+      closeMenu();
+      state = { ...state, settings: { ...state.settings!, provider } };
+      settingsPage.settings = state.settings!;
+      // Nothing to say when it is not saved: the next start opens on the other side.
+      void appApi.set({ provider }).catch(() => undefined);
+      fadeLook();
+      void applyTheme(api, state.settings!).catch(() => undefined);
+      renderCards();
+      renderSignInAvailability();
+      slideCards(provider === 'antigravity' ? 1 : -1);
+    });
+    byId('top').prepend(appSwitch.element);
+  }
   let openedFrom: HTMLElement | null = null;
   const openSettings = (): void => {
     closeMenu();
@@ -1478,6 +1553,7 @@ updateGreetingForTime();
 renderName();
 renderCards();
 renderSignInAvailability();
+appSwitch?.ready();
 // Right after the cards are in the page: the startup time is logged and the cookie checks start (background).
 // Not requestAnimationFrame: the window is still hidden until ready-to-show, where frames may not run.
 setTimeout(() => void api.cardsShown(), 0);

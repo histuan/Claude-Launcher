@@ -44,6 +44,8 @@ export interface LauncherState {
   /** Name typed by the person; null = use defaultName. */
   greetingName: string | null;
   accounts: Account[];
+  /** 2.0.0: Google Antigravity accounts. Absent when it is not installed and has no cards: no switch is shown. */
+  antigravity?: Account[];
   /** Card photos as data URLs, by account id (accounts without a photo show their initial). */
   photos: Record<string, string>;
   /** Ids of the extra accounts whose profile is not signed in yet (they get a "Sign in" action). */
@@ -173,6 +175,11 @@ export interface LauncherApi {
     setColor(id: string, color: CardColor | null): Promise<LauncherState>;
     /** Puts an extra account at this place in the list. Main is always the first one (0). */
     move(id: string, to: number): Promise<LauncherState>;
+  };
+  /** 2.0.0. Absent in a shell without Antigravity. */
+  antigravity?: {
+    /** A card for another Google account. Opening it for the first time shows Antigravity's own sign-in. */
+    add(label: string, email: string, realName: string): Promise<{ state: LauncherState; id: string }>;
   };
   /** The first cards are on screen: logs the startup time and starts the cookie checks (background). */
   cardsShown(): Promise<void>;

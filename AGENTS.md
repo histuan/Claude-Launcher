@@ -158,6 +158,7 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Sign-in flow (high-risk): `src/core/signIn.ts`, `src/main/signInFlow.ts`, `src/main/system/claudeProfile.ts`, `src/main/system/profileFolders.ts`
 - Receive memories: `src/core/memories.ts`, `src/core/memoryZip.ts`, `src/main/memoryTransfer.ts`
 - Settings & themes: `src/core/settings.ts`, `src/renderer/settings.ts`, `src-tauri/src/settings.rs`, `src-tauri/src/at_login.rs`, palettes in `src/renderer/styles.css`
+- Antigravity accounts & the switch: `src-tauri/src/antigravity.rs`, `src/renderer/appSwitch.ts`, `docs/ideas/antigravity.md`
 - Shortcuts, taskbar list & `--open <card id>`: `src-tauri/src/shortcuts.rs`, `src-tauri/src/open_request.rs`
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
@@ -174,7 +175,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 4. Detect Claude processes by exe **path** (`\WindowsApps\Claude_*\app\Claude.exe`), never by name alone (Claude Code
    CLI is also `claude.exe`). Ignore `--type=` Chromium children.
 5. Build paths from environment variables (`USERPROFILE`, `LOCALAPPDATA`), never a real user folder.
-6. Do not use Claude's official logo or font. Original icon; free serif font.
+6. The launcher's own icon is original and its serif font is free: never Claude's or Google's. Inside the app, a mark of
+   Claude or Antigravity only says whose accounts are on screen (the switch), never whose app this is.
 7. Open Claude with `spawn` detached, `stdio: 'ignore'`, `windowsHide: true`, and `unref()`.
 
 ## Verification

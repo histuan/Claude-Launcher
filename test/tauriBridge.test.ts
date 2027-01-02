@@ -103,6 +103,7 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
   await api.cards!.setColor('work', 'blue');
   await api.cards!.setColor('work', null);
   await api.cards!.move('work', 2);
+  await api.antigravity!.add('Work', 'johndoe@email.com', 'John Doe');
   await api.openAccount('main');
   await api.openAccount('work', 'usage');
   await api.closeAccount('work');
@@ -155,6 +156,7 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     { cmd: 'set_card_color', args: { id: 'work', color: 'blue' } },
     { cmd: 'set_card_color', args: { id: 'work', color: null } },
     { cmd: 'move_card', args: { id: 'work', to: 2 } },
+    { cmd: 'add_antigravity_account', args: { label: 'Work', email: 'johndoe@email.com', realName: 'John Doe' } },
     { cmd: 'open_account', args: { id: 'main', at: null } },
     { cmd: 'open_account', args: { id: 'work', at: 'usage' } },
     { cmd: 'close_account', args: { id: 'work' } },

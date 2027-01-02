@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use super::profile::canonicalize_comparable;
 use crate::api::Account;
-use crate::claude::{is_desktop_exe, same_path};
+use crate::claude::{is_desktop_exe, is_other_app, same_path};
 
 pub const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -163,6 +163,18 @@ fn is_chromium_child(args: &[String]) -> bool {
     args.iter().any(|a| a.starts_with("--type="))
 }
 
+/// A process that is not an open account: a Chromium child or, in Antigravity, its own exe running a script for an
+/// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account.
+fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
+    is_chromium_child(args)
+        || (is_other_app(known_exe)
+            && extract_profile_dir(args).is_none()
+            && args
+                .iter()
+                .skip(1)
+                .any(|a| !a.starts_with('-') && !a.contains("://")))
+}
+
 fn extract_profile_dir(args: &[String]) -> Option<String> {
     args.iter()
         .find_map(|a| a.strip_prefix("--user-data-dir="))
@@ -193,7 +205,7 @@ pub fn classify_claude_processes(
             return Err(ProcessQueryError::UnreadableCommandLine { pid: proc.pid });
         };
         let args = split_args(cmd);
-        if is_chromium_child(&args) {
+        if is_helper(&args, known_exe) {
             continue;
         }
         let profile_dir = extract_profile_dir(&args);
@@ -350,7 +362,7 @@ pub fn select_processes_to_close_matching(
             return Err(ProcessQueryError::UnreadableCommandLine { pid: proc.pid });
         };
         let args = split_args(cmd);
-        if is_chromium_child(&args) {
+        if is_helper(&args, known_exe) {
             continue;
         }
         let proc_profile = extract_profile_dir(&args);
@@ -497,7 +509,7 @@ pub fn matches_verified_target(
             return false;
         }
         let args = split_args(&live.command_line);
-        if is_chromium_child(&args) {
+        if is_helper(&args, known_exe) {
             return false;
         }
         if !same_profile(extract_profile_dir(&args).as_deref(), profile_dir) {
@@ -505,7 +517,7 @@ pub fn matches_verified_target(
         }
     } else if is_desktop_exe(&live.exe, known_exe) {
         let args = split_args(&live.command_line);
-        if !is_chromium_child(&args)
+        if !is_helper(&args, known_exe)
             && !same_profile(extract_profile_dir(&args).as_deref(), profile_dir)
         {
             return false;
@@ -562,7 +574,7 @@ mod win {
         DesktopProcessInfo, LiveProcessIdentity, ProcessNode, ProcessQueryError, RawProcess,
         SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
     };
-    use crate::claude::is_desktop_exe;
+    use crate::claude::{is_desktop_exe, is_other_app};
 
     const MAXIMUM_WAIT_OBJECTS_USIZE: usize = 64;
 
@@ -990,13 +1002,15 @@ mod win {
         let my_session_id = current_session_id()?;
         let entries = query_system_processes()?;
         let known_name = known_exe.and_then(exe_file_name);
+        let other_app = is_other_app(known_exe);
 
         let mut nodes = Vec::new();
         for entry in entries {
             if entry.pid == 0 || entry.session_id != my_session_id {
                 continue;
             }
-            let candidate_name = entry.image_name.eq_ignore_ascii_case("claude.exe")
+            let candidate_name = (!other_app
+                && entry.image_name.eq_ignore_ascii_case("claude.exe"))
                 || known_name.is_some_and(|k| entry.image_name.eq_ignore_ascii_case(k));
 
             if !candidate_name {
@@ -1773,6 +1787,71 @@ mod tests {
             unreadable_candidate: false,
             has_window: false,
         }
+    }
+
+    const ANTIGRAVITY: &str = r"C:\Users\alex\AppData\Local\Programs\antigravity\Antigravity.exe";
+    const LAB: &str = r"C:\Users\alex\AntigravityProfiles\lab\data";
+
+    /// Claude's Main and Antigravity's first account both run with no flags: each app sees only its own.
+    #[test]
+    fn claude_and_antigravity_never_see_each_other() {
+        let lab_cmd = format!("\"{ANTIGRAVITY}\" --user-data-dir=\"{LAB}\"");
+        let processes = [
+            raw(1, Some(APP), Some(APP), None),
+            raw(2, Some(ANTIGRAVITY), Some(ANTIGRAVITY), None),
+            raw(3, Some(ANTIGRAVITY), Some(&lab_cmd), None),
+            // An agent's server runs on the app's own exe, with no profile flag.
+            raw(
+                4,
+                Some(ANTIGRAVITY),
+                Some(&format!(
+                    "\"{ANTIGRAVITY}\" --no-warnings C:\\mcp\\server.js"
+                )),
+                None,
+            ),
+            raw(
+                5,
+                Some(ANTIGRAVITY),
+                Some(&format!("\"{ANTIGRAVITY}\" antigravity://open")),
+                None,
+            ),
+        ];
+        let pids = |known: &str| -> Vec<(u32, Option<String>)> {
+            classify_claude_processes(&processes, Some(known))
+                .unwrap()
+                .into_iter()
+                .map(|p| (p.pid, p.profile_dir))
+                .collect()
+        };
+        assert_eq!(pids(APP), [(1, None)]);
+        assert_eq!(
+            pids(ANTIGRAVITY),
+            [(2, None), (3, Some(LAB.to_string())), (5, None)]
+        );
+    }
+
+    #[test]
+    fn closing_antigravity_ends_its_helpers_and_leaves_claude_open() {
+        let lab_cmd = format!("\"{ANTIGRAVITY}\" --user-data-dir=\"{LAB}\"");
+        let script = format!("\"{ANTIGRAVITY}\" C:\\mcp\\server.js");
+        let name = "Antigravity.exe";
+        let nodes = [
+            node(10, 1, 1, 100, "Claude.exe", Some(APP), Some(APP)),
+            node(20, 1, 1, 100, name, Some(ANTIGRAVITY), Some(ANTIGRAVITY)),
+            node(30, 1, 1, 100, name, Some(ANTIGRAVITY), Some(&lab_cmd)),
+            node(31, 30, 1, 110, "language_server.exe", None, None),
+            node(32, 31, 1, 120, name, Some(ANTIGRAVITY), Some(&script)),
+        ];
+        let closed = |dir: Option<&str>| -> Vec<u32> {
+            select_processes_to_close(&nodes, dir, Some(ANTIGRAVITY), 999, 1)
+                .unwrap()
+                .targets
+                .iter()
+                .map(|t| t.pid)
+                .collect()
+        };
+        assert_eq!(closed(None), [20]);
+        assert_eq!(closed(Some(LAB)), [30, 31, 32]);
     }
 
     #[test]

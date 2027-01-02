@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod antigravity;
 mod api;
 mod at_login;
 mod claude;
@@ -48,6 +49,8 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
         &app.state::<store::ConfigStore>(),
         &app.state::<log::TimingsLog>(),
     );
+
+    antigravity::adopt_folders(&app.state::<store::ConfigStore>());
 
     let version = app.package_info().version.to_string();
     updates::record_fresh_install_version(
@@ -106,6 +109,7 @@ fn main() {
             accounts::get_state,
             accounts::set_greeting_name,
             accounts::set_settings,
+            accounts::add_antigravity_account,
             accounts::copy_email,
             at_login::get_at_login,
             at_login::set_at_login,

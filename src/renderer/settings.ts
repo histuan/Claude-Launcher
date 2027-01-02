@@ -1,6 +1,6 @@
 // Settings page (1.2.0): a second view over the same window. Every change applies and is saved at once.
 import type { LauncherApi, LauncherState } from '../core/api.js';
-import { DEFAULT_SETTINGS, rgbToHex, shownTheme, THEMES, type Settings } from '../core/settings.js';
+import { DEFAULT_SETTINGS, shownTheme, THEMES, type Settings } from '../core/settings.js';
 import { h } from './dom.js';
 import { strings } from './strings.js';
 
@@ -9,12 +9,12 @@ const systemLight = window.matchMedia('(prefers-color-scheme: light)');
 
 /** Paints the window with the chosen palette; the title bar is drawn by Windows, so the shell gets its colours. */
 export async function applyTheme(api: LauncherApi, settings: Settings): Promise<void> {
-  const shown = shownTheme(settings.theme, systemLight.matches);
+  const shown = shownTheme(settings, systemLight.matches);
   document.documentElement.dataset.theme = shown;
-  const style = getComputedStyle(document.body);
-  const background = rgbToHex(style.backgroundColor);
-  const foreground = rgbToHex(style.color);
-  if (background && foreground) await api.settings?.titleBar({ dark: shown !== 'light', background, foreground });
+  // The palette itself, not what is painted: those colours may still be changing.
+  const palette = getComputedStyle(document.documentElement);
+  const [background, foreground] = ['--bg', '--text'].map((name) => palette.getPropertyValue(name).trim()) as [string, string];
+  await api.settings?.titleBar({ dark: shown !== 'light', background, foreground });
 }
 
 interface Row { label: string; hint?: string; control: HTMLElement }
@@ -32,7 +32,8 @@ function row({ label, hint, control }: Row, id: string): HTMLElement {
 export class SettingsPage {
   private readonly page = h('div', { class: 'settings', role: 'main', 'aria-labelledby': 'settings-title' });
   private readonly error = h('p', { class: 'error', role: 'alert' });
-  private settings: Settings;
+  /** Also set from outside: the switch between the apps is on the main screen. */
+  settings: Settings;
   private atLogin = false;
   private last: Promise<unknown> = Promise.resolve();
   private waiting = 0;
@@ -127,7 +128,8 @@ export class SettingsPage {
 
   private async reset(): Promise<void> {
     if (!await this.confirmReset()) return;
-    if (!await this.set(DEFAULT_SETTINGS) || (this.atLogin && !await this.setAtLogin(false))) return;
+    const saved = await this.set({ ...DEFAULT_SETTINGS, provider: this.settings.provider });
+    if (!saved || (this.atLogin && !await this.setAtLogin(false))) return;
     this.draw();
     this.page.querySelector<HTMLElement>('#setting-reset')?.focus();
   }
@@ -165,6 +167,7 @@ export class SettingsPage {
       this.error,
       h('h2', {}, text.appearance),
       themes,
+      ...(s.provider === 'antigravity' ? [h('p', { class: 'hint' }, text.themeElsewhere)] : []),
       row({ label: text.privacy, hint: text.privacyHint, control: this.toggle(s.privacy, (privacy) => this.set({ privacy })) }, 'setting-privacy'),
       row({ label: text.greeting, control: this.choice(s.greeting, text.greetings, (greeting) => this.set({ greeting })) }, 'setting-greeting'),
       h('h2', {}, text.opening),
