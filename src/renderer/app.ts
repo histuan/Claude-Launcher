@@ -11,7 +11,7 @@ import {
 } from '../core/memories.js';
 import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
-import { pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
+import { greetingLines, pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
 import { updateView } from '../core/updateView.js';
 import { h } from './dom.js';
 import { strings } from './strings.js';
@@ -80,7 +80,7 @@ function updateGreetingForTime(now: Date = new Date()): void {
   if (nextSlot === greetingSlot && greetingTemplate !== null) return;
   const last = greetingTemplate ?? readLastGreeting();
   greetingSlot = nextSlot;
-  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, { last });
+  greetingTemplate = pickGreeting(greetingLines(strings, now), strings.rareGreetings, { last });
   saveLastGreeting(greetingTemplate);
   renderGreetingText();
 }

@@ -8,6 +8,10 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+### Added
+
+- More greetings for each part of the day, some for Mondays, Fridays and weekends, and a few that fit any time.
+
 ### Fixed
 
 - Recent Claude versions stopped with **Claude's data folder was renamed or moved** while an account was being added. The

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   GREETING_SLOTS,
+  greetingLines,
   pickGreeting,
   RARE_GREETING_CHANCE,
   slotFor,
@@ -58,13 +59,31 @@ test('every greeting and rare template has {name} once and splits back to itself
       assert.equal(suffix.includes('{name}'), false);
     }
   }
-  for (const template of strings.rareGreetings) {
+  for (const template of [...strings.rareGreetings, ...strings.anyTimeGreetings, ...Object.values(strings.dayGreetings).flat()]) {
+    assert.ok(template);
     const { prefix, suffix } = splitGreeting(template);
     assert.equal(`${prefix}{name}${suffix}`, template);
   }
   assert.deepEqual(splitGreeting('Still up, {name}?'), { prefix: 'Still up, ', suffix: '?' });
   assert.throws(() => splitGreeting('Hello without token'));
   assert.throws(() => splitGreeting('{name} and {name}'));
+});
+
+test('the lines of a moment are its slot, its day of the week and the any-time ones, classic first', () => {
+  // 2026-10-26 is a Monday; 30 October a Friday; 31 October a Saturday; 1 November a Sunday.
+  const day = (month: number, date: number, h: number): string[] => greetingLines(strings, new Date(2026, month, date, h));
+  assert.ok(day(9, 26, 9).includes('New week, {name}'));
+  assert.ok(day(9, 30, 9).includes('Happy Friday, {name}'));
+  assert.ok(day(9, 31, 9).includes('Weekend mode, {name}'));
+  assert.ok(day(10, 1, 9).includes('Slow Sunday, {name}?'));
+  assert.deepEqual(day(9, 27, 9), [...strings.greetings.morning, ...strings.anyTimeGreetings]);
+  for (let date = 26; date <= 31; date++) {
+    for (let h = 0; h < 24; h++) {
+      const lines = day(9, date, h);
+      assert.equal(lines[0], strings.greetings[slotFor(new Date(2026, 9, date, h))][0]);
+      assert.equal(new Set(lines).size, lines.length, `repeated line on ${date} at ${h}:00`);
+    }
+  }
 });
 
 test('random = 0 picks the classic line (first in the slot)', () => {
