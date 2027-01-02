@@ -23,7 +23,7 @@ test.describe('Quick actions', () => {
   test('the longest menu fits the smallest window', async ({ page }) => {
     await mountLauncher(page, { ...withSettings, viewport: { width: 720, height: 480 } });
     await openCardMenu(page, 3); // has a photo, so one more item
-    await expect(page.locator('#menu [role=menuitem]')).toHaveCount(9);
+    await expect(page.locator('#menu [role=menuitem]')).toHaveCount(10);
     const box = (await page.locator('#menu').boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(472);
   });
