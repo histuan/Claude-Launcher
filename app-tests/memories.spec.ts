@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { strings } from '../src/renderer/strings.js';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, isFakeClaudeMain, killFakeProcesses,
+  assertNothingChangedOutside, captureOutsideSnapshots, clipboardFormats, createIsolatedEnv, isFakeClaudeMain, killFakeProcesses,
   launchTauriApp, listProcessesInDir, readClipboardText, restoreClipboard, seedFakeCookies, sendMainWindowAction,
   snapshotClipboard, waitForFakeProcessesGone, writeFakeClaudeConfig, type IsolatedEnv,
 } from './launcher.js';
@@ -58,6 +58,9 @@ test.describe('Tauri app: Receive memories', () => {
       await page.locator('#memories-next').click();
       await expect(page.locator('#memories-title')).toContainText('Step 2 of 2');
       expect(readClipboardText()).toBe(TEXT);
+      expect(clipboardFormats(), 'kept out of Win+V and of other devices').toEqual(expect.arrayContaining([
+        'ExcludeClipboardContentFromMonitorProcessing', 'CanIncludeInClipboardHistory', 'CanUploadToCloudClipboard',
+      ]));
 
       // The first open must not leave the launcher locked.
       await page.locator('#memories-open').click();

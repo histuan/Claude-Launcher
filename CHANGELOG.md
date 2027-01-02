@@ -35,6 +35,8 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 ### Changed
 
 - **Copy diagnostics** shows **Copied** for 1 second instead of 2.
+- **Receive memories** keeps the memory text out of the Windows clipboard history (Win+V) and of your other devices. Only
+  in the Tauri version.
 
 ## [1.0.5] - 2026-12-21
 

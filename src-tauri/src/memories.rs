@@ -42,7 +42,7 @@ trait Clipboard {
 struct WindowsClipboard;
 impl Clipboard for WindowsClipboard {
     fn write(&self, text: &str) -> io::Result<()> {
-        clipboard::write_text(text)
+        clipboard::write_private_text(text)
     }
     fn clear_if(&self, ours: &dyn Fn(&str) -> bool) -> io::Result<()> {
         clipboard::clear_if(ours)
@@ -54,7 +54,8 @@ impl Clipboard for WindowsClipboard {
 fn can_receive(accounts: &[Account], source: &str, target: &str, cards: &CardChecks) -> bool {
     let signed_in = |id: &str| {
         accounts.iter().find(|a| a.id == id).is_some_and(|a| {
-            store::is_main(a) || !(cards.signed_out.contains(&a.id) || cards.checking.contains(&a.id))
+            store::is_main(a)
+                || !(cards.signed_out.contains(&a.id) || cards.checking.contains(&a.id))
         })
     };
     source != target && signed_in(source) && signed_in(target)
@@ -84,6 +85,7 @@ impl MemoryTransfer {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // Used by the update checks in step 9.
     pub fn is_active(&self) -> bool {
         self.lock().is_some()
     }
@@ -378,7 +380,9 @@ mod tests {
         memories
             .take_parts(&clip, Step::Copy, vec!["p".to_string(); MAX_PARTS])
             .unwrap();
-        assert!(memories.take_parts(&clip, Step::Import, parts(&["a", ""])).is_err());
+        assert!(memories
+            .take_parts(&clip, Step::Import, parts(&["a", ""]))
+            .is_err());
         assert_eq!(memories.copy_part(&clip, MAX_PARTS - 1).unwrap(), MAX_PARTS);
         assert_eq!(
             memories.take_parts(&clip, Step::Import, parts(&["a", "b"])),
@@ -424,6 +428,7 @@ mod tests {
             photo: None,
             profile_dir: folder.map(str::to_string),
             signed_in: None,
+            color: None,
         };
         let accounts = [
             account("main", None),
@@ -440,8 +445,23 @@ mod tests {
         assert!(!can_receive(&accounts, "main", "main", &none));
         assert!(!can_receive(&accounts, "gone", "main", &none));
         assert!(!can_receive(&accounts, "work", "gone", &none));
-        assert!(!can_receive(&accounts, "home", "main", &cards(&["home"], &[])));
-        assert!(!can_receive(&accounts, "main", "home", &cards(&["home"], &[])));
-        assert!(!can_receive(&accounts, "work", "main", &cards(&[], &["work"])));
+        assert!(!can_receive(
+            &accounts,
+            "home",
+            "main",
+            &cards(&["home"], &[])
+        ));
+        assert!(!can_receive(
+            &accounts,
+            "main",
+            "home",
+            &cards(&["home"], &[])
+        ));
+        assert!(!can_receive(
+            &accounts,
+            "work",
+            "main",
+            &cards(&[], &["work"])
+        ));
     }
 }

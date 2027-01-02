@@ -1160,6 +1160,19 @@ export function snapshotClipboard(): ClipboardSnapshot {
   return parsed;
 }
 
+/** Names of the formats on the clipboard, without reading what they hold. */
+export function clipboardFormats(): string[] {
+  const script = [
+    WIN32_CLIPBOARD_HELPER,
+    'if (-not [LauncherClip]::OpenRetry()) { throw "Could not open clipboard" }',
+    'try {',
+    '  $f = [LauncherClip]::EnumClipboardFormats(0);',
+    '  while ($f -ne 0) { [LauncherClip]::FormatLabel($f); $f = [LauncherClip]::EnumClipboardFormats($f) }',
+    '} finally { [void][LauncherClip]::CloseClipboard() }',
+  ].join('\n');
+  return runPowerShellSync(script).trim().split(/\r?\n/).filter(Boolean);
+}
+
 export function readClipboardText(): string {
   const script = [
     '[Console]::OutputEncoding = [Text.Encoding]::UTF8;',

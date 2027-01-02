@@ -37,7 +37,8 @@ non-blocking Windows notices (`text.rs`, `window.rs`), live `sign_in_available` 
 moved to its card (also to another drive), and recovery before the window opens. The first half of
 step 7 ported the sign-in itself (`sign_in/flow.rs`): closing the main Claude, detecting the new account, finishing,
 cancelling and continuing after a restart. **Add account** and **Sign in again** stay off (`SIGN_IN_ENABLED`) until the
-second half guards closing the window and updating. Until step 10, the Tauri build writes
+second half guards closing the window and updating. Step 8 ported **Receive memories from…** (`memories.rs`): the text
+stays in memory, and leaves the clipboard on Done, on Cancel and when the launcher closes. Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
@@ -128,6 +129,13 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
    it is open, the main profile is in `%LOCALAPPDATA%\ClaudeLauncher\main-profile`.
 3. Sign in. The new card opens signed in, and the Main card still has its account.
 4. Start again and press **Cancel**: the Main card still has its account, and `main-profile` is empty.
+
+### Tauri: Receive memories (step 8 of #83)
+
+1. `npm run test:app -- memories` uses the real clipboard and gives back the text that was on it.
+2. By hand: **Receive memories from…** on a signed-in card, pick another one, **Proceed**, paste any text, **Next**. Press
+   Win+V: the text is not in the list. Ctrl+V in Notepad still pastes it.
+3. Press **Done**, **Cancel** or close the launcher: Ctrl+V pastes nothing. Something copied in between is kept.
 
 ### Tauri sign-in folders and recovery (step 6 of #83)
 

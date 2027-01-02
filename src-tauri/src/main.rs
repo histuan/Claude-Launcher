@@ -166,7 +166,9 @@ fn main() {
                     }
                 }
                 if matches!(event, RunEvent::Exit) {
-                    app_handle.state::<memories::MemoryTransfer>().forget_on_exit();
+                    app_handle
+                        .state::<memories::MemoryTransfer>()
+                        .forget_on_exit();
                     claude::cookies::stop_new_copies();
                     if let Some(timings) = app_handle.try_state::<log::TimingsLog>() {
                         timings.flush();
