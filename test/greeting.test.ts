@@ -77,12 +77,20 @@ test('the lines of a moment are its slot, its day of the week and the any-time o
   assert.ok(day(9, 31, 9).includes('Weekend mode, {name}'));
   assert.ok(day(10, 1, 9).includes('Slow Sunday, {name}?'));
   assert.deepEqual(day(9, 27, 9), [...strings.greetings.morning, ...strings.anyTimeGreetings]);
-  for (let date = 26; date <= 31; date++) {
+  for (let date = 26; date <= 32; date++) { // 32 October = Sunday, 1 November
     for (let h = 0; h < 24; h++) {
       const lines = day(9, date, h);
       assert.equal(lines[0], strings.greetings[slotFor(new Date(2026, 9, date, h))][0]);
       assert.equal(new Set(lines).size, lines.length, `repeated line on ${date} at ${h}:00`);
     }
+  }
+});
+
+test('no line reads "there, there" when Windows gives no name', () => {
+  const all = [...Object.values(strings.greetings).flat(), ...strings.anyTimeGreetings,
+    ...Object.values(strings.dayGreetings).flatMap((lines) => lines ?? []), ...strings.rareGreetings];
+  for (const line of all) {
+    assert.doesNotMatch(line.replace('{name}', strings.greetingNoName), /\bthere\b.*\bthere\b/i, line);
   }
 });
 

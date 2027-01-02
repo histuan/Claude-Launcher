@@ -41,7 +41,7 @@ export const strings = {
     midday: [
       'Good afternoon, {name}',
       'Lunch break, {name}?',
-      'Halfway there, {name}',
+      'Halfway through, {name}',
       'Had lunch yet, {name}?',
     ],
     afternoon: [
@@ -56,7 +56,7 @@ export const strings = {
       'Good evening, {name}',
       'Evening, {name}',
       'How was your day, {name}?',
-      'Nearly there, {name}',
+      'Home stretch, {name}',
     ],
     night: [
       'Good evening, {name}',
