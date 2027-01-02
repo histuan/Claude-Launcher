@@ -79,6 +79,8 @@ function wordPattern(word: string): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(word)}(?![\\p{L}\\p{N}])`, 'giu');
 }
 
+const REPORT_WORDS = /^(claude|windows|launcher|main|accounts?|profiles?)$/i;
+
 /**
  * Removes everything personal from a text: user folders become environment variables (the deepest first, so
  * %LOCALAPPDATA% wins over %USERPROFILE%), e-mails, known names and the Windows user name become placeholders.
@@ -91,8 +93,9 @@ export function redact(text: string, env: DiagnosticsInput['env'], personal: Dia
     .sort((a, b) => b.dir.length - a.dir.length);
   for (const { name, dir } of folders) out = out.replace(folderPattern(dir), `%${name}%`);
   out = out.replace(EMAIL, '<e-mail>');
-  // "John Doe" can show up as "John" alone. Two letters is too short for a part: "de", "da".
-  const parts = personal.flatMap((p) => (p ?? '').split(/\s+/)).filter((p) => p.length >= 3);
+  // "John Doe" can show up as "John" alone. Two letters is too short for a part ("de", "da"), and a part that the report
+  // itself uses stays: of "Claude Doe" only "Doe" is hidden alone.
+  const parts = personal.flatMap((p) => (p ?? '').split(/\s+/)).filter((p) => p.length >= 3 && !REPORT_WORDS.test(p));
   const words = [...personal, ...parts, env.USERNAME]
     .map((p) => (p ?? '').trim())
     .filter((p) => p.length >= 2)
