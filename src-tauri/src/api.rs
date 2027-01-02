@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::settings::Settings;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
@@ -77,6 +79,7 @@ pub struct LauncherState {
     pub timings_log: String,
     pub sign_in: Option<SignInStatus>,
     pub version: String,
+    pub settings: Settings,
 }
 
 #[allow(dead_code)]
@@ -171,6 +174,7 @@ mod tests {
             timings_log: "sign-in-timings.log".to_string(),
             sign_in: None,
             version: "1.0.5".to_string(),
+            settings: Settings::default(),
         }
     }
 
@@ -196,6 +200,7 @@ mod tests {
             "timingsLog",
             "signIn",
             "version",
+            "settings",
         ]);
         assert_eq!(actual_state_keys, expected_state_keys);
 

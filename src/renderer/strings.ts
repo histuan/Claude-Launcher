@@ -6,6 +6,7 @@ import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
 import type { DiagnosticsText } from '../core/diagnostics.js';
 import type { GreetingSlot } from '../core/greeting.js';
+import type { Settings, Theme } from '../core/settings.js';
 
 const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
 
@@ -89,6 +90,23 @@ export const strings = {
     /** Tooltips of the greyed "Receive memories from…". */
     memoriesSignedOut: 'Sign in to this account first',
     memoriesNoSource: 'No other signed-in account to copy from',
+  },
+  /** Settings page (1.2.0). */
+  settings: {
+    title: 'Settings',
+    open: 'Settings (Ctrl+,)',
+    back: 'Back (Esc)',
+    notSaved: 'The setting could not be saved. Nothing was changed.',
+    appearance: 'Appearance',
+    theme: 'Theme',
+    themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,
+    privacy: 'Privacy mode',
+    privacyHint: 'Hides e-mails and real names on the cards',
+    greeting: 'Greeting',
+    greetings: { varied: 'Changes through the day', classic: 'Always the classic one' } satisfies Record<Settings['greeting'], string>,
+    opening: 'Opening an account',
+    afterOpen: 'After it opens',
+    afterOpens: { close: 'Close the launcher', stay: 'Keep the launcher open' } satisfies Record<Settings['afterOpen'], string>,
   },
   comingSoon: 'Available in a later version',
   rename: {

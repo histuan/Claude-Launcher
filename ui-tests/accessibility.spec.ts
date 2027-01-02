@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import { dropMemoryZip, mock, mountLauncher, openCardMenu } from './app.js';
 import { LARGE_MEMORY_ZIP_BASE64, SAMPLE_CHANGELOG } from './fixtures.js';
 
@@ -147,6 +148,15 @@ test.describe('Accessibility audit (axe-core)', () => {
     await page.locator('#add-account').click();
     await expect(page.locator('#details')).toHaveAttribute('open', '');
     await expectAccessible(page, 'dialog-add-account');
+  });
+
+  test('settings in every palette', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await page.click('#settings-open');
+    for (const theme of ['Light', 'Graphite', 'Warm dark']) {
+      await page.getByText(theme, { exact: true }).click();
+      await expectAccessible(page, `settings-${theme}`);
+    }
   });
 
   test('sign-in dialog phases', async ({ page }) => {

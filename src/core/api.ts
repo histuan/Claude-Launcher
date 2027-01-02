@@ -1,6 +1,7 @@
 // Shape of the API the preload exposes as window.launcher (types, plus the list of start steps).
 import type { ChangelogEntry, ChangelogGroup } from './changelog.js';
 import type { Account } from './config.js';
+import type { Settings } from './settings.js';
 import type { MarkerAccount } from './signIn.js';
 
 export type { ChangelogEntry, ChangelogGroup };
@@ -60,6 +61,8 @@ export interface LauncherState {
   signIn: SignInStatus | null;
   /** The launcher's own version (app.getVersion()), shown in the bottom-right corner. */
   version: string;
+  /** 1.2.0. Absent in a shell without settings: the gear button is not shown. */
+  settings?: Settings;
 }
 
 /** Add account (new card, created when the sign-in succeeds) or Sign in on an existing card. */
@@ -81,6 +84,9 @@ export interface ActionResult {
   state: LauncherState;
   error: ActionError | null;
 }
+
+/** Colours of the page ("#rrggbb") for the title bar that Windows draws. */
+export interface TitleBarColours { dark: boolean; background: string; foreground: string }
 
 export interface LauncherApi {
   getState(): Promise<LauncherState>;
@@ -127,6 +133,12 @@ export interface LauncherApi {
     /** Done or Cancel: the text is forgotten (and taken off the clipboard if it is still there). */
     finish(): Promise<void>;
     cancel(): Promise<void>;
+  };
+  /** 1.2.0: the settings page. Absent in a shell without settings. */
+  settings?: {
+    /** Saves the given settings and keeps the others. */
+    set(change: Partial<Settings>): Promise<LauncherState>;
+    titleBar(colours: TitleBarColours): Promise<void>;
   };
   /** The first cards are on screen: logs the startup time and starts the cookie checks (background). */
   cardsShown(): Promise<void>;

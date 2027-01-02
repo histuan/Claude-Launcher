@@ -22,6 +22,7 @@ use crate::claude::profile::{
 use crate::claude::{self, ClaudeLookup, ClaudeProcess, ProcessQueryError};
 use crate::log::{self, TimingsLog};
 use crate::self_check::{self, SelfCheckDeps};
+use crate::settings::{AfterOpen, SettingsChange};
 use crate::sign_in::{self, Action};
 use crate::signed_in::{CardChecks, SignedInDeps, SignedInTracker};
 use crate::store::{self, ClaudeCheck, ConfigStore, LauncherConfig};
@@ -504,6 +505,7 @@ pub fn build_state(
         timings_log: store.timings_log_path(),
         sign_in: None,
         version: app.package_info().version.to_string(),
+        settings: cfg.settings.clone(),
     }
 }
 
@@ -877,6 +879,23 @@ pub fn set_greeting_name(
 }
 
 #[tauri::command(async)]
+pub fn set_settings(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    change: SettingsChange,
+) -> Result<LauncherState, String> {
+    let cfg = store
+        .update(|c| {
+            let mut next = c.clone();
+            next.settings = c.settings.with(&change);
+            next
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(build_state(&app, &store, &accounts, &cfg))
+}
+
+#[tauri::command(async)]
 pub fn rename_account(
     app: AppHandle,
     store: State<'_, ConfigStore>,
@@ -1040,7 +1059,7 @@ pub fn open_account(
         claude::bring_to_front,
     );
 
-    if outcome.should_exit {
+    if outcome.should_exit && cfg.settings.after_open == AfterOpen::Close {
         // Close the launcher only after the IPC response has reached the renderer.
         let app_to_exit = app.clone();
         std::thread::spawn(move || {

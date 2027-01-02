@@ -201,6 +201,16 @@ touches `%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\Claude-Data`, `%LOCALAPPDAT
    installing any setup): rename Main, edit details, pick a square photo, close and reopen to verify persistence in
    `%APPDATA%\claude-launcher-tauri-dev`.
 
+### Settings, themes and privacy mode (#33, Tauri version only)
+
+Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\claude-launcher-tauri-dev`).
+
+1. Click the gear or press Ctrl+,. Pick each theme: the page and the title bar change together.
+2. Pick **System** and switch Windows between light and dark with the launcher open: it follows.
+3. Turn on **Privacy mode** and go back: no e-mail or real name on the cards, in their tooltips or in the menus.
+4. Choose **Keep the launcher open** and open an account: the launcher stays. Close it and open it again: every choice is
+   still there.
+
 ### Automated UI screens and accessibility (step 2 of #83)
 
 These tests open `out/web/` in headless Microsoft Edge with a typed fake `window.launcher`, fixed clock, fixed greeting

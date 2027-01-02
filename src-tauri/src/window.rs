@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, State, Url, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
@@ -224,6 +225,36 @@ pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> 
     Ok(win)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct TitleBarColours {
+    dark: bool,
+    background: String,
+    foreground: String,
+}
+
+/// "#rrggbb" → (r, g, b).
+fn parse_hex(colour: &str) -> Option<(u8, u8, u8)> {
+    let hex = colour.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let part = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some((part(0)?, part(2)?, part(4)?))
+}
+
+/// Windows draws the title bar: it follows the colours of the page.
+#[tauri::command]
+pub fn set_title_bar(window: WebviewWindow, colours: TitleBarColours) -> Result<(), String> {
+    let (Some(background), Some(foreground)) = (
+        parse_hex(&colours.background),
+        parse_hex(&colours.foreground),
+    ) else {
+        return Err("Not a colour".to_string());
+    };
+    dwm::style_titlebar(&window, colours.dark, background, foreground);
+    Ok(())
+}
+
 fn show_fallback_if_still_hidden(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -355,6 +386,14 @@ mod tests {
                 !is_allowed_navigation(&url),
                 "navigation to {blocked} must be blocked"
             );
+        }
+    }
+
+    #[test]
+    fn title_bar_colours_are_six_hex_digits() {
+        assert_eq!(parse_hex("#262624"), Some((0x26, 0x26, 0x24)));
+        for bad in ["262624", "#26262", "#2626244", "#26262g", "#ééé", ""] {
+            assert_eq!(parse_hex(bad), None, "{bad}");
         }
     }
 }

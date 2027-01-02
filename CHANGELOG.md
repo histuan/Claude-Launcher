@@ -8,6 +8,13 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ## [Unreleased]
 
+### Added
+
+- **Settings** (the gear in the top-right corner, or Ctrl+,): theme, privacy mode, greeting, and whether the launcher
+  closes after opening an account. Only in the Tauri version.
+- Three new looks: **Light**, **Graphite** and **System**, which follows Windows. Today's look stays the default.
+- **Privacy mode** hides e-mails and real names on the cards, for screenshots and shared screens.
+
 ### Fixed
 
 - Recent Claude versions stopped with **Claude's data folder was renamed or moved** while an account was being added. The

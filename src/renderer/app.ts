@@ -14,6 +14,7 @@ import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
 import { pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
 import { updateView } from '../core/updateView.js';
 import { h } from './dom.js';
+import { applyTheme, SettingsPage } from './settings.js';
 import { strings } from './strings.js';
 import { releaseList } from './whatsNew.js';
 
@@ -80,7 +81,9 @@ function updateGreetingForTime(now: Date = new Date()): void {
   if (nextSlot === greetingSlot && greetingTemplate !== null) return;
   const last = greetingTemplate ?? readLastGreeting();
   greetingSlot = nextSlot;
-  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, { last });
+  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, {
+    last, varied: state.settings?.greeting !== 'classic',
+  });
   saveLastGreeting(greetingTemplate);
   renderGreetingText();
 }
@@ -125,13 +128,15 @@ function editName(): void {
 // ---------- Cards (SCOPE §2.2) ----------
 
 function renderCards(): void {
+  const hide = state.settings?.privacy === true;
+  byId('cards').classList.toggle('private', hide);
   const cards = state.accounts.map((account) => {
     const name = cardName(account);
     const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
       avatar(account, name),
       h('span', { class: 'label clip' }, name),
-      h('span', { class: 'email clip' }, account.email ?? ''),
-      h('span', { class: 'real-name clip' }, account.realName ?? ''),
+      h('span', { class: 'email clip' }, hide ? '' : account.email ?? ''),
+      h('span', { class: 'real-name clip' }, hide ? '' : account.realName ?? ''),
     );
     // 1.0.1: a click always opens the account (a signed-out one shows Claude's own sign-in); Sign in again is in ⋯.
     open.addEventListener('click', () => void openAccount(account, open));
@@ -290,7 +295,7 @@ function memoriesItem(target: Account, owner: HTMLElement): HTMLButtonElement {
   }
   return menuItem(strings.menu.receiveMemories, () => {
     const items = sources.map((source) => menuItem(
-      source.email ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
+      source.email && !state.settings?.privacy ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
       () => void receiveMemories(source, target),
     ));
     showMenu(owner, items, strings.menu.memoriesFrom);
@@ -1226,6 +1231,41 @@ diagnostics.addEventListener('click', async () => {
   clearTimeout(diagnosticsTimer);
   diagnosticsTimer = setTimeout(() => { diagnostics.textContent = strings.diagnostics.link; }, 1_000);
 });
+// Settings (1.2.0): only in a shell that has them.
+const gear = byId<HTMLButtonElement>('settings-open');
+if (state.settings && api.settings) {
+  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear];
+  const settingsPage = new SettingsPage(api, state.settings, (next) => {
+    const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
+    state = next;
+    renderCards();
+    if (greetingChanged) {
+      greetingTemplate = null;
+      updateGreetingForTime();
+    }
+  }, () => {
+    for (const el of mainView) el.hidden = false;
+    gear.focus();
+  });
+  const openSettings = (): void => {
+    closeMenu();
+    for (const el of mainView) el.hidden = true;
+    settingsPage.open();
+  };
+  gear.hidden = false;
+  gear.title = strings.settings.open;
+  gear.setAttribute('aria-label', strings.settings.title);
+  gear.addEventListener('click', openSettings);
+  document.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === ',' && e.ctrlKey && !e.altKey && !settingsPage.isOpen) {
+      e.preventDefault();
+      openSettings();
+    } else if (e.key === 'Escape' && settingsPage.isOpen) settingsPage.close();
+  });
+  // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
+  await applyTheme(api, state.settings).catch(() => undefined);
+}
 updateGreetingForTime();
 renderName();
 renderCards();
