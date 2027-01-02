@@ -180,7 +180,7 @@ Verdict: ✅ worth it · ⚠️ worth it with the change noted · 💤 fine but 
 | Version scheme 1.1 → 1.11 → 1.12 → 1.2 | ☠️ | Versions are whole numbers per part: 1.2.0 < 1.12.0, so the updater would never offer 1.2. The PATCH number already gives "small steps" (1.1.1, 1.1.2). |
 | Read e-mail/name from the `sessionKey` cookie (#46) | ☠️ | Breaks principle 1; decrypting browser cookies is exactly what password-stealing malware does, so antivirus tools may flag the launcher; breaks with Claude updates. |
 | Own account system with login and a server (#47) | ☠️ | A server, passwords, data-protection law and uptime: bigger and riskier than the launcher itself. A sync folder gives the same result. |
-| Per-account usage meter read by the launcher (#48) | ☠️ | Would need session tokens or scraping; no safe public source. The "Usage" quick action (open the account's own usage page) is the safe version. |
+| Per-account usage meter read by the launcher (#48) | ☠️ | Would need session tokens or scraping; no safe public source. The "Usage" quick action (open the account's own usage page) is the safe version. Checked again in January 2027 (#81): Anthropic's rules also forbid other products from storing or passing on session tokens; see `ideas/similar-apps.md`. |
 | Using Anthropic's logo or mascot anywhere | ☠️ | Not ours to use; makes the project look official. Original art only. |
 | Easter-egg runner game (#49) | 💤 dropped | The point was Claude's own character, which cannot be used; with another character it is not worth it. |
 | Portable (zip) version (#50) | 🚫 | No self-update, different paths for recovery and photos, more antivirus false alarms. The per-user installer needs no admin rights already. |
