@@ -47,6 +47,26 @@ Windows when the files it depends on change.
 The tests also run the launcher's parsers against stored files from each Claude Desktop version it was tested with
 (`test/fixtures/claude-<version>/`), so a change in what Claude writes shows up as a failing test.
 
+### Update files and the release key (Tauri, from 1.1.0)
+
+`scripts/update-feeds.ts` takes the built installer and writes two files for the release: `latest.json`, read by the Tauri
+launcher, and `latest.yml`, read by 1.0.x, which then downloads the same installer and updates to it. 1.0.x only reads the
+newest release, so **every** later release needs both files.
+
+The Tauri launcher installs only what was signed with the release key, and only the version the signature names. The key
+is made once:
+
+1. `npx tauri signer generate -w <a folder outside the repository>\launcher.key`, with a password.
+2. The text of `launcher.key.pub` goes to `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. It is public.
+3. `launcher.key` and its password go to the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and to a password manager.
+
+Losing the key means that installed launchers refuse every later version, and each person has to install by hand. With no
+public key in the build, the launcher does not look for updates.
+
+`installer.yml` proves all of this on a clean Windows with a throwaway key: a new install, the published 1.0.5 updating
+itself, a forged installer being refused, the next update, the uninstall, and going back to 1.0.5.
+
 ### Installing a PR build (for testers)
 
 [![CI](https://github.com/histuan/Claude-Launcher/actions/workflows/claude-launcher.yml/badge.svg)](https://github.com/histuan/Claude-Launcher/actions/workflows/claude-launcher.yml)

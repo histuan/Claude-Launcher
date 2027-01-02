@@ -17,6 +17,7 @@ serde_json = "1"
 base64 = "0.23"
 icu_normalizer = "2"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 # Shell links and the taskbar list are COM, which windows-sys does not cover. Tauri already builds this same version.

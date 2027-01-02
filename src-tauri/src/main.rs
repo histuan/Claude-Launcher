@@ -12,12 +12,12 @@ mod log;
 mod memories;
 mod open_request;
 mod self_check;
+mod self_update;
 mod settings;
 mod shortcuts;
 mod sign_in;
 mod signed_in;
 mod store;
-mod stubs;
 mod text;
 mod updates;
 mod window;
@@ -67,9 +67,20 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
 
     app.manage(accounts_state);
     app.manage(sign_in_manager);
+    app.manage(updates::self_update(app.handle()));
 
     let id = open_request::from_args(std::env::args());
     open_request::start(app.handle(), id, notice).map_err(|e| e.to_string())
+}
+
+/// The last thing the launcher does, also when the update installer is about to end it.
+pub(crate) fn before_exit(app: &tauri::AppHandle) {
+    app.state::<memories::MemoryTransfer>().forget_on_exit();
+    claude::cookies::stop_new_copies();
+    if let Some(timings) = app.try_state::<log::TimingsLog>() {
+        timings.flush();
+    }
+    claude::cookies::remove_leftover_copies(&std::env::temp_dir(), true);
 }
 
 fn fail_startup(reason: &str) -> ! {
@@ -91,6 +102,7 @@ fn main() {
             open_request::second_launch(app, args);
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates_state)
         .manage(window::WindowState::new(started))
         .manage(memories::MemoryTransfer::default())
@@ -138,11 +150,11 @@ fn main() {
             sign_in::cancel_sign_in,
             sign_in::finish_sign_in,
             sign_in::wait_longer_sign_in,
-            stubs::update_later,
-            stubs::update_show,
-            stubs::update_install,
-            stubs::update_open_notes,
-            stubs::update_open_releases,
+            updates::update_later,
+            updates::update_show,
+            updates::update_install,
+            updates::update_open_notes,
+            updates::update_open_releases,
             memories::memories_begin,
             memories::memories_proceed,
             memories::memories_open_claude,
@@ -165,14 +177,7 @@ fn main() {
                     }
                 }
                 if matches!(event, RunEvent::Exit) {
-                    app_handle
-                        .state::<memories::MemoryTransfer>()
-                        .forget_on_exit();
-                    claude::cookies::stop_new_copies();
-                    if let Some(timings) = app_handle.try_state::<log::TimingsLog>() {
-                        timings.flush();
-                    }
-                    claude::cookies::remove_leftover_copies(&std::env::temp_dir(), true);
+                    before_exit(app_handle);
                 }
             });
         }

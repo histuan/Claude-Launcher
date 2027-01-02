@@ -16,6 +16,7 @@ use crate::log::TimingsLog;
 use crate::sign_in::{self, SignInManager};
 use crate::store::ConfigStore;
 use crate::text;
+use crate::updates;
 
 pub const REPO_URL: &str = "https://github.com/histuan/Claude-Launcher";
 pub const RELEASES_URL: &str = "https://github.com/histuan/Claude-Launcher/releases";
@@ -575,6 +576,7 @@ pub fn cards_shown(
 waited for the Windows name {name_ms} ms)"
         ));
         sign_in.on_window_ready();
+        updates::start_check(&app);
         accounts::on_cards_shown(app);
     }
 }

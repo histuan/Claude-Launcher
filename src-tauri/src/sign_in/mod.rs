@@ -34,6 +34,7 @@ use crate::claude::{ClaudeLookup, ProcessQueryError};
 use crate::log::{self, TimingsLog};
 use crate::store::{self, ConfigStore};
 use crate::text;
+use crate::updates::Updates;
 use crate::window;
 
 use disk::{exists, real_dir_exists, Disk};
@@ -894,7 +895,6 @@ fn refuses(paths: &Paths, action: Action, account: &Account) -> bool {
 
 /// Whether an update install must be refused (F15 T15): any active sign-in in memory, any marker on
 /// disk (valid or unreadable), or any set-aside Main profile (including "could not tell").
-#[cfg_attr(not(test), allow(dead_code))] // Used by the update commands in step 9.
 pub fn blocks_update(paths: &Paths, flow_active: bool) -> bool {
     flow_active
         || marker::read(paths) != MarkerRead::Missing
@@ -1535,7 +1535,11 @@ pub async fn start_sign_in(app: AppHandle, target: SignInTarget) -> ActionResult
         let accounts = app_task.state::<AccountsState>();
         let sign_in = app_task.state::<SignInManager>();
         let log = app_task.state::<TimingsLog>();
-        let error = run_start_sign_in(&store, &accounts, &sign_in, &log, target);
+        let error = if app_task.state::<Updates>().is_active() {
+            Some(ActionError::Pending)
+        } else {
+            run_start_sign_in(&store, &accounts, &sign_in, &log, target)
+        };
         let latest = store.current();
         ActionResult {
             state: accounts::build_state(&app_task, &store, &accounts, &latest),

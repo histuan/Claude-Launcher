@@ -13,6 +13,7 @@ use crate::log::TimingsLog;
 use crate::sign_in::SignInManager;
 use crate::signed_in::CardChecks;
 use crate::store::{self, ConfigStore};
+use crate::updates::Updates;
 
 /// Same limits as src/core/memories.ts, in UTF-16 units like the length of a JavaScript string.
 const MAX_CHARS: usize = 40_000;
@@ -85,7 +86,6 @@ impl MemoryTransfer {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Used by the update checks in step 9.
     pub fn is_active(&self) -> bool {
         self.lock().is_some()
     }
@@ -168,16 +168,18 @@ fn at(session: &mut Option<Session>, step: Step) -> Result<&mut Session, String>
 // ---------- Commands. The log gets step names, part numbers and account ids, never text. ----------
 
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)] // Tauri hands each state over as a parameter.
 pub fn memories_begin(
     store: State<'_, ConfigStore>,
     accounts: State<'_, AccountsState>,
     sign_in: State<'_, SignInManager>,
+    updates: State<'_, Updates>,
     memories: State<'_, MemoryTransfer>,
     log: State<'_, TimingsLog>,
     source_id: String,
     target_id: String,
 ) -> Option<ActionError> {
-    if sign_in.is_active() {
+    if sign_in.is_active() || updates.is_active() {
         return Some(ActionError::Pending);
     }
     let cfg = store.current();

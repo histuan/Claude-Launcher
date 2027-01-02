@@ -585,6 +585,13 @@ pub fn set_photo(cfg: &LauncherConfig, id: &str, photo: Option<&str>) -> Launche
     next
 }
 
+pub fn set_known_update(cfg: &LauncherConfig, version: Option<&str>) -> LauncherConfig {
+    LauncherConfig {
+        known_update: version.map(str::to_string),
+        ..cfg.clone()
+    }
+}
+
 pub fn set_last_seen_version(cfg: &LauncherConfig, version: Option<&str>) -> LauncherConfig {
     let clean = version
         .map(str::trim)
@@ -1272,6 +1279,14 @@ mod tests {
             set_last_seen_version(&seen, Some("   ")).last_seen_version,
             None
         );
+
+        assert_eq!(
+            set_known_update(&seen, Some("1.1.1"))
+                .known_update
+                .as_deref(),
+            Some("1.1.1")
+        );
+        assert_eq!(set_known_update(&seen, None).known_update, None);
 
         let updated_win = set_windows_name(&seen, Some("Jane"));
         assert_eq!(updated_win.windows_name.as_deref(), Some("Jane"));

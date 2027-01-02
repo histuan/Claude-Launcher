@@ -38,7 +38,10 @@ moved to its card (also to another drive), and recovery before the window opens.
 the sign-in itself (`sign_in/flow.rs`): closing the main Claude, detecting the new account, finishing, cancelling and
 continuing after a restart. Closing the launcher in the middle waits until the main profile is back
 (`settle_before_leaving`). Step 8 ported **Receive memories from…** (`memories.rs`): the text
-stays in memory, and leaves the clipboard on Done, on Cancel and when the launcher closes. Until step 10, the Tauri build writes
+stays in memory, and leaves the clipboard on Done, on Cancel and when the launcher closes. Step 9 ported the self-update
+(`self_update.rs`, `updates.rs`) with signed releases, and made the installer remove 1.0.x and open the new version
+(`installer-hooks.nsh`); `.github/workflows/installer.yml` installs 1.0.5 and lets it update itself. No release key exists
+yet, so the Tauri build does not look for updates ([`DEVELOPMENT.md`](./DEVELOPMENT.md) → "Update files and the release key"). Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
