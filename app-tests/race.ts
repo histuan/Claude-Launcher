@@ -156,13 +156,13 @@ spawn('powershell', ['-NoProfile', '-Command', `
 await sleep(5_000);
 const oldKey = `${uninstallKeys}\\2a59b0c9-6058-5ac0-a55c-0e1b53437313`;
 let failed = 0;
-for (let n = 1; n <= 10; n++) {
   const post = (description: string): void => {
     void fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/statuses/${process.env.GITHUB_SHA}`, { method: 'POST',
       headers: { authorization: `Bearer ${process.env.GH_TOKEN}` }, body: JSON.stringify({ state: 'pending', context: process.env.WHO, description: description.slice(0, 139) }) }).catch(() => undefined);
   };
+for (let n = 1; n <= 10; n++) {
   const mark = (t: string): void => {
-    appendFileSync(log, `--- ${n} ${new Date().toISOString()} ${t}\n`);
+    appendFileSync(path.join(out, 'marks.log'), `--- ${n} ${new Date().toISOString()} ${t}\n`);
     if (t !== 'click') return;
     let seen = readFileSync(log, 'utf8').length, sent = 0;
     const timer = setInterval(() => {
