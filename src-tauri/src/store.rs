@@ -85,6 +85,13 @@ impl LauncherConfig {
         self.accounts.iter().chain(&self.antigravity)
     }
 
+    /// Whether the launcher opened the account of this folder after it was last signed in.
+    pub fn opened_since_sign_in(&self, profile_dir: &str) -> bool {
+        self.accounts
+            .iter()
+            .any(|a| a.profile_dir.as_deref() == Some(profile_dir) && a.last_opened.is_some())
+    }
+
     pub fn is_antigravity(&self, id: &str) -> bool {
         self.antigravity.iter().any(|a| a.id == id)
     }
@@ -760,7 +767,11 @@ pub fn adopt_antigravity(cfg: &LauncherConfig, folder: &str, dir: &str) -> Launc
 /// (its config may have been damaged meanwhile): a signed-in folder never stays without a card.
 pub fn after_sign_in(cfg: &LauncherConfig, account: &MarkerAccount) -> LauncherConfig {
     if cfg.accounts.iter().any(|a| a.id == account.id) {
-        return set_signed_in(cfg, &account.id, Some(true));
+        let mut next = set_signed_in(cfg, &account.id, Some(true));
+        if let Some(card) = next.find_mut(&account.id) {
+            card.last_opened = None; // opened_since_sign_in
+        }
+        return next;
     }
     let details = check_details(
         account.email.as_deref().unwrap_or(""),
@@ -2009,10 +2020,13 @@ mod tests {
         assert_eq!(card.signed_in, Some(true));
         assert_eq!(after_sign_in(&added, &signed_in_account(true, None)), added);
 
-        let out = set_signed_in(&added, "work", Some(false));
+        let out = set_last_opened(&set_signed_in(&added, "work", Some(false)), "work", 5);
+        let dir = card.profile_dir.as_deref().unwrap();
+        assert!(out.opened_since_sign_in(dir));
         let again = after_sign_in(&out, &signed_in_account(false, None));
         assert_eq!(again.accounts.len(), 2);
         assert_eq!(again.accounts[1].signed_in, Some(true));
+        assert!(!again.opened_since_sign_in(dir));
 
         let bad_email = after_sign_in(&base, &signed_in_account(true, Some("nope")));
         assert_eq!(bad_email.accounts[1].email, None);

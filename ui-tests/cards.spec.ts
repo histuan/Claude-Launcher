@@ -38,6 +38,30 @@ test.describe('The card of a signed-out account', () => {
     await expect(page.locator('.card .label').nth(1)).toHaveText('Job');
   });
 
+  test('it does not ask while another account opens, nor twice, and gives the keyboard back', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await page.evaluate(() => {
+      const open = window.launcher.openAccount.bind(window.launcher);
+      window.launcher.openAccount = async (id, at) => {
+        await new Promise((r) => { setTimeout(r, 300); });
+        return open(id, at);
+      };
+      for (const id of ['main', 'personal']) document.querySelector<HTMLElement>(`.card[data-id="${id}"] .card-open`)!.click();
+    });
+    await expect.poll(() => opened(page)).toEqual(['main']);
+    await expect(page.locator('#dialog')).toBeHidden();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await card(page).focus();
+    await card(page).evaluate((button: HTMLElement) => { button.click(); button.click(); });
+    await expect(page.locator('#dialog')).toBeVisible();
+    await mock.setRunning(page, ['work', 'main']); // the cards are drawn again under the question
+    await expect(page.locator('.card[data-id="main"] .running')).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await expect(card(page)).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+
   test('one that is running, or with no way to sign in, just opens', async ({ page }) => {
     await mountLauncher(page, { ...withSettings, running: ['personal'] });
     await card(page).click();

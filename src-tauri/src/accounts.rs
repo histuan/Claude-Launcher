@@ -68,7 +68,14 @@ impl SignedInDeps for LiveSignedInDeps {
     }
 
     fn session_ended(&self, profile_dir: &str) -> bool {
-        session_ended(Path::new(profile_dir))
+        // A new sign-in is ended by force: until the account is opened again, what Claude wrote can still be from its
+        // sign-in screen.
+        let opened = self
+            .app
+            .as_ref()
+            .and_then(|app| app.try_state::<ConfigStore>())
+            .is_some_and(|store| store.current().opened_since_sign_in(profile_dir));
+        opened && session_ended(Path::new(profile_dir))
     }
 
     fn claude_changed(&self) -> bool {
@@ -1281,6 +1288,16 @@ fn open_in_its_app(app: &AppHandle, id: &str, at: Option<OpenAt>) -> OpenOutcome
         |exe, dir| claude::launch_and_wait_for_window(exe, dir, at.map(OpenAt::link)),
         claude::bring_to_front,
     )
+}
+
+/// Its Claude would open on a sign-in screen that never finishes: the page asks first (docs/WINDOWS.md §4).
+pub fn asks_first(app: &AppHandle, id: &str) -> bool {
+    let cfg = app.state::<ConfigStore>().current();
+    let signed_out = cfg
+        .accounts
+        .iter()
+        .any(|a| a.id == id && a.signed_in == Some(false));
+    signed_out && query_running(&cfg).is_ok_and(|(ids, _)| !ids.iter().any(|r| r == id))
 }
 
 /// Opens the account's Claude and leaves the launcher open, so the next one must work too.
