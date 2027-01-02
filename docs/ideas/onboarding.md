@@ -7,21 +7,12 @@ feature exists (so it shows the final app) and before the performance round and 
 show it, and the Português phase translates it too).
 
 ## When it appears
-- **Fresh install only:** no launcher config existed before this start. People who update from an older version
-  never get the prompt (they already know the app); the version history ("What's new") tells them the tour exists.
-- One small, calm dialog over the main screen:
-
-```
-┌──────────────────────────────────────────────┐
-│  First time here?                            │
-│  A one-minute tour shows where everything is.│
-│                                              │
-│               [ Not now ]  [ Show me ]       │
-└──────────────────────────────────────────────┘
-```
-
-- **Not now** → a toast: "You can start the tour any time from Settings → Help." The prompt never comes back by
-  itself. **Show me** → the tour starts.
+- **Once, to everyone:** new installs ("First time here?") and people who update ("New: a one-minute tour of everything"),
+  who never saw the parts added since 1.0.
+- A line in the bottom left corner, never a dialog: the launcher is opened to get to an account, and the offer must not
+  be in the way of that. After an update it waits until the list of changes is closed.
+- **Not now** → "The tour is in Settings → Help". The offer never comes back by itself. **Show me** → the tour starts.
+  Ignored, it is there again on the next start.
 - **Settings → Help → Take the tour** starts it again at any time.
 
 ## How the tour looks (spotlight + coach mark)
@@ -46,21 +37,14 @@ show it, and the Português phase translates it too).
   feels like one continuous movement, not a slideshow. With reduced motion: no slide, an instant switch.
 - The card sits beside the target, never covering it, and flips side when there is no room; it follows window
   resizes.
-- **Interactive where it is safe:** on the "card menu" step the person opens the ⋯ menu themselves and the tour waits
-  for it ("Open the menu to continue"), then closes it again. Nothing that changes accounts runs during the tour.
+- **It only shows:** it is a modal dialog, so nothing behind it can be clicked. On the "Card menu" step the tour opens the
+  real menu by itself and closes it again.
 - **Explained, never run:** Add account (the sign-in closes the main Claude) is shown and described, not started.
 - Esc or **Skip tour** ends it at once; keyboard only works (Tab, Enter, ←/→); every step is announced to screen
   readers; the dimmed area does not trap clicks outside the target except to keep focus inside the tour.
 
-## Steps (draft, final texts in `strings.ts`)
-1. **Welcome** — what the launcher does in one sentence (several Claude accounts, each in its own window).
-2. **Greeting** — "Hover your name to change it."
-3. **Your accounts** — click a card to open it; "● Running" shows which are open.
-4. **Card menu (⋯)** — rename, photo, details, receive memories, remove. (Interactive: open it.)
-5. **Add account** — what happens during a sign-in (the main Claude closes for a moment and comes back).
-6. **Shortcuts** — keys 1–9, the taskbar jump list, desktop shortcuts per account.
-7. **Settings** — themes, privacy mode, updates, where to find this tour again.
-8. **Version** — click it for the full version history.
+## Steps (texts in `strings.ts` → `tour`)
+Greeting, accounts, Claude or Antigravity, card menu, Add account, Settings, What's new.
 
 Steps adapt to what exists: a step whose target is missing (for example no extra account yet) changes its text or is
 skipped, never points at nothing.
@@ -69,7 +53,7 @@ skipped, never points at nothing.
 - No library: one small overlay component in the renderer (spotlight via a full-window element with a cut-out,
   positioned from the target's bounding box), reusing the theme variables so it fits every preset.
 - Targets are found by a stable `data-tour="…"` attribute, not by CSS classes, so restyling never breaks the tour.
-- Config: `tour: { offered: boolean, completed: boolean }`, migrated like the other settings.
+- Config: `settings.tourOffered`, saved with the other settings. A reset of the settings keeps it.
 - Tests: the fresh-install rule (offered only when no config existed), skip/complete states saved, every step's target
   attribute exists in the DOM, steps with a missing target are skipped.
 

@@ -34,7 +34,7 @@ test.describe('Tauri app: settings', () => {
       await app.page.getByText('Light', { exact: true }).click();
       await app.page.getByLabel('Privacy mode').check();
       await app.page.getByLabel('After it opens').selectOption('stay');
-      await expect.poll(saved).toEqual({ theme: 'light', privacy: true, greeting: 'varied', afterOpen: 'stay', copyEmail: true, provider: 'claude' });
+      await expect.poll(saved).toEqual({ theme: 'light', privacy: true, greeting: 'varied', afterOpen: 'stay', copyEmail: true, provider: 'claude', tourOffered: false });
       await app.page.keyboard.press('Escape');
       await expect(app.page.locator('#cards')).not.toContainText('johndoe');
 

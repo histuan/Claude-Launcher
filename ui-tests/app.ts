@@ -31,6 +31,8 @@ export interface MountOptions {
   /** An account a shortcut asked for before the page opened. */
   openRequest?: OpenRequest;
   viewport?: { width: number; height: number };
+  /** The tour was neither taken nor refused yet, so its offer is in the corner. */
+  offerTour?: boolean;
 }
 
 export async function mountLauncher(page: Page, options: MountOptions = {}): Promise<void> {
@@ -56,6 +58,8 @@ export async function mountLauncher(page: Page, options: MountOptions = {}): Pro
     randomValue: options.randomValue ?? FIXED_RANDOM,
     openRequest: options.openRequest,
   };
+
+  if (config.state.settings && !options.offerTour) config.state.settings = { ...config.state.settings, tourOffered: true };
 
   await page.addInitScript(installFakeLauncher, config);
 

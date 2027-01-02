@@ -135,6 +135,44 @@ export const strings = {
     resetTitle: 'Reset settings?',
     resetBody: 'Every setting goes back to how it was at first. Your accounts, names and photos stay as they are.',
     resetConfirm: 'Reset',
+    help: 'Help',
+    tour: 'Take the tour',
+    tourHint: 'One minute, every part of the launcher',
+    tourButton: 'Start',
+  },
+  /** First-run tour (1.5.0). */
+  tour: {
+    offerNew: 'First time here? See where everything is.',
+    offerUpdated: 'New: a one-minute tour of everything.',
+    offerLabel: 'Tour',
+    start: 'Show me',
+    refuse: 'Not now',
+    /** After Not now or Skip. */
+    later: 'The tour is in Settings → Help',
+    skip: 'Skip',
+    back: 'Back',
+    next: 'Next',
+    done: 'Done',
+    count: (step: number, of: number) => `${step} of ${of}`,
+    steps: {
+      greeting: { title: 'Your greeting', text: 'It changes through the day. Point at your name to change it.' },
+      cards: {
+        title: 'Your accounts',
+        text: 'Click a card to open that account in its own Claude window. The keys 1 to 9 do the same. “Running” means it is already open.',
+      },
+      switch: {
+        title: 'Claude or Antigravity',
+        text: 'Each side has its own accounts. Changing sides closes nothing.',
+      },
+      menu: { title: 'Card menu', text: 'Name, photo, color, a desktop shortcut and everything else about that account.' },
+      add: {
+        title: 'Another account',
+        text: 'A blank Claude window opens for you to sign in. Your main Claude closes for a moment and comes back.',
+      },
+      addAntigravity: { title: 'Another account', text: 'The new card opens an Antigravity window of its own, where you sign in.' },
+      settings: { title: 'Settings', text: 'Themes, privacy mode, what happens after an account opens, and this tour again.' },
+      corner: { title: 'What’s new', text: 'What changed in each version. “Copy diagnostics” gathers what a problem report needs.' },
+    },
   },
   comingSoon: 'Available in a later version',
   rename: {

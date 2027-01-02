@@ -135,7 +135,8 @@ test.describe('Settings', () => {
     await expect(page.getByLabel('Warm dark')).toBeChecked();
     await expect(page.getByLabel('Open when Windows starts')).not.toBeChecked();
     const calls = await mock.getCalls(page);
-    expect(calls.settings).toEqual([DEFAULT_SETTINGS]);
+    // The tour is not offered again because of a reset.
+    expect(calls.settings).toEqual([{ ...DEFAULT_SETTINGS, tourOffered: true }]);
     expect(calls.atLogin).toEqual([true, false]);
     expect(await background(page)).toBe('rgb(38, 38, 36)');
   });

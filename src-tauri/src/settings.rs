@@ -48,6 +48,8 @@ pub struct Settings {
     /// Signing in from a card puts its e-mail on the clipboard.
     pub copy_email: bool,
     pub provider: Provider,
+    /// The first-run tour was taken or refused, so it is not offered again.
+    pub tour_offered: bool,
 }
 
 /// What the launcher did before there were settings, plus the copied e-mail.
@@ -60,6 +62,7 @@ impl Default for Settings {
             after_open: AfterOpen::default(),
             copy_email: true,
             provider: Provider::default(),
+            tour_offered: false,
         }
     }
 }
@@ -74,6 +77,7 @@ pub struct SettingsChange {
     after_open: Option<AfterOpen>,
     copy_email: Option<bool>,
     provider: Option<Provider>,
+    tour_offered: Option<bool>,
 }
 
 impl Settings {
@@ -89,6 +93,7 @@ impl Settings {
             after_open: read(value, "afterOpen"),
             copy_email: read(value, "copyEmail"),
             provider: read(value, "provider"),
+            tour_offered: read(value, "tourOffered"),
         })
     }
 
@@ -100,6 +105,7 @@ impl Settings {
             after_open: change.after_open.unwrap_or(self.after_open),
             copy_email: change.copy_email.unwrap_or(self.copy_email),
             provider: change.provider.unwrap_or(self.provider),
+            tour_offered: change.tour_offered.unwrap_or(self.tour_offered),
         }
     }
 
@@ -121,7 +127,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&defaults).unwrap(),
             json!({ "theme": "warm", "privacy": false, "greeting": "varied", "afterOpen": "close",
-                "copyEmail": true, "provider": "claude" })
+                "copyEmail": true, "provider": "claude", "tourOffered": false })
         );
     }
 

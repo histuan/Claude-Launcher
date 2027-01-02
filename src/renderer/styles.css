@@ -501,3 +501,40 @@ dialog .text-link { color: var(--accent-text); }
   .switch:checked { background: Highlight; }
   .switch:checked::before { background: HighlightText; }
 }
+
+/* ---------- First-run tour (1.5.0) ---------- */
+.tour-offer:not([hidden]) ~ .toast { bottom: 48px; }
+.tour-offer {
+  position: fixed; bottom: 6px; left: 12px; z-index: 8; height: 32px; display: flex; align-items: center; gap: 4px;
+  padding: 0 3px 0 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 13px;
+}
+.tour-offer span { margin-right: 8px; }
+.tour-offer .dialog-buttons { gap: 4px; }
+.tour-offer .dialog-buttons button { padding: 3px 12px; border-radius: 999px; }
+/* Refusing is one click away, but it does not compete */
+:is(#tour-refuse, #tour-skip):not(:hover, :active) { background: none; color: var(--text-email); }
+
+#tour { --glide: cubic-bezier(.16, 1, .3, 1); inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: none; overflow: hidden; }
+#tour::backdrop { background: none; }
+/* The dark around it is its own shadow: it moves with it, in one piece. */
+#tour-lit {
+  position: fixed; border-radius: 16px; outline: 2px solid var(--accent); box-shadow: 0 0 0 200vmax rgb(0 0 0 / .62);
+  transition: left .35s var(--glide), top .35s var(--glide), width .35s var(--glide), height .35s var(--glide);
+}
+[data-theme="light"] #tour-lit { box-shadow: 0 0 0 200vmax rgb(40 34 22 / .5); }
+#tour-card {
+  position: fixed; width: 320px; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
+  transition: left .35s var(--glide), top .35s var(--glide);
+}
+#tour-card header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+#tour-card p { line-height: 1.45; }
+#tour-count { flex: none; color: var(--text-real-name); font-size: 12px; font-variant-numeric: tabular-nums; }
+#tour-card .dialog-buttons { margin-top: 16px; }
+#tour-skip { margin-right: auto; }
+/* Narrow enough to stand beside one card in the middle of the smallest window */
+@media (max-width: 870px) {
+  #tour-card { width: 240px; padding: 16px; }
+  #tour-card .dialog-buttons button { padding: 8px 11px; }
+  #tour-skip { margin-left: -11px; }
+}
+@media (prefers-reduced-motion: reduce) { #tour-lit, #tour-card { transition: none; } }
