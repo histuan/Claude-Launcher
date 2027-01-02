@@ -3945,6 +3945,45 @@ fn f15_t2_window_close_during_the_lookups_stops_the_start_before_it_touches_anyt
     );
 }
 
+#[test]
+fn closing_the_launcher_while_claude_closes_moves_nothing_and_opens_claude_again() {
+    let flow = make_flow("close-during-close", WorldOpts::default());
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+    let closed_rx = Arc::new(Mutex::new(closed_rx));
+    let closer = Arc::downgrade(&flow);
+    let still_waiting = Arc::clone(&closed_rx);
+    flow.sys.state.lock().unwrap().in_use_hook = Some(Box::new(move |_, _| {
+        let waiting = closer.upgrade().unwrap();
+        let tx = closed_tx.clone();
+        std::thread::spawn(move || {
+            waiting.cancel_and_wait_for_close();
+            tx.send(()).unwrap();
+        });
+        let early = still_waiting
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_millis(100));
+        assert!(early.is_err(), "closing waits for the start");
+        Ok(false)
+    }));
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Pending)
+    );
+    closed_rx
+        .lock()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert!(!flow.sys.paths.marker_file().exists());
+    assert_eq!(flow.sys.phases(), vec!["starting:closing"]);
+    assert_eq!(
+        fs::read_to_string(flow.sys.slot.join("main.txt")).unwrap(),
+        "MAIN"
+    );
+    assert_eq!(flow.sys.launches(), 1, "the main Claude comes back");
+}
+
 // 1.0.6 lesson 4: the wait for the first window stays over after NotSaved, or it would open a second Claude.
 #[test]
 fn lesson_4_an_old_window_wait_does_not_come_back_after_not_saved() {
