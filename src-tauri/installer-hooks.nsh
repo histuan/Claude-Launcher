@@ -78,6 +78,13 @@ Var HadDesktopShortcut
 !macro NSIS_HOOK_POSTUNINSTALL
   ; WebView2's own cache. The cards, the photos and the settings are in another folder and stay.
   ${If} $UpdateMode <> 1
-    RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ; WebView2 can still be closing: up to 5 seconds.
+    ${For} $R5 1 10
+      RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
+      ${IfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\*.*"
+        ${ExitFor}
+      ${EndIf}
+      Sleep 500
+    ${Next}
   ${EndIf}
 !macroend
