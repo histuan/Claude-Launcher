@@ -29,6 +29,15 @@ pub enum AfterOpen {
     Stay,
 }
 
+/// Whose accounts are on screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Provider {
+    #[default]
+    Claude,
+    Antigravity,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -38,6 +47,7 @@ pub struct Settings {
     pub after_open: AfterOpen,
     /// Signing in from a card puts its e-mail on the clipboard.
     pub copy_email: bool,
+    pub provider: Provider,
 }
 
 /// What the launcher did before there were settings, plus the copied e-mail.
@@ -49,6 +59,7 @@ impl Default for Settings {
             greeting: Greeting::default(),
             after_open: AfterOpen::default(),
             copy_email: true,
+            provider: Provider::default(),
         }
     }
 }
@@ -62,6 +73,7 @@ pub struct SettingsChange {
     greeting: Option<Greeting>,
     after_open: Option<AfterOpen>,
     copy_email: Option<bool>,
+    provider: Option<Provider>,
 }
 
 impl Settings {
@@ -76,6 +88,7 @@ impl Settings {
             greeting: read(value, "greeting"),
             after_open: read(value, "afterOpen"),
             copy_email: read(value, "copyEmail"),
+            provider: read(value, "provider"),
         })
     }
 
@@ -86,6 +99,7 @@ impl Settings {
             greeting: change.greeting.unwrap_or(self.greeting),
             after_open: change.after_open.unwrap_or(self.after_open),
             copy_email: change.copy_email.unwrap_or(self.copy_email),
+            provider: change.provider.unwrap_or(self.provider),
         }
     }
 
@@ -107,7 +121,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&defaults).unwrap(),
             json!({ "theme": "warm", "privacy": false, "greeting": "varied", "afterOpen": "close",
-                "copyEmail": true })
+                "copyEmail": true, "provider": "claude" })
         );
     }
 

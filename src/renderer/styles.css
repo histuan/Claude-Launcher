@@ -36,6 +36,9 @@
   /* Text on a clay or red fill */
   --on-accent: #262624;
   --on-danger: #262624;
+  /* The switch between the apps (2.0.0) */
+  --pill: #1a1a18;
+  --pill-lit: #3d3d3a;
   color-scheme: dark;
 }
 /* Other palettes (1.2.0): the same colours under other names. test/themes.test.ts checks the contrast of each. */
@@ -45,6 +48,7 @@
   --accent: #d97757; /* also for its small picture inside another palette */
   --button: #31312f; --button-hover: #3d3d3b; --button-active: #292927; --menu-active: #31312f;
   --on-accent: #171716; --on-danger: #171716;
+  --pill: #0c0c0b; --pill-lit: #31312f;
 }
 [data-theme="light"] {
   --bg: #faf9f5; --surface: #ffffff; --surface-hover: #f4f2ea; --border: #dcd9cd;
@@ -53,7 +57,17 @@
   --danger: #b3362d; --danger-hover: #9c2c24; --danger-active: #86251e; --danger-text: #a82f27; --on-danger: #ffffff;
   --button: #eceade; --button-hover: #e1decf; --button-active: #d6d2c1; --menu-active: #eceade;
   --running: #3f8a4c;
+  --pill: #e6e3d7; --pill-lit: #ffffff;
   color-scheme: light;
+}
+/* Antigravity's side (2.0.0): one dark look, whatever the theme of the other side */
+[data-theme="google"] {
+  --bg: #121316; --surface: #1c1e22; --surface-hover: #272a30; --border: #363a42;
+  --text: #e9eaee; --text-email: #b9bcc5; --text-real-name: #9a9eaa;
+  --accent: #a9c4fb; --accent-hover: #c0d4fd; --accent-active: #8fb0f2; --accent-text: #a9c4fb; --on-accent: #0c2352;
+  --button: #2a2d34; --button-hover: #363a43; --button-active: #22252b; --menu-active: #2a2d34;
+  --pill: #08090b; --pill-lit: #2b2f38;
+  --font-serif: var(--font-sans);
 }
 
 * { box-sizing: border-box; }
@@ -360,6 +374,44 @@ dialog .text-link { color: var(--accent-text); }
 #whatsnew p.empty { margin: 14px 0; }
 @media (prefers-reduced-motion: reduce) { .releases summary { transition: none; } }
 
+/* ---------- Claude or Antigravity (2.0.0) ---------- */
+/* One dark pill. The copy in full color lies over it, and only the half that is on shows (AppSwitch.clip). */
+.app-switch {
+  position: fixed; top: calc(var(--titlebar-height) + 5px); right: 54px; z-index: 2;
+  display: flex; height: 34px; border-radius: 999px; background: var(--pill);
+  cursor: pointer; touch-action: none; user-select: none;
+}
+.app-switch button, .app-switch span {
+  display: flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 15px 0 13px;
+  border: 0; border-radius: 999px; background: none; font-size: 13px; font-weight: 500; line-height: 1; cursor: inherit;
+}
+.app-switch svg { width: 16px; height: 16px; flex: none; }
+.app-switch button { color: var(--text-real-name); transition: color .15s; }
+.app-switch button svg { filter: grayscale(1) brightness(1.15); opacity: .6; transition: opacity .15s; }
+.app-switch button:hover { color: var(--text); }
+.app-switch button:hover svg { opacity: .95; }
+.app-switch .lit { position: absolute; inset: 0; display: flex; color: var(--text); pointer-events: none; }
+.app-switch .lit i { position: absolute; inset: 0; background: var(--pill-lit); }
+.app-switch .lit span { position: relative; }
+.app-switch.ready .lit {
+  transition: clip-path .46s linear(0, .012 1.4%, .05 3.1%, .202 7.1%, .586 16.3%, .745 21.2%, .862 26.4%, .943 32.2%, .992 39%, 1.012 47.5%, 1.01 61%, 1.001 82%, 1);
+}
+.app-switch.dragging { cursor: grabbing; }
+.app-switch.ready.dragging .lit { transition: none; }
+.app-switch:has(button:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.app-switch button:focus-visible { outline: none; }
+.fading body, .fading .card-open, .fading .avatar, .fading .add, .fading .app-switch, .fading .lit i {
+  transition: background-color .35s ease-out, border-color .35s ease-out;
+}
+/* A short window has no room for the greeting beside the switch: it goes under it */
+@media (max-height: 560px) { body:has(.app-switch:not([hidden])) main { padding-top: 84px; gap: 16px; } }
+@media (prefers-reduced-motion: reduce) { .app-switch.ready .lit, .fading * { transition: none !important; } }
+@media (forced-colors: active) {
+  .app-switch { border: 1px solid ButtonText; }
+  .app-switch .lit { color: HighlightText; }
+  .app-switch .lit i { background: Highlight; forced-color-adjust: none; }
+}
+
 /* ---------- Settings (1.2.0) ---------- */
 .gear, .settings .back {
   display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
@@ -387,7 +439,8 @@ dialog .text-link { color: var(--accent-text); }
   min-height: 54px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px;
 }
 .settings h2 + .setting { border-top: 0; }
-.setting p { margin: 2px 0 0; font-size: 12px; color: var(--text-real-name); }
+.settings .hint { margin: -6px 0 14px; }
+.setting p, .settings .hint { margin: 2px 0 0; font-size: 12px; color: var(--text-real-name); }
 .setting select {
   flex: none; padding: 7px 32px 7px 12px; border: 1px solid var(--border); border-radius: 8px; appearance: none;
   background: var(--surface) no-repeat; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;

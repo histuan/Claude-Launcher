@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::antigravity;
 use crate::api::{Account, ActionError, ActionResult, CardColor, LauncherState};
 use crate::claude::cookies::{
     claude_version, now_unix_ms, profile_account_keys, profile_ever_signed_in, read_cookie_columns,
@@ -20,10 +21,10 @@ use crate::claude::profile::{
     describe_profile_lookup, resolve_default_profile_live, validate_saved_default_profile,
     with_validated_main_profile,
 };
-use crate::claude::{self, ClaudeLookup, ClaudeProcess, ProcessQueryError};
+use crate::claude::{self, ClaudeLookup, ProcessQueryError};
 use crate::log::{self, TimingsLog};
 use crate::self_check::{self, SelfCheckDeps};
-use crate::settings::{AfterOpen, SettingsChange};
+use crate::settings::{AfterOpen, Provider, SettingsChange};
 use crate::shortcuts;
 use crate::sign_in::{self, Action};
 use crate::signed_in::{CardChecks, SignedInDeps, SignedInTracker};
@@ -179,7 +180,7 @@ impl AccountsState {
         photos_dir: &Path,
         started: Instant,
     ) -> Self {
-        let photos = store::load_all_photos(photos_dir, &cfg.accounts);
+        let photos = store::load_all_photos(photos_dir, cfg.all_accounts());
         let cached = cfg.windows_name.clone();
         let local_appdata = std::env::var("LOCALAPPDATA").ok();
         let validated_main = validate_saved_default_profile(
@@ -329,19 +330,13 @@ impl AccountsState {
     }
 
     /// Resolves currently running account ids. On query failure, keeps and returns the last good list.
-    fn resolve_running<F>(
-        &self,
-        accounts: &[Account],
-        log: Option<&TimingsLog>,
-        query: F,
-    ) -> Vec<String>
+    fn resolve_running<F>(&self, log: Option<&TimingsLog>, query: F) -> Vec<String>
     where
-        F: FnOnce() -> Result<Vec<ClaudeProcess>, ProcessQueryError>,
+        F: FnOnce() -> Result<Vec<String>, ProcessQueryError>,
     {
         match query() {
-            Ok(procs) => {
+            Ok(ids) => {
                 self.process_query_failing.store(false, Ordering::SeqCst);
-                let ids = claude::running_account_ids(accounts, &procs);
                 let mut guard = self.last_running.lock().unwrap_or_else(|e| e.into_inner());
                 *guard = ids.clone();
                 self.running_known.store(true, Ordering::SeqCst);
@@ -410,7 +405,7 @@ impl AccountsState {
     fn photo_map_for(&self, cfg: &LauncherConfig) -> HashMap<String, String> {
         let guard = self.photos.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = HashMap::new();
-        for account in &cfg.accounts {
+        for account in cfg.all_accounts() {
             if account.photo.is_some() {
                 if let Some(url) = guard.get(&account.id) {
                     out.insert(account.id.clone(), url.clone());
@@ -499,11 +494,18 @@ pub fn build_state(
         .unwrap_or_else(|| accounts.current_or_lookup_windows_name(store));
     let running = accounts.last_running();
     let checks = accounts.card_checks(&cfg.accounts, &running);
-    shortcuts::refresh_jump_list(app, &cfg.accounts);
+    shortcuts::refresh_jump_list(app, cfg);
+    let antigravity = (cfg.antigravity.len() > 1 || antigravity::find().is_some())
+        .then(|| cfg.antigravity.clone());
+    let mut settings = cfg.settings.clone();
+    if antigravity.is_none() {
+        settings.provider = Provider::Claude; // there is no other side to show
+    }
     LauncherState {
         default_name,
         greeting_name: cfg.greeting_name.clone(),
         accounts: cfg.accounts.clone(),
+        antigravity,
         photos: accounts.photo_map_for(cfg),
         signed_out: checks.signed_out,
         checking: checks.checking,
@@ -513,7 +515,7 @@ pub fn build_state(
         timings_log: store.timings_log_path(),
         sign_in: None,
         version: app.package_info().version.to_string(),
-        settings: cfg.settings.clone(),
+        settings,
     }
 }
 
@@ -627,11 +629,8 @@ pub fn on_cards_shown(app: AppHandle) {
 
             // 1. Initial process query (so running accounts are skipped by cookie checks).
             let cfg = store.current();
-            let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
             let proc_t0 = Instant::now();
-            let running = accounts.resolve_running(&cfg.accounts, Some(&log), || {
-                claude::query_claude_processes(known_exe)
-            });
+            let running = accounts.resolve_running(Some(&log), || query_running(&cfg));
             if !accounts.first_process_query.swap(true, Ordering::SeqCst) {
                 log.write(format!(
                     "startup: process query: {} ms",
@@ -778,7 +777,7 @@ fn apply_set_photo(
     data_url: Option<String>,
 ) -> Result<LauncherConfig, String> {
     let current = store.current();
-    if !current.accounts.iter().any(|a| a.id == id) {
+    if current.find(id).is_none() {
         return Ok(current);
     }
 
@@ -903,14 +902,51 @@ pub fn set_settings(
     Ok(build_state(&app, &store, &accounts, &cfg))
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Added {
+    state: LauncherState,
+    id: String,
+}
+
+/// A card for another Google account. The sign-in happens in Antigravity, the first time the card is opened.
+#[tauri::command(async)]
+pub fn add_antigravity_account(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    label: String,
+    email: String,
+    real_name: String,
+) -> Result<Added, String> {
+    let details = store::check_details(&email, &real_name).map_err(|e| format!("{e:?}"))?;
+    let home = user_profile().map_err(|e| e.to_string())?;
+    let root = claude::win32_join(&home, antigravity::PROFILES_FOLDER);
+    let mut added = None;
+    let cfg = store
+        .update(|c| {
+            let taken = |dir: &str| Path::new(dir).exists();
+            match store::add_antigravity(c, &label, details.clone(), &root, taken) {
+                Some((next, id)) => {
+                    added = Some(id);
+                    next
+                }
+                None => c.clone(),
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(Added {
+        id: added.ok_or("An account needs a name")?,
+        state: build_state(&app, &store, &accounts, &cfg),
+    })
+}
+
 /// Puts the account's e-mail on the clipboard, for the sign-in screen.
 #[tauri::command(async)]
 pub fn copy_email(store: State<'_, ConfigStore>, id: String) -> bool {
     store
         .current()
-        .accounts
-        .iter()
-        .find(|a| a.id == id)
+        .find(&id)
         .and_then(|a| a.email.as_deref())
         .is_some_and(|email| crate::clipboard::write_text(email).is_ok())
 }
@@ -999,6 +1035,16 @@ struct OpenOutcome {
     should_exit: bool,
 }
 
+/// The sign-in flow only knows Claude: its Main account and Antigravity's first one both have no folder of their own.
+fn sign_in_refuses(
+    accounts: &AccountsState,
+    cfg: &LauncherConfig,
+    action: Action,
+    account: &Account,
+) -> bool {
+    !cfg.is_antigravity(&account.id) && (accounts.sign_in_refuses)(action, account)
+}
+
 /// Core open-account flow with injectable system hooks for deterministic unit testing.
 fn execute_open_account<FFind, FDir, FLaunch, FFront>(
     accounts_state: &AccountsState,
@@ -1022,14 +1068,14 @@ where
         };
     };
 
-    let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
+    let Some(account) = cfg.find(id) else {
         return OpenOutcome {
             error: None,
             should_exit: false,
         };
     };
 
-    if (accounts_state.sign_in_refuses)(Action::Open, account) {
+    if sign_in_refuses(accounts_state, cfg, Action::Open, account) {
         return OpenOutcome {
             error: Some(ActionError::Pending),
             should_exit: false,
@@ -1066,7 +1112,7 @@ where
             };
         }
         Err(err) => {
-            eprintln!("Could not open Claude: {err}");
+            eprintln!("Could not open the account: {err}");
             return OpenOutcome {
                 error: Some(ActionError::LaunchFailed),
                 should_exit: false,
@@ -1082,6 +1128,17 @@ where
     }
 }
 
+/// Ids of the accounts that are open, in both apps.
+fn query_running(cfg: &LauncherConfig) -> Result<Vec<String>, ProcessQueryError> {
+    let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
+    let processes = claude::query_claude_processes(known_exe)?;
+    let mut ids = claude::running_account_ids(&cfg.accounts, &processes);
+    if let Some(exe) = antigravity::find() {
+        ids.extend(antigravity::running_ids(&exe, &cfg.antigravity)?);
+    }
+    Ok(ids)
+}
+
 #[tauri::command(async)]
 pub fn running_accounts(
     store: State<'_, ConfigStore>,
@@ -1089,11 +1146,8 @@ pub fn running_accounts(
     log: State<'_, TimingsLog>,
 ) -> Vec<String> {
     let cfg = store.current();
-    let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
     let t0 = Instant::now();
-    let ids = accounts.resolve_running(&cfg.accounts, Some(&log), || {
-        claude::query_claude_processes(known_exe)
-    });
+    let ids = accounts.resolve_running(Some(&log), || query_running(&cfg));
     if !accounts.first_process_query.swap(true, Ordering::SeqCst) {
         log.write(format!(
             "startup: process query: {} ms",
@@ -1104,19 +1158,42 @@ pub fn running_accounts(
     ids
 }
 
+fn user_profile() -> std::io::Result<String> {
+    std::env::var("USERPROFILE")
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set"))
+}
+
+fn find_antigravity() -> ClaudeLookup {
+    match antigravity::find() {
+        Some(exe) => ClaudeLookup::Found {
+            app: store::CachedClaude { exe, family: None },
+            source: ClaudeSource::Cache,
+        },
+        None => ClaudeLookup::NotInstalled,
+    }
+}
+
 fn run_open_account(app: &AppHandle, id: &str, at: Option<OpenAt>) -> OpenOutcome {
     let store = app.state::<ConfigStore>();
+    let accounts = app.state::<AccountsState>();
+    let cfg = store.current();
+    if cfg.is_antigravity(id) {
+        return execute_open_account(
+            &accounts,
+            &cfg,
+            id,
+            find_antigravity,
+            |dir| antigravity::create_profile_dir(dir, &user_profile()?),
+            antigravity::launch_and_wait_for_window,
+            claude::bring_to_front,
+        );
+    }
     execute_open_account(
-        &app.state::<AccountsState>(),
-        &store.current(),
+        &accounts,
+        &cfg,
         id,
         || find_claude_logged(&store, &app.state::<TimingsLog>()),
-        |dir| {
-            let user_profile = std::env::var("USERPROFILE").map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set")
-            })?;
-            claude::create_profile_dir(dir, &user_profile)
-        },
+        |dir| claude::create_profile_dir(dir, &user_profile()?),
         |exe, dir| claude::launch_and_wait_for_window(exe, dir, at.map(OpenAt::link)),
         claude::bring_to_front,
     )
@@ -1124,8 +1201,7 @@ fn run_open_account(app: &AppHandle, id: &str, at: Option<OpenAt>) -> OpenOutcom
 
 /// Opens the account's Claude and leaves the launcher open, so the next one must work too.
 pub fn open_and_stay(app: &AppHandle, id: &str) -> Option<ActionError> {
-    let cfg = app.state::<ConfigStore>().current();
-    if !cfg.accounts.iter().any(|a| a.id == id) {
+    if app.state::<ConfigStore>().current().find(id).is_none() {
         return Some(ActionError::Gone);
     }
     let outcome = run_open_account(app, id, None);
@@ -1228,12 +1304,12 @@ where
         return None;
     };
 
-    let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
+    let Some(account) = cfg.find(id) else {
         log_account_action(log, "close account", id, "unknown", t0);
         return None;
     };
 
-    if (accounts_state.sign_in_refuses)(Action::Close, account) {
+    if sign_in_refuses(accounts_state, cfg, Action::Close, account) {
         log_account_action(log, "close account", id, "pending", t0);
         return Some(ActionError::Pending);
     }
@@ -1282,7 +1358,7 @@ where
     };
 
     let cfg = store.current();
-    let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
+    let Some(account) = cfg.find(id) else {
         log_account_action(log, "remove account", id, "ignored", t0);
         return None;
     };
@@ -1295,7 +1371,7 @@ where
         return None;
     };
 
-    if (accounts_state.sign_in_refuses)(Action::Remove, account) {
+    if sign_in_refuses(accounts_state, &cfg, Action::Remove, account) {
         log_account_action(log, "remove account", id, "pending", t0);
         return Some(ActionError::Pending);
     }
@@ -1408,7 +1484,14 @@ pub async fn close_account(app: AppHandle, id: String) -> ActionResult {
         let accounts = app_task.state::<AccountsState>();
         let log = app_task.state::<TimingsLog>();
         let cfg = store.current();
-        let error = execute_close_account(&accounts, &cfg, &id, Some(&log), claude::close_profile);
+        let in_antigravity = cfg.is_antigravity(&id);
+        let error = execute_close_account(&accounts, &cfg, &id, Some(&log), |dir, known| {
+            if in_antigravity {
+                // Nothing of an app that is not there can be open.
+                return antigravity::find().map_or(Ok(true), |exe| antigravity::close(&exe, dir));
+            }
+            claude::close_profile(dir, known)
+        });
         let latest = store.current();
         ActionResult {
             state: build_state(&app_task, &store, &accounts, &latest),
@@ -1438,19 +1521,30 @@ pub async fn remove_account(app: AppHandle, id: String, close_first: bool) -> Ac
         let store = app_task.state::<ConfigStore>();
         let accounts = app_task.state::<AccountsState>();
         let log = app_task.state::<TimingsLog>();
+        let in_antigravity = store.current().is_antigravity(&id);
+        let exe = in_antigravity.then(antigravity::find).flatten();
         let error = execute_remove_account(
             &store,
             &accounts,
             &id,
             close_first,
             Some(&log),
-            |dir, known| claude::is_profile_running_strict(Some(dir), known),
-            |dir, known| claude::close_profile(Some(dir), known),
+            |dir, known| match &exe {
+                Some(exe) => antigravity::is_running(exe, Some(dir)),
+                None if in_antigravity => Ok(false),
+                None => claude::is_profile_running_strict(Some(dir), known),
+            },
+            |dir, known| match &exe {
+                Some(exe) => antigravity::close(exe, Some(dir)),
+                None if in_antigravity => Ok(true),
+                None => claude::close_profile(Some(dir), known),
+            },
             |dir| {
-                let user_profile = std::env::var("USERPROFILE").map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set")
-                })?;
-                claude::delete_profile_dir(dir, &user_profile)
+                if in_antigravity {
+                    antigravity::delete_profile_dir(dir, &user_profile()?)
+                } else {
+                    claude::delete_profile_dir(dir, &user_profile()?)
+                }
             },
         );
         let latest = store.current();
@@ -1607,23 +1701,17 @@ mod tests {
         let cfg = store.current();
         let accounts = AccountsState::new(&cfg, store.photos_dir(), Instant::now());
 
-        let first = accounts.resolve_running(&cfg.accounts, None, || {
-            Ok(vec![ClaudeProcess {
-                pid: 42,
-                profile_dir: Some(r"C:\Users\John\ClaudeProfiles\work".to_string()),
-                has_window: None,
-            }])
-        });
+        let first = accounts.resolve_running(None, || Ok(vec!["work".to_string()]));
         assert_eq!(first, vec!["work"]);
 
         // Query error keeps the last good list instead of inventing closed accounts.
-        let during_err = accounts.resolve_running(&cfg.accounts, None, || {
+        let during_err = accounts.resolve_running(None, || {
             Err(ProcessQueryError::UnreadableCommandLine { pid: 42 })
         });
         assert_eq!(during_err, vec!["work"]);
 
         // A later clean empty result clears the running state.
-        let closed = accounts.resolve_running(&cfg.accounts, None, || Ok(Vec::new()));
+        let closed = accounts.resolve_running(None, || Ok(Vec::new()));
         assert!(closed.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
@@ -1824,12 +1912,12 @@ mod tests {
         let fail = || Err(ProcessQueryError::UnreadableCommandLine { pid: 42 });
 
         for _ in 0..5 {
-            accounts.resolve_running(&cfg.accounts, Some(&log), fail);
+            accounts.resolve_running(Some(&log), fail);
         }
         assert_eq!(log.read_text().lines().count(), 1);
 
-        accounts.resolve_running(&cfg.accounts, Some(&log), || Ok(Vec::new()));
-        accounts.resolve_running(&cfg.accounts, Some(&log), fail);
+        accounts.resolve_running(Some(&log), || Ok(Vec::new()));
+        accounts.resolve_running(Some(&log), fail);
         assert_eq!(log.read_text().lines().count(), 2);
 
         let _ = fs::remove_dir_all(&dir);
@@ -1976,13 +2064,13 @@ mod tests {
         let cfg = store.current();
 
         // The list is empty because the query failed, not because nothing is open.
-        let ids = accounts.resolve_running(&cfg.accounts, None, || {
+        let ids = accounts.resolve_running(None, || {
             Err(ProcessQueryError::UnreadableCommandLine { pid: 42 })
         });
         accounts.check_signed_in_if_ready(&cfg.accounts, &ids);
         assert!(!accounts.signed_in.started("work"));
 
-        let ids = accounts.resolve_running(&cfg.accounts, None, || Ok(Vec::new()));
+        let ids = accounts.resolve_running(None, || Ok(Vec::new()));
         accounts.check_signed_in_if_ready(&cfg.accounts, &ids);
         assert!(accounts.signed_in.started("work"));
 
@@ -1994,7 +2082,7 @@ mod tests {
         let dir = temp_dir("remove-no-read");
         let (store, accounts) = state_with_signed_out_work(&dir);
         let cfg = store.current();
-        accounts.resolve_running(&cfg.accounts, None, || Ok(Vec::new()));
+        accounts.resolve_running(None, || Ok(Vec::new()));
 
         let mut started_during_delete = true;
         let err = execute_remove_account(
@@ -2370,6 +2458,10 @@ mod tests {
         assert_eq!(store.current().accounts.len(), 2);
 
         let other = execute_close_account(&accounts, &cfg, "work", None, |_, _| Ok(true));
+        assert_eq!(other, None);
+        // Antigravity's first account has no folder of its own either, and is not the Main of that sign-in.
+        let first = cfg.antigravity[0].id.as_str();
+        let other = execute_close_account(&accounts, &cfg, first, None, |_, _| Ok(true));
         assert_eq!(other, None);
         let _ = fs::remove_dir_all(&dir);
     }

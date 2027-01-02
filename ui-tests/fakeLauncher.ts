@@ -15,7 +15,8 @@ export type NextErrorKey =
   | 'memoriesBegin'
   | 'memoriesOpenClaude'
   | 'settings'
-  | 'shortcut';
+  | 'shortcut'
+  | 'addGoogle';
 
 export interface FakeLauncherConfig {
   state: LauncherState;
@@ -50,6 +51,7 @@ export interface FakeLauncherCallLog {
   openAccount: [id: string, at?: OpenAt][];
   move: [id: string, to: number][];
   shortcuts: string[];
+  addGoogle: string[][];
 }
 
 export interface FakeLauncherMock {
@@ -131,6 +133,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     openAccount: [],
     move: [],
     shortcuts: [],
+    addGoogle: [],
   };
 
   const takeError = (key: NextErrorKey): ActionError | null => {
@@ -274,10 +277,20 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       },
       move: (id, to) => {
         calls.move.push([id, to]);
-        const accounts = state.accounts.filter((a) => a.id !== id);
-        accounts.splice(to, 0, state.accounts.find((a) => a.id === id)!);
-        state = { ...state, accounts };
+        const list = state.antigravity?.some((a) => a.id === id) ? 'antigravity' : 'accounts';
+        const accounts = state[list]!.filter((a) => a.id !== id);
+        accounts.splice(to, 0, state[list]!.find((a) => a.id === id)!);
+        state = { ...state, [list]: accounts };
         return Promise.resolve(snapshot());
+      },
+    },
+    antigravity: {
+      add: (label, email, realName) => {
+        if (takeError('addGoogle')) return Promise.reject(new Error('disk full'));
+        calls.addGoogle.push([label, email, realName]);
+        const account = { id: 'new-google', label, email, realName: realName || null, photo: null, profileDir: 'g9', signedIn: null };
+        state = { ...state, antigravity: [...state.antigravity!, account] };
+        return Promise.resolve({ state: snapshot(), id: account.id });
       },
     },
     cardsShown: () => {
@@ -390,6 +403,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     delete launcher.settings;
     delete launcher.cards;
     delete launcher.shortcuts;
+    delete launcher.antigravity;
   }
   window.launcher = launcher;
   window.__mock = mock;

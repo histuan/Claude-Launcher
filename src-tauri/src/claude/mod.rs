@@ -19,7 +19,7 @@ use std::os::windows::process::CommandExt;
 pub use lookup::{find_claude_live, lookup_error, ClaudeLookup};
 pub use processes::{
     bring_to_front, close_profile, is_folder_in_use, is_profile_running_strict,
-    query_claude_processes, query_claude_windows, running_account_ids, window_pid, ClaudeProcess,
+    query_claude_processes, query_claude_windows, running_account_ids, same_profile, window_pid,
     ProcessQueryError,
 };
 
@@ -145,20 +145,36 @@ pub fn is_usual_desktop_exe(exe: &str) -> bool {
 
 /// A Claude Desktop exe: the exe cached/found from the package manifest, or the usual MSIX path.
 /// Never matches by filename alone (Claude Code CLI is also `claude.exe`).
+/// When `known_exe` is another app (Antigravity), only that exact file counts: its first account has no
+/// `--user-data-dir`, like the main Claude, and one must never be taken for the other.
 pub fn is_desktop_exe(exe: &str, known_exe: Option<&str>) -> bool {
     let matches_known = known_exe
         .filter(|k| !k.trim().is_empty())
         .is_some_and(|k| same_path(exe) == same_path(k));
-    matches_known || is_usual_desktop_exe(exe)
+    matches_known || (!is_other_app(known_exe) && is_usual_desktop_exe(exe))
+}
+
+/// Whether the processes asked for are Antigravity's and not Claude's.
+pub(crate) fn is_other_app(known_exe: Option<&str>) -> bool {
+    known_exe.is_some_and(|k| {
+        k.rsplit(['\\', '/'])
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Antigravity.exe"))
+    })
 }
 
 /// Only direct children of `%USERPROFILE%\ClaudeProfiles` may be created or deleted by the launcher.
 pub fn is_launcher_profile_dir(dir: &str, user_profile: &str) -> bool {
+    is_profile_dir_in(dir, user_profile, "ClaudeProfiles")
+}
+
+/// A direct child of `%USERPROFILE%\<folder>`.
+pub(crate) fn is_profile_dir_in(dir: &str, user_profile: &str, folder: &str) -> bool {
     if dir.trim().is_empty() || user_profile.trim().is_empty() {
         return false;
     }
     let full = same_path(dir);
-    let root = same_path(&win32_join(user_profile, "ClaudeProfiles"));
+    let root = same_path(&win32_join(user_profile, folder));
     let Some(rest) = full.strip_prefix(&root) else {
         return false;
     };
@@ -328,7 +344,11 @@ pub fn delete_profile_dir(dir: &str, user_profile: &str) -> io::Result<()> {
             format!("Refusing to delete a folder outside ClaudeProfiles: {dir}"),
         ));
     }
+    delete_tree(dir)
+}
 
+/// The deletion itself. The caller has already checked that the folder is one of the launcher's.
+pub(crate) fn delete_tree(dir: &str) -> io::Result<()> {
     let target = if cfg!(target_os = "windows") {
         to_extended_length_path(dir)
     } else {
@@ -360,6 +380,10 @@ pub fn launch_claude(exe: &str, profile_dir: Option<&str>, link: Option<&str>) -
     if let Some(link) = link {
         cmd.arg(link);
     }
+    spawn_detached(cmd)
+}
+
+pub(crate) fn spawn_detached(mut cmd: Command) -> io::Result<()> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -435,10 +459,20 @@ pub fn launch_and_wait_for_window(
     profile_dir: Option<&str>,
     mut link: Option<&str>,
 ) -> Result<Option<u32>, io::Error> {
+    launch_and_wait(exe, profile_dir, || {
+        launch_claude(exe, profile_dir, link.take())
+    })
+}
+
+pub(crate) fn launch_and_wait(
+    exe: &str,
+    profile_dir: Option<&str>,
+    launch: impl FnMut() -> io::Result<()>,
+) -> io::Result<Option<u32>> {
     let origin = Instant::now();
     launch_until_window(
         WindowWaitConfig::default(),
-        || launch_claude(exe, profile_dir, link.take()),
+        launch,
         || {
             let procs = query_claude_windows(Some(exe)).ok()?;
             window_pid(&procs, profile_dir)

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod antigravity;
 mod api;
 mod at_login;
 mod claude;
@@ -39,6 +40,8 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
 
     // Before the window and before anything reads the Main profile: it may be set aside.
     sign_in::recover_at_startup(&config_store, &timings_log);
+
+    antigravity::adopt_folders(&config_store);
 
     let version = app.package_info().version.to_string();
     updates::record_fresh_install_version(&config_store, &version, updated_flag);
@@ -96,6 +99,7 @@ fn main() {
             accounts::get_state,
             accounts::set_greeting_name,
             accounts::set_settings,
+            accounts::add_antigravity_account,
             accounts::copy_email,
             at_login::get_at_login,
             at_login::set_at_login,

@@ -112,6 +112,8 @@ export const strings = {
     appearance: 'Appearance',
     theme: 'Theme',
     themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,
+    /** Under the themes, while the Antigravity side is on. */
+    themeElsewhere: 'For the Claude side. Antigravity has a look of its own.',
     privacy: 'Privacy mode',
     privacyHint: 'Hides e-mails, photos, real names and your name in the greeting',
     greeting: 'Greeting',
@@ -292,6 +294,17 @@ export const strings = {
   ok: 'OK',
   cancel: 'Cancel',
   addAccount: 'Add account',
+  /** The switch in the top right corner (2.0.0). */
+  apps: { label: 'App', claude: 'Claude', antigravity: 'Antigravity' },
+  antigravity: {
+    addAccount: 'Add Google account',
+    addTitle: 'Add Google account',
+    addBody: 'Antigravity opens signed out, in its own window. Sign in there, and check the e-mail: the browser may '
+      + 'offer another Google account first.',
+    addConfirm: 'Add and open',
+    addFailed: { title: 'Could not add the account', body: 'Nothing was changed. Try again.' },
+    editBody: 'Type the ones of this Google account. The launcher does not read them from Antigravity.',
+  },
   signInOff: 'Adding accounts is turned off: the main Claude profile was not found.',
   /** Tooltip of what --simulate-claude-change turns off (1.0.1). */
   simulatedOff: 'Turned off: the launcher was started with --simulate-claude-change (a test mode that saves nothing).',
