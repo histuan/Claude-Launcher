@@ -143,6 +143,10 @@ const english = {
     tour: 'Take the tour',
     tourHint: 'One minute, every part of the launcher',
     tourButton: 'Start',
+    report: 'Report a problem',
+    reportHint: 'Opens a form on GitHub and copies the diagnostics to paste in it',
+    reportButton: 'Open form',
+    reportFailed: 'The browser could not be opened.',
   },
   /** First-run tour (1.5.0). */
   tour: {

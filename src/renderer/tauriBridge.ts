@@ -186,6 +186,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
       setAtLogin: (on) => invoke<void>('set_at_login', { on }),
       copyEmail: (id) => invoke<boolean>('copy_email', { id }),
       openLogFolder: () => invoke<void>('open_log_folder'),
+      openBugForm: () => invoke<void>('open_bug_form'),
     },
     async cardsShown(): Promise<void> {
       // Tauri's listen() is async; wait for every registered listener so early Rust events are never missed.

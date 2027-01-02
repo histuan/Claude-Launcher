@@ -118,6 +118,24 @@ test.describe('Settings', () => {
     await expect(page.getByLabel('Open when Windows starts')).toBeChecked();
   });
 
+  test('a problem report opens the form with the diagnostics copied, even when they could not be', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.evaluate(() => {
+      window.launcher.copyDiagnostics = () => { document.body.dataset.copied = 'yes'; return Promise.resolve(true); };
+    });
+    await page.click('#settings-open');
+    await page.click('#setting-report');
+    await expect.poll(async () => (await mock.getCalls(page)).openBugForm).toBe(1);
+    await expect(page.locator('body')).toHaveAttribute('data-copied', 'yes');
+    await page.evaluate(() => { window.launcher.copyDiagnostics = () => Promise.reject(new Error('busy')); });
+    await page.click('#setting-report');
+    await expect.poll(async () => (await mock.getCalls(page)).openBugForm).toBe(2);
+    await expect(page.locator('.settings .error')).toBeEmpty();
+    await page.evaluate(() => { window.launcher.settings!.openBugForm = () => Promise.reject(new Error('no browser')); });
+    await page.click('#setting-report');
+    await expect(page.locator('.settings .error')).toHaveText('The browser could not be opened.');
+  });
+
   test('the bottom of the page at the smallest window', async ({ page }) => {
     await mountLauncher(page, { ...withSettings(), viewport: { width: 720, height: 480 } });
     await page.click('#settings-open');

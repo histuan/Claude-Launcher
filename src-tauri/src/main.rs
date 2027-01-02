@@ -151,6 +151,7 @@ fn main() {
             window::cards_shown,
             window::open_repo,
             window::open_log_folder,
+            window::open_bug_form,
             window::open_version_notes,
             sign_in::start_sign_in,
             sign_in::confirm_sign_in,

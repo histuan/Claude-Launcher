@@ -597,6 +597,17 @@ pub fn open_repo(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn open_bug_form(app: AppHandle) -> Result<(), String> {
+    let version = &app.package_info().version;
+    app.opener()
+        .open_url(
+            format!("{REPO_URL}/issues/new?template=bug_report.yml&launcher_version={version}"),
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 pub fn open_log_folder(app: AppHandle, log: State<'_, TimingsLog>) -> Result<(), String> {
     let folder = log.folder().to_string_lossy();
