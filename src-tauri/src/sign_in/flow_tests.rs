@@ -3959,7 +3959,7 @@ fn closing_the_launcher_while_claude_closes_moves_nothing_and_opens_claude_again
         let early = still_waiting
             .lock()
             .unwrap()
-            .recv_timeout(Duration::from_millis(100));
+            .recv_timeout(Duration::from_millis(500)); // enough for that thread to begin on a busy PC
         assert!(early.is_err(), "closing waits for the start");
         Ok(false)
     }));
