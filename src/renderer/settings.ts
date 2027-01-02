@@ -1,6 +1,6 @@
 // Settings page (1.2.0): a second view over the same window. Every change applies and is saved at once.
 import type { LauncherApi, LauncherState } from '../core/api.js';
-import { DEFAULT_SETTINGS, shownTheme, THEMES, type Settings } from '../core/settings.js';
+import { DEFAULT_SETTINGS, shownTheme, THEMES, type Provider, type Settings } from '../core/settings.js';
 import { h } from './dom.js';
 import { strings } from './strings.js';
 
@@ -33,8 +33,10 @@ export class SettingsPage {
   private readonly page = h('div', { class: 'settings', role: 'main', 'aria-labelledby': 'settings-title' });
   private readonly error = h('p', { class: 'error', role: 'alert' });
   /** Also set from outside: the switch between the apps is on the main screen. */
-  settings: Settings;
+  private settings: Settings;
   private atLogin = false;
+  /** Clicks on "Open when Windows starts" not saved yet. */
+  private atLoginClicks = 0;
   private last: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private failed = false;
@@ -68,7 +70,7 @@ export class SettingsPage {
       const on = await this.api.settings!.atLogin().catch(() => this.atLogin);
       this.atLogin = on;
       const input = this.page.querySelector<HTMLInputElement>('#setting-at-login');
-      if (input && this.waiting === 1) input.checked = on; // a newer click is already waiting to be saved
+      if (input && this.atLoginClicks === 0) input.checked = on; // a newer click is already waiting to be saved
     });
   }
 
@@ -109,18 +111,28 @@ export class SettingsPage {
       void applyTheme(this.api, this.settings).catch(() => undefined);
       try {
         const state = await this.api.settings!.set(change);
-        if (state.settings) this.settings = state.settings;
+        // The switch may have changed sides meanwhile: that is saved next.
+        if (state.settings) this.settings = { ...state.settings, provider: this.settings.provider };
         this.changed(state);
       } catch (error) {
-        this.settings = before;
-        void applyTheme(this.api, before).catch(() => undefined);
+        this.settings = { ...before, provider: this.settings.provider };
+        void applyTheme(this.api, this.settings).catch(() => undefined);
         throw error;
       }
     });
   }
 
+  /** The switch on the main screen. Nothing to say when it is not saved: the next start opens on the other side. */
+  setProvider(provider: Provider): void {
+    this.settings = { ...this.settings, provider };
+    void applyTheme(this.api, this.settings).catch(() => undefined);
+    void this.queue(() => this.api.settings!.set({ provider }).then(() => undefined, () => undefined));
+  }
+
   private setAtLogin(on: boolean): Promise<boolean> {
+    this.atLoginClicks += 1;
     return this.queue(async () => {
+      this.atLoginClicks -= 1;
       await this.api.settings!.setAtLogin(on);
       this.atLogin = on;
     });
@@ -128,7 +140,8 @@ export class SettingsPage {
 
   private async reset(): Promise<void> {
     if (!await this.confirmReset()) return;
-    const saved = await this.set({ ...DEFAULT_SETTINGS, provider: this.settings.provider });
+    const { provider: _side, ...defaults } = DEFAULT_SETTINGS; // the side on screen stays
+    const saved = await this.set(defaults);
     if (!saved || (this.atLogin && !await this.setAtLogin(false))) return;
     this.draw();
     this.page.querySelector<HTMLElement>('#setting-reset')?.focus();

@@ -108,6 +108,16 @@ test.describe('Settings', () => {
     await expect(atLogin).toBeChecked();
   });
 
+  test('the real "Open when Windows starts" shows even when something else is changed at once', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.evaluate(() => {
+      window.launcher.settings!.atLogin = () => new Promise((r) => { setTimeout(() => r(true), 300); });
+    });
+    await page.click('#settings-open');
+    await page.getByLabel('Copy the e-mail').uncheck();
+    await expect(page.getByLabel('Open when Windows starts')).toBeChecked();
+  });
+
   test('the bottom of the page at the smallest window', async ({ page }) => {
     await mountLauncher(page, { ...withSettings(), viewport: { width: 720, height: 480 } });
     await page.click('#settings-open');
@@ -135,7 +145,8 @@ test.describe('Settings', () => {
     await expect(page.getByLabel('Warm dark')).toBeChecked();
     await expect(page.getByLabel('Open when Windows starts')).not.toBeChecked();
     const calls = await mock.getCalls(page);
-    expect(calls.settings).toEqual([DEFAULT_SETTINGS]);
+    const { provider: _side, ...defaults } = DEFAULT_SETTINGS; // whose accounts are on screen is not a setting to put back
+    expect(calls.settings).toEqual([defaults]);
     expect(calls.atLogin).toEqual([true, false]);
     expect(await background(page)).toBe('rgb(38, 38, 36)');
   });

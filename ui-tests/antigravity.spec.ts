@@ -121,6 +121,42 @@ test('keys, moving and shortcuts follow the side on screen', async ({ page }) =>
   await expect.poll(async () => (await mock.getCalls(page)).openAccount.at(-1)).toEqual(['work']);
 });
 
+test('a side chosen while a setting is being saved stays on screen and is saved after it', async ({ page }) => {
+  await mountLauncher(page, both());
+  await page.evaluate(() => {
+    const set = window.launcher.settings!.set.bind(window.launcher.settings);
+    window.launcher.settings!.set = async (change) => {
+      const answer = set(change); // what was saved before the click below
+      await new Promise((r) => { setTimeout(r, change.provider ? 0 : 400); });
+      return answer;
+    };
+  });
+  await page.locator('#settings-open').click();
+  await page.getByLabel('Privacy mode').check();
+  await page.keyboard.press('Escape');
+  await side(page, 'Antigravity').click();
+  await expect.poll(async () => (await mock.getCalls(page)).settings).toEqual([{ privacy: true }, { provider: 'antigravity' }]);
+  expect(await labels(page)).toEqual(['Main', 'Lab', 'School']);
+  expect(await theme(page)).toBe('google');
+});
+
+test('a shortcut that changes sides while the settings are open leaves the pill right', async ({ page }) => {
+  await mountLauncher(page, both({}, { running: [] }));
+  await page.locator('#settings-open').click();
+  await mock.openRequest(page, { id: 'lab', error: null });
+  await expect.poll(async () => (await mock.getCalls(page)).openAccount).toEqual([['lab']]);
+  await page.keyboard.press('Escape');
+  await expect(side(page, 'Antigravity')).toBeChecked();
+  const left = async (): Promise<number> => page.locator('.app-switch .lit').evaluate((el) => (
+    parseFloat(getComputedStyle(el).clipPath.split(' ').at(3) ?? '0')));
+  await expect.poll(left).toBeGreaterThan(30);
+});
+
+test('a shortcut to Antigravity after it was uninstalled says that', async ({ page }) => {
+  await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS }, openRequest: { id: 'antigravity-main', error: 'notInstalled' } });
+  await expect(page.locator('#dialog-title')).toHaveText('Antigravity is not installed');
+});
+
 test('the settings say that the themes are for the other side, and a reset keeps the side', async ({ page }) => {
   await mountLauncher(page, both({ provider: 'antigravity', privacy: true }, { running: [] }));
   await page.locator('#settings-open').click();
@@ -129,7 +165,8 @@ test('the settings say that the themes are for the other side, and a reset keeps
   await expectShot(page, 'antigravity-settings');
   await page.locator('#setting-reset').click();
   await page.locator('#dialog-confirm').click();
-  await expect.poll(async () => (await mock.getCalls(page)).settings.at(-1)).toMatchObject({ provider: 'antigravity', privacy: false });
+  await expect.poll(async () => (await mock.getCalls(page)).settings.at(-1)).toMatchObject({ privacy: false });
+  expect((await mock.getCalls(page)).settings.at(-1)).not.toHaveProperty('provider');
   await page.keyboard.press('Escape');
   expect(await theme(page)).toBe('google');
 });

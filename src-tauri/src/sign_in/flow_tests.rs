@@ -321,7 +321,7 @@ impl FlowSystem for FakeSys {
         Ok(DefaultWindows { pids, visible })
     }
 
-    fn close_gracefully(&self, pids: &[u32]) -> Vec<SelectedProcess> {
+    fn close_gracefully(&self, pids: &[u32]) {
         let hook = {
             let mut g = self.state.lock().unwrap();
             let list = pids
@@ -343,6 +343,9 @@ impl FlowSystem for FakeSys {
             h(pids);
             self.state.lock().unwrap().graceful_hook = Some(h);
         }
+    }
+
+    fn helpers(&self, _pids: &[u32]) -> Vec<SelectedProcess> {
         self.state.lock().unwrap().helpers.clone()
     }
 
@@ -1334,6 +1337,18 @@ fn what_claude_leaves_running_is_ended_before_the_main_profile_moves() {
             Ok(())
         );
         assert_eq!(flow.sys.calls().last().unwrap(), "helpers:1");
+
+        // The same at the end, before the signed-in folder moves to its card.
+        flow.sys.state.lock().unwrap().helpers = vec![helper.clone()];
+        flow.sys.blank_claude();
+        fs::write(flow.sys.cookie_file(), "claude.ai sessionKey new").unwrap();
+        flow.sys.write_keys();
+        flow.poll();
+        assert!(matches!(
+            flow.sys.last_status(),
+            Some(SignInStatus::Done { .. })
+        ));
+        assert!(flow.sys.state.lock().unwrap().helpers.is_empty());
     }
 
     // Claude opened again meanwhile: nothing more is ended, the new one may be using them.
@@ -1868,8 +1883,8 @@ fn f15_t7_transient_process_query_error_during_finish_retries_and_preserves_sess
 
 #[test]
 fn persistent_process_query_error_during_finish_or_cancel_keeps_marker_and_stash() {
-    for is_cancel in [false, true] {
-        let flow = make_flow(&format!("query-fail-{is_cancel}"), WorldOpts::default());
+    for how in ["finish", "cancel", "close"] {
+        let flow = make_flow(&format!("query-fail-{how}"), WorldOpts::default());
         assert_eq!(
             flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
             Ok(())
@@ -1879,10 +1894,16 @@ fn persistent_process_query_error_during_finish_or_cancel_keeps_marker_and_stash
         flow.sys.write_keys();
         flow.sys.state.lock().unwrap().fail_list_pids = Some("Win32 snapshot error".into());
 
-        if is_cancel {
-            flow.cancel();
-        } else {
-            flow.poll();
+        match how {
+            "finish" => flow.poll(),
+            "cancel" => flow.cancel(),
+            // The window goes with the launcher: the caller says it instead.
+            _ => assert!(matches!(
+                flow.cancel_and_wait_for_close(),
+                Some(SignInStatus::Failed {
+                    stash_path: Some(_)
+                })
+            )),
         }
         assert_eq!(
             flow.sys.last_status(),
@@ -3903,6 +3924,30 @@ fn f15_t2_window_close_during_the_lookups_stops_the_start_before_it_touches_anyt
         flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
         Err(ActionError::Pending)
     );
+}
+
+#[test]
+fn nothing_begins_or_finishes_once_the_launcher_is_closing_unless_it_stays() {
+    let flow = make_flow("closing-blocks", WorldOpts::default());
+    assert!(!flow.begin_closing(), "nothing to settle");
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Pending)
+    );
+    flow.stay_open();
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+
+    assert!(flow.begin_closing(), "a sign-in is active");
+    flow.sys.blank_claude();
+    fs::write(flow.sys.cookie_file(), "claude.ai sessionKey new").unwrap();
+    flow.sys.write_keys();
+    flow.poll();
+    assert!(!flow.sys.card.exists(), "closing settles it, not this");
+    assert_eq!(flow.cancel_and_wait_for_close(), None);
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::Cancelled));
 }
 
 // 1.0.6 lesson 4: the wait for the first window stays over after NotSaved, or it would open a second Claude.

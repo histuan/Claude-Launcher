@@ -263,7 +263,7 @@ pub fn get_diagnostics_context(
     push_personal(&mut personal, cfg.greeting_name.clone());
     push_personal(&mut personal, cfg.windows_name.clone());
     push_personal(&mut personal, accounts.cached_windows_name());
-    for account in &cfg.accounts {
+    for account in cfg.all_accounts() {
         push_personal(&mut personal, account.email.clone());
         push_personal(&mut personal, account.real_name.clone());
     }

@@ -988,11 +988,12 @@ impl FlowSystem for LiveFlowSystem {
         })
     }
 
-    fn close_gracefully(&self, pids: &[u32]) -> Vec<claude::SelectedProcess> {
-        let exe = self.known_exe();
-        let helpers = claude::profile_helpers(None, exe.as_deref(), pids);
-        claude::request_close_profile_pids(None, exe.as_deref(), pids);
-        helpers
+    fn close_gracefully(&self, pids: &[u32]) {
+        claude::request_close_profile_pids(None, self.known_exe().as_deref(), pids);
+    }
+
+    fn helpers(&self, pids: &[u32]) -> Vec<claude::SelectedProcess> {
+        claude::profile_helpers(None, self.known_exe().as_deref(), pids)
     }
 
     fn end_helpers(&self, helpers: &[claude::SelectedProcess]) -> usize {
@@ -1140,14 +1141,19 @@ pub fn settle_before_leaving(app: &AppHandle, code: i32) -> bool {
     if *leaving != Leaving::No {
         return *leaving == Leaving::Waiting;
     }
-    let Some(flow) = manager.flow.clone().filter(|_| manager.is_active()) else {
+    let Some(flow) = manager.flow.clone().filter(|flow| flow.begin_closing()) else {
         return false;
     };
     let app = app.clone();
     let waiting = std::thread::Builder::new()
         .name("sign-in-leaving".to_string())
         .spawn(move || {
-            flow.cancel_and_wait_for_close();
+            if let Some(SignInStatus::Failed { stash_path }) = flow.cancel_and_wait_for_close() {
+                // The window goes with the launcher, and the person has to know where the main profile is.
+                let unfinished = flow.sys.paths().marker_file().exists();
+                let (title, body) = text::sign_in_failed(stash_path.as_deref(), unfinished);
+                crate::window::show_warning_box(title, &body);
+            }
             let manager = app.state::<SignInManager>();
             *manager.leaving.lock().unwrap_or_else(|e| e.into_inner()) = Leaving::Ready;
             app.exit(code);
@@ -1157,6 +1163,15 @@ pub fn settle_before_leaving(app: &AppHandle, code: i32) -> bool {
         *leaving = Leaving::Waiting;
     }
     waiting
+}
+
+/// The launcher was about to close and goes on: someone asked for an account meanwhile.
+pub fn stay_open(app: &AppHandle) {
+    let manager = app.state::<SignInManager>();
+    *manager.leaving.lock().unwrap_or_else(|e| e.into_inner()) = Leaving::No;
+    if let Some(flow) = &manager.flow {
+        flow.stay_open();
+    }
 }
 
 impl SignInManager {
