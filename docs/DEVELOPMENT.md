@@ -118,5 +118,5 @@ the rounds and the verdict.
 
 Fable audited `main` (at `87c5030`) on 2026-11-10: the IPC surface and preload, window hardening, PowerShell and WMI
 calls, paths built from config values, the self-update, config and logs, and the CI workflow. The findings are in
-[this comment on issue #34](https://github.com/histuan/Claude-Launcher/issues/34#issuecomment-6784426251). The issue
-stays open because the fixes are planned for 1.3.0 (Phase 10).
+[this comment on issue #34](https://github.com/histuan/Claude-Launcher/issues/34#issuecomment-6784426251),
+and what became of each one is in [`security-review.md`](./security-review.md).
