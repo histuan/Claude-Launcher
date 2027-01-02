@@ -184,6 +184,14 @@ struct FlowState {
 }
 
 impl FlowState {
+    /// Something still runs, or the page was not told everything yet.
+    fn is_unsettled(&self) -> bool {
+        self.starting
+            || self.busy
+            || self.draining_thread.is_some()
+            || !self.pending_statuses.is_empty()
+    }
+
     fn reset_active(&mut self) {
         self.marker = None;
         self.session_id = self.session_id.wrapping_add(1);
@@ -599,6 +607,12 @@ impl<S: FlowSystem> SignInFlow<S> {
                 self.reopen_main_if_needed(main_was_running);
                 return Err(ActionError::Folder);
             }
+        }
+
+        // Closed while Claude was closing, which takes seconds: the last moment with nothing to put back.
+        if self.lock().closing {
+            self.reopen_main_if_needed(main_was_running);
+            return Err(ActionError::Pending);
         }
 
         // 3. Prepare clean profile: write marker and rename Main profile to stash.
@@ -1182,11 +1196,7 @@ impl<S: FlowSystem> SignInFlow<S> {
             let action = {
                 let mut g = self.lock();
                 g.closing = true;
-                while g.starting
-                    || g.busy
-                    || g.draining_thread.is_some()
-                    || !g.pending_statuses.is_empty()
-                {
+                while g.is_unsettled() {
                     g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
                 g.marker.as_ref().map(|_| g.session_id)
@@ -1202,10 +1212,12 @@ impl<S: FlowSystem> SignInFlow<S> {
         }
     }
 
-    /// The launcher is closing: from now on no sign-in begins. True when one is active and has to be settled first.
+    /// The launcher is closing: from now on no sign-in begins. True when one is active, or just failed and nobody was
+    /// told yet, and has to be settled first.
     pub fn begin_closing(&self) -> bool {
-        self.lock().closing = true;
-        self.is_active()
+        let mut g = self.lock();
+        g.closing = true;
+        g.marker.is_some() || g.is_unsettled()
     }
 
     /// The launcher goes on after all.
