@@ -19,11 +19,13 @@ const MAIN_SCREENS = [
   'main-graphite',
   'main-light',
   'menu-running',
+  'menu-settings',
   'menu-signed-out',
   'menu-sources',
+  'notice',
 ] as const;
 
-const MENU_SCREENS = ['menu-running', 'menu-signed-out', 'menu-sources'] as const;
+const MENU_SCREENS = ['menu-running', 'menu-settings', 'menu-signed-out', 'menu-sources'] as const;
 
 // Known pre-existing axe-core findings on the untouched Electron/Tauri UI (step 2 must not edit src/**).
 // Any violation not listed here fails the suite immediately.
@@ -108,6 +110,17 @@ test.describe('Accessibility audit (axe-core)', () => {
 
     await openCardMenu(page, 2);
     await expectAccessible(page, 'menu-signed-out');
+  });
+
+  test('card menu, notice and settings page of a shell with settings', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await openCardMenu(page, 1);
+    await expectAccessible(page, 'menu-settings');
+    await page.getByRole('menuitem', { name: 'Create desktop shortcut' }).click();
+    await expect(page.getByRole('status')).not.toBeEmpty();
+    await expectAccessible(page, 'notice');
+    await page.keyboard.press('Control+,');
+    await expectAccessible(page, 'settings');
   });
 
   test('main screen with sign-in unavailable', async ({ page }) => {

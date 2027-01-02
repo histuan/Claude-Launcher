@@ -109,6 +109,7 @@ export const strings = {
     open: 'Settings (Ctrl+,)',
     back: 'Back (Esc)',
     notSaved: 'The setting could not be saved. Nothing was changed.',
+    logsFailed: 'The folder could not be opened.',
     appearance: 'Appearance',
     theme: 'Theme',
     themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,
@@ -219,7 +220,8 @@ export const strings = {
     },
   },
   /** Short notices at the bottom of the window. */
-  shortcutCreated: (name: string) => `“${name}” is on your desktop`,
+  shortcutCreated: (name: string) => `On your desktop: “${name}”`,
+  cardMoved: (name: string, place: number, cards: number) => `${place} of ${cards}: “${name}”`,
   shortcutFailed: 'The shortcut could not be created',
   errors: {
     gone: {

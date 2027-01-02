@@ -13,7 +13,7 @@ test.describe('Shortcuts', () => {
     expect(box.y + box.height).toBeLessThanOrEqual(472);
     await expectShot(page, 'menu-longest-720x480');
     await page.getByRole('menuitem', { name: 'Create desktop shortcut' }).click();
-    await expect(page.getByRole('status')).toHaveText('“Client” is on your desktop');
+    await expect(page.getByRole('status')).toHaveText('On your desktop: “Client”');
     await expectShot(page, 'shortcut-created-720x480');
     expect((await mock.getCalls(page)).shortcuts).toEqual(['client']);
 
@@ -28,6 +28,25 @@ test.describe('Shortcuts', () => {
     await mountLauncher(page, withSettings);
     await mock.openRequest(page, { id: 'studio', error: null });
     await expect.poll(async () => (await mock.getCalls(page)).openAccount).toEqual([['studio']]);
+  });
+
+  test('two shortcuts in a row open one after the other', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await page.evaluate(() => {
+      const open = window.launcher.openAccount.bind(window.launcher);
+      let busy = false;
+      window.launcher.openAccount = async (id, at) => {
+        if (busy) throw new Error('two at once');
+        busy = true;
+        await new Promise((r) => { setTimeout(r, 200); });
+        busy = false;
+        return open(id, at);
+      };
+    });
+    await page.locator('.card-open').nth(0).click();
+    await mock.openRequest(page, { id: 'studio', error: null });
+    await mock.openRequest(page, { id: 'work', error: null });
+    await expect.poll(async () => (await mock.getCalls(page)).openAccount.map(([id]) => id)).toEqual(['main', 'studio', 'work']);
   });
 
   test('a shortcut to a removed card, or that failed without a window, explains it', async ({ page }) => {

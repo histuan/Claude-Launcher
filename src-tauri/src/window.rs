@@ -158,14 +158,23 @@ fn maybe_show_corrupt_notice(app: &AppHandle) {
     show_corrupt_notice_async(backup);
 }
 
+/// The same one, waited for: with no window the launcher quits right after.
+pub fn show_corrupt_notice_now(app: &AppHandle) {
+    if let Some(backup) = app.state::<ConfigStore>().take_corrupt_backup() {
+        show_warning_box(
+            text::CORRUPT_CONFIG_TITLE,
+            &text::corrupt_config_body(&backup),
+        );
+    }
+}
+
 fn show_corrupt_notice_async(backup: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("corrupt-config-notice".to_string())
         .spawn(move || {
-            show_native_box(
+            show_warning_box(
                 text::CORRUPT_CONFIG_TITLE,
                 &text::corrupt_config_body(&backup),
-                NoticeKind::Warning,
             );
         });
 }
@@ -336,7 +345,7 @@ pub fn open_repo(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_log_folder(app: AppHandle, log: State<'_, TimingsLog>) -> Result<(), String> {
     let folder = log.folder().to_string_lossy();
     app.opener()

@@ -132,7 +132,9 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
     setPhoto: (id: string, dataUrl: string | null) => invoke<LauncherState>('set_photo', { id, dataUrl }),
     shortcuts: {
       takeRequest: () => invoke<OpenRequest | null>('take_open_request'),
-      onRequest: (listener) => listen<unknown>('launcher:open-request', () => listener()),
+      onRequest: async (listener) => {
+        await tauri.event.listen<unknown>('launcher:open-request', () => listener());
+      },
       create: (accountId) => invoke<void>('create_shortcut', { id: accountId }),
     },
     cards: {

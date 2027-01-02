@@ -39,7 +39,7 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
     app.state::<window::WindowState>().record_config_loaded();
 
     // Before the window and before anything reads the Main profile: it may be set aside.
-    sign_in::recover_at_startup(&config_store, &timings_log);
+    let notice = sign_in::recover_at_startup(&config_store, &timings_log);
 
     antigravity::adopt_folders(&config_store);
 
@@ -56,13 +56,8 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
     app.manage(timings_log);
     app.manage(accounts_state);
 
-    match open_request::from_args(std::env::args()) {
-        Some(id) => open_request::open_without_window(app.handle(), id),
-        None => {
-            window::create_main_window(app.handle()).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
+    let id = open_request::from_args(std::env::args());
+    open_request::start(app.handle(), id, notice).map_err(|e| e.to_string())
 }
 
 fn fail_startup(reason: &str) -> ! {
@@ -73,6 +68,8 @@ fn fail_startup(reason: &str) -> ! {
 
 fn main() {
     let started = Instant::now();
+    let context = tauri::generate_context!();
+    shortcuts::name_process(&context.config().identifier);
     let updates_state = updates::UpdatesState::from_args();
     let updated_flag = updates_state.updated;
 
@@ -142,11 +139,19 @@ fn main() {
             stubs::memories_finish,
             stubs::memories_cancel,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
 
     match built {
         Ok(app) => {
             app.run(|app_handle, event| {
+                if let RunEvent::ExitRequested {
+                    code: Some(0), api, ..
+                } = &event
+                {
+                    if open_request::keep_running(app_handle) {
+                        api.prevent_exit();
+                    }
+                }
                 if matches!(event, RunEvent::Exit) {
                     claude::cookies::stop_new_copies();
                     if let Some(timings) = app_handle.try_state::<log::TimingsLog>() {

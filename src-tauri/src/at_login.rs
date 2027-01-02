@@ -60,13 +60,27 @@ fn wide_bytes(text: &str) -> Vec<u8> {
         .collect()
 }
 
+fn text(bytes: &[u8]) -> String {
+    let wide: Vec<u16> = bytes
+        .as_chunks()
+        .0
+        .iter()
+        .map(|unit| u16::from_le_bytes(*unit))
+        .take_while(|&unit| unit != 0)
+        .collect();
+    String::from_utf16_lossy(&wide)
+}
+
 fn command(exe: &Path) -> String {
     format!("\"{}\"", exe.display())
 }
 
-/// On only when Windows will start this very launcher: an entry left by another folder counts as off.
+/// On only when Windows will start this very launcher: an entry left by another folder counts as off. Windows does not
+/// tell upper from lower case in a path, and a process may be told its own with another drive letter.
 fn is_on(keys: &Keys, name: &str, exe: &Path) -> bool {
-    read(keys.run, name, RRF_RT_REG_SZ) == Some(wide_bytes(&command(exe)))
+    let wanted = wide_bytes(&command(exe).to_lowercase());
+    read(keys.run, name, RRF_RT_REG_SZ)
+        .is_some_and(|v| wide_bytes(&text(&v).to_lowercase()) == wanted)
         && read(keys.approved, name, RRF_RT_REG_BINARY)
             .and_then(|v| v.first().copied())
             .is_none_or(|first| first % 2 == 0)
@@ -76,25 +90,23 @@ fn set(keys: &Keys, name: &str, exe: &Path, on: bool) -> Result<(), String> {
     if !on {
         return remove(keys.run, name);
     }
-    // The person asked for it here, so an older "disabled" in Task Manager no longer counts.
-    remove(keys.approved, name)?;
     let data = wide_bytes(&command(exe));
-    let (key, name) = (encode_utf16_nul(keys.run), encode_utf16_nul(name));
+    let (key, wide_name) = (encode_utf16_nul(keys.run), encode_utf16_nul(name));
     let code = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             key.as_ptr(),
-            name.as_ptr(),
+            wide_name.as_ptr(),
             REG_SZ,
             data.as_ptr().cast(),
             data.len() as u32,
         )
     };
-    if code == ERROR_SUCCESS {
-        Ok(())
-    } else {
-        Err(format!("registry error {code}"))
+    if code != ERROR_SUCCESS {
+        return Err(format!("registry error {code}"));
     }
+    // The person asked for it here, so an older "disabled" in Task Manager no longer counts.
+    remove(keys.approved, name)
 }
 
 /// The installer removes the value with the product's name on uninstall, so that is the name used.
@@ -166,6 +178,14 @@ mod tests {
                 "\"C:\\Users\\John Doe\\Launcher\\launcher.exe\""
             )),
             "quoted: the path has a space"
+        );
+        assert!(
+            is_on(
+                &keys,
+                "Launcher",
+                Path::new(r"c:\users\john doe\launcher\Launcher.exe")
+            ),
+            "the same file with other letter case"
         );
         assert!(
             !is_on(&keys, "Launcher", Path::new(r"D:\Old\launcher.exe")),

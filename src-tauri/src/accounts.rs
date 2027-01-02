@@ -1223,7 +1223,8 @@ pub fn open_account(
 
     // Read now: the person may have changed it while Claude was opening.
     let latest = store.current();
-    if outcome.should_exit && latest.settings.after_open == AfterOpen::Stay {
+    let stay = latest.settings.after_open == AfterOpen::Stay || crate::open_request::has_more(&app);
+    if outcome.should_exit && stay {
         accounts.allow_actions();
     } else if outcome.should_exit {
         // Close the launcher only after the IPC response has reached the renderer.

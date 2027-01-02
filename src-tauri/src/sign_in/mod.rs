@@ -538,14 +538,15 @@ fn notice((title, body): (&'static str, String)) -> Notice {
     Notice { title, body }
 }
 
-pub fn recover_at_startup(config: &ConfigStore, log: &TimingsLog) {
+/// Returns what the person still has to read.
+pub fn recover_at_startup(config: &ConfigStore, log: &TimingsLog) -> Option<Notice> {
     let write = |line: String| {
         eprintln!("{line}");
         log.write(line);
     };
     let Some(paths) = Paths::from_env() else {
         write("recovery: LOCALAPPDATA or USERPROFILE is not set".to_string());
-        return;
+        return None;
     };
     let programs = LivePrograms {
         known_exe: config.current().claude_app.map(|app| app.exe),
@@ -562,9 +563,7 @@ pub fn recover_at_startup(config: &ConfigStore, log: &TimingsLog) {
         },
         log: &write,
     };
-    if let Some(notice) = recover_pending(&flow, &|n| window::show_warning_box(n.title, &n.body)) {
-        window::show_warning_box_async(notice.title, notice.body);
-    }
+    recover_pending(&flow, &|n| window::show_warning_box(n.title, &n.body))
 }
 
 // ---------- While a sign-in is not finished ----------

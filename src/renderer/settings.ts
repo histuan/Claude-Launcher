@@ -35,7 +35,9 @@ export class SettingsPage {
   /** Also set from outside: the switch between the apps is on the main screen. */
   settings: Settings;
   private atLogin = false;
-  private saving = Promise.resolve();
+  private last: Promise<unknown> = Promise.resolve();
+  private waiting = 0;
+  private failed = false;
 
   constructor(
     private readonly api: LauncherApi,
@@ -62,7 +64,12 @@ export class SettingsPage {
     this.page.scrollTop = 0;
     this.page.querySelector<HTMLElement>('.back')?.focus();
     // Read each time: Task Manager changes it too.
-    void this.api.settings!.atLogin().then((on) => this.showAtLogin(on), () => undefined);
+    void this.queue(async () => {
+      const on = await this.api.settings!.atLogin().catch(() => this.atLogin);
+      this.atLogin = on;
+      const input = this.page.querySelector<HTMLInputElement>('#setting-at-login');
+      if (input && this.waiting === 1) input.checked = on; // a newer click is already waiting to be saved
+    });
   }
 
   close(): void {
@@ -70,61 +77,72 @@ export class SettingsPage {
     this.closed();
   }
 
-  /** One at a time: a slow answer must not undo a newer change. */
-  private set(change: Partial<Settings>): Promise<void> {
-    this.saving = this.saving.then(() => this.save(change));
-    return this.saving;
-  }
-
-  private async save(change: Partial<Settings>): Promise<void> {
-    const before = this.settings;
-    this.settings = { ...before, ...change };
+  /**
+   * One at a time and in order: a slow answer must not undo a newer change. False when it failed. The page shows what
+   * is really saved, and the message, only after the last one: a change still waiting would look undone.
+   */
+  private queue(task: () => Promise<void>): Promise<boolean> {
     this.error.textContent = '';
-    void applyTheme(this.api, this.settings).catch(() => undefined);
-    try {
-      const state = await this.api.settings!.set(change);
-      if (state.settings) this.settings = state.settings;
-      this.changed(state);
-    } catch {
-      this.settings = before;
-      void applyTheme(this.api, before).catch(() => undefined);
-      const focused = document.activeElement?.id;
-      this.draw();
-      // The controls are new ones: the keyboard stays where it was.
-      this.page.querySelector<HTMLElement>(focused ? `#${focused}` : '[name=theme]:checked')?.focus();
-      this.fail();
-    }
+    this.waiting += 1;
+    const done = this.last.then(async () => {
+      const saved = await task().then(() => true, () => false);
+      if (!saved) this.failed = true;
+      this.waiting -= 1;
+      if (this.waiting === 0 && this.failed) {
+        this.failed = false;
+        const focused = document.activeElement?.id;
+        this.draw();
+        // The controls are new ones: the keyboard stays where it was.
+        this.page.querySelector<HTMLElement>(focused ? `#${focused}` : '[name=theme]:checked')?.focus();
+        this.fail(text.notSaved);
+      }
+      return saved;
+    });
+    this.last = done;
+    return done;
   }
 
-  private showAtLogin(on: boolean): void {
-    this.atLogin = on;
-    const input = this.page.querySelector<HTMLInputElement>('#setting-at-login');
-    if (input) input.checked = on;
+  private set(change: Partial<Settings>): Promise<boolean> {
+    return this.queue(async () => {
+      const before = this.settings;
+      this.settings = { ...before, ...change };
+      void applyTheme(this.api, this.settings).catch(() => undefined);
+      try {
+        const state = await this.api.settings!.set(change);
+        if (state.settings) this.settings = state.settings;
+        this.changed(state);
+      } catch (error) {
+        this.settings = before;
+        void applyTheme(this.api, before).catch(() => undefined);
+        throw error;
+      }
+    });
   }
 
-  private async setAtLogin(on: boolean): Promise<void> {
-    this.error.textContent = '';
-    try {
+  private setAtLogin(on: boolean): Promise<boolean> {
+    return this.queue(async () => {
       await this.api.settings!.setAtLogin(on);
-      this.showAtLogin(on);
-    } catch {
-      this.showAtLogin(!on);
-      this.fail();
-    }
+      this.atLogin = on;
+    });
   }
 
   private async reset(): Promise<void> {
     if (!await this.confirmReset()) return;
-    await this.set({ ...DEFAULT_SETTINGS, provider: this.settings.provider });
-    if (this.atLogin) await this.setAtLogin(false);
+    const saved = await this.set({ ...DEFAULT_SETTINGS, provider: this.settings.provider });
+    if (!saved || (this.atLogin && !await this.setAtLogin(false))) return;
     this.draw();
     this.page.querySelector<HTMLElement>('#setting-reset')?.focus();
   }
 
   /** The message is at the top, so the page goes up to it. */
-  private fail(): void {
-    this.error.textContent = text.notSaved;
+  private fail(message: string): void {
+    this.error.textContent = message;
     this.page.scrollTop = 0;
+  }
+
+  private async openLogs(): Promise<void> {
+    this.error.textContent = '';
+    await this.api.settings!.openLogFolder().catch(() => this.fail(text.logsFailed));
   }
 
   private draw(): void {
@@ -157,25 +175,25 @@ export class SettingsPage {
       row({ label: text.copyEmail, hint: text.copyEmailHint, control: this.toggle(s.copyEmail, (copyEmail) => this.set({ copyEmail })) }, 'setting-copy-email'),
       h('h2', {}, text.launcher),
       row({ label: text.atLogin, control: this.toggle(this.atLogin, (on) => this.setAtLogin(on)) }, 'setting-at-login'),
-      row({ label: text.logs, hint: text.logsHint, control: this.button(text.openLogs, () => this.api.settings!.openLogFolder()) }, 'setting-logs'),
+      row({ label: text.logs, hint: text.logsHint, control: this.button(text.openLogs, () => this.openLogs()) }, 'setting-logs'),
       row({ label: text.reset, hint: text.resetHint, control: this.button(text.resetButton, () => this.reset()) }, 'setting-reset'),
     ));
   }
 
   private button(label: string, run: () => Promise<void>): HTMLElement {
     const button = h('button', { type: 'button' }, label);
-    button.addEventListener('click', () => void run().catch(() => undefined));
+    button.addEventListener('click', () => void run());
     return button;
   }
 
-  private toggle(on: boolean, set: (on: boolean) => Promise<void>): HTMLElement {
+  private toggle(on: boolean, set: (on: boolean) => Promise<unknown>): HTMLElement {
     const input = h('input', { type: 'checkbox', role: 'switch', class: 'switch' });
     input.checked = on;
     input.addEventListener('change', () => void set(input.checked));
     return input;
   }
 
-  private choice<K extends string>(value: K, options: Readonly<Record<K, string>>, set: (value: K) => Promise<void>): HTMLElement {
+  private choice<K extends string>(value: K, options: Readonly<Record<K, string>>, set: (value: K) => Promise<unknown>): HTMLElement {
     const select = h('select', {}, ...(Object.keys(options) as K[]).map((key) => h('option', { value: key }, options[key])));
     select.value = value;
     select.addEventListener('change', () => void set(select.value as K));

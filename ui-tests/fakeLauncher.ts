@@ -108,7 +108,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
 
   const nextErrors: Partial<Record<NextErrorKey, ActionError | null>> = {};
   let nextDiagnosticsResult: boolean | undefined;
-  let openRequest = config.openRequest ?? null;
+  const openRequests = config.openRequest ? [config.openRequest] : [];
   let openRequestListener: (() => void) | undefined;
 
   const calls: FakeLauncherCallLog = {
@@ -258,12 +258,12 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     },
     shortcuts: {
       takeRequest: () => {
-        const request = openRequest;
-        openRequest = null;
+        const request = openRequests.shift() ?? null;
         return Promise.resolve(request);
       },
       onRequest: (listener) => {
         openRequestListener = listener;
+        return Promise.resolve();
       },
       create: (id) => {
         calls.shortcuts.push(id);
@@ -362,7 +362,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       running = [...ids];
     },
     openRequest: (request) => {
-      openRequest = request;
+      openRequests.push(request);
       openRequestListener?.();
     },
     nextError: (key, error) => {

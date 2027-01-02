@@ -3,8 +3,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, createIsolatedEnv, FAKE_CLAUDE_FAMILY, isFakeClaudeMain,
-  killFakeProcesses, launchTauriApp, listProcessesInDir, spawnRawTauriApp, spawnSecondInstance, waitForFakeProcessesGone,
+  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, FAKE_CLAUDE_FAMILY,
+  getMainWindowInfo, isFakeClaudeMain, killFakeProcesses, launchTauriApp, listProcessesInDir, spawnRawTauriApp,
+  spawnSecondInstance, waitForFakeProcessesGone, waitForNativeDialog,
 } from './launcher.js';
 
 test.describe('Tauri app: shortcuts', () => {
@@ -30,6 +31,18 @@ test.describe('Tauri app: shortcuts', () => {
       expect(await quiet.waitForExit(20_000)).toBe(0);
       expect(claudes()).toBe(1);
 
+      // Two in a row: the second one reaches the first launcher while it has no window, and opens too.
+      killFakeProcesses(env.root);
+      await waitForFakeProcessesGone(env.root);
+      const busy = spawnRawTauriApp(env, { args: ['--open', 'work'] });
+      await expect.poll(claudes, { intervals: [50] }).toBe(1);
+      await spawnSecondInstance(env, ['--open', 'home']);
+      expect(await busy.waitForExit(20_000)).toBe(0);
+      expect(claudes()).toBe(2);
+      killFakeProcesses(env.root);
+      await waitForFakeProcessesGone(env.root);
+      expect(await spawnRawTauriApp(env, { args: ['--open', 'work'] }).waitForExit(20_000)).toBe(0);
+
       // The card does not exist: the window opens to say so.
       const app = await launchTauriApp(env, { args: ['--open', 'removed'] });
       try {
@@ -45,6 +58,27 @@ test.describe('Tauri app: shortcuts', () => {
       } finally {
         await app.close();
       }
+    } finally {
+      killFakeProcesses(env.root);
+      await waitForFakeProcessesGone(env.root);
+      assertNothingChangedOutside(outside, env);
+      env.cleanup();
+    }
+  });
+
+  test('--open waits for a startup message, and a launcher started meanwhile gets one window', async () => {
+    const outside = captureOutsideSnapshots();
+    const env = createIsolatedEnv('app-open-');
+    mkdirSync(env.dataDir, { recursive: true });
+    writeFileSync(env.configFile, '{ damaged');
+    try {
+      const app = spawnRawTauriApp(env, { args: ['--open', 'work'], allowConfigOnlyWithoutFakeClaude: true });
+      const notice = await waitForNativeDialog(app.pid);
+      await spawnSecondInstance(env);
+      expect(getMainWindowInfo(app.pid), 'nothing opens under the message').toBeNull();
+      closeNativeDialog(notice.hwnd);
+      await expect.poll(() => getMainWindowInfo(app.pid)?.visible, { timeout: 20_000 }).toBe(true);
+      await app.close();
     } finally {
       killFakeProcesses(env.root);
       await waitForFakeProcessesGone(env.root);

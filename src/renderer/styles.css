@@ -104,6 +104,7 @@ main {
 #greeting-suffix:empty { display: none; }
 .name-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .name { cursor: text; border-radius: 6px; min-width: 0; }
+.name.private { cursor: inherit; }
 .pencil {
   position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%);
   display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
@@ -215,7 +216,8 @@ main {
 
 /* A short notice (1.4.0), in the one corner with nothing under it. Always in the page, so a screen reader speaks it. */
 .toast {
-  position: fixed; bottom: 12px; left: 16px; z-index: 9; max-width: calc(100vw - 270px); margin: 0; padding: 8px 14px;
+  position: fixed; bottom: 12px; left: 16px; z-index: 9; max-width: calc(100vw - 270px); margin: 0;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 8px 14px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 13px;
   box-shadow: 0 8px 24px rgb(0 0 0 / .35); pointer-events: none;
   transition: opacity .18s, transform .18s;
@@ -439,8 +441,9 @@ dialog .text-link { color: var(--accent-text); }
   min-height: 54px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px;
 }
 .settings h2 + .setting { border-top: 0; }
-.settings .hint { margin: -6px 0 14px; }
-.setting p, .settings .hint { margin: 2px 0 0; font-size: 12px; color: var(--text-real-name); }
+.settings .hint { margin: -6px 0 16px; }
+.setting p { margin: 2px 0 0; }
+.setting p, .settings .hint { font-size: 12px; color: var(--text-real-name); }
 .setting select {
   flex: none; padding: 7px 32px 7px 12px; border: 1px solid var(--border); border-radius: 8px; appearance: none;
   background: var(--surface) no-repeat; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
@@ -486,11 +489,12 @@ dialog .text-link { color: var(--accent-text); }
 @media (max-width: 760px) {
   .settings .heading { margin-left: 0; }
   /* A long greeting with its pencil ends before the gear */
-  body:has(.gear:not([hidden])) .greeting { padding: 0 60px; }
+  body:has(nav:not([hidden])) .greeting { padding: 0 60px; }
 }
 @media (prefers-reduced-motion: reduce) { .gear, .settings .back, .setting button, .switch, .switch::before, .pictures { transition: none; } }
 @media (forced-colors: active) {
   .pictures, .avatar, .running::before { forced-color-adjust: none; }
+  .menu .colors button:focus-visible { outline: 2px solid Highlight; }
   .theme :checked + .pictures { outline-color: Highlight; }
   .theme :focus-visible + .pictures { outline-color: CanvasText; }
   .switch::before { background: CanvasText; }

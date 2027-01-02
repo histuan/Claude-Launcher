@@ -1,5 +1,5 @@
 import {
-  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type SignInStatus, type SignInTarget, type StartStep,
+  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type OpenRequest, type SignInStatus, type SignInTarget, type StartStep,
   type UpdateStatus, type ChangelogEntry, type OpenAt,
 } from '../core/api.js';
 import { CARD_COLORS, cardBadge, cardStatus, type CardColor } from '../core/card.js';
@@ -96,9 +96,17 @@ function updateGreetingForTime(now: Date = new Date()): void {
   renderGreetingText();
 }
 
+/** Only the settings page changes the settings: an answer asked for before a change would bring the old ones back. */
+function useState(next: LauncherState): void {
+  state = { ...next, settings: state.settings };
+}
+
 function renderName(): void {
-  const name = state.settings?.privacy ? strings.greetingNoName
-    : state.greetingName ?? (state.defaultName || strings.greetingNoName);
+  if (state.settings?.privacy) { // not editable: the field would show the name
+    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, strings.greetingNoName));
+    return;
+  }
+  const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
   }, name);
@@ -120,7 +128,7 @@ function editName(): void {
   const finish = async (save: boolean): Promise<void> => {
     if (done) return;
     done = true;
-    if (save) state = await api.setGreetingName(input.value);
+    if (save) useState(await api.setGreetingName(input.value));
     renderName();
     byId('name-wrap').querySelector<HTMLElement>('.name')?.focus();
   };
@@ -201,6 +209,7 @@ function fadeLook(): void {
 
 let dragged: HTMLElement | null = null;
 let dropped = false;
+let moving = false;
 
 /** Puts a card before another one; the cards that gave way slide to their new place. */
 function slideBefore(card: HTMLElement, next: Node | null): void {
@@ -215,7 +224,7 @@ function slideBefore(card: HTMLElement, next: Node | null): void {
 }
 
 async function moveCard(id: string, to: number): Promise<void> {
-  state = { ...await api.cards!.move(id, to), settings: state.settings };
+  useState(await api.cards!.move(id, to));
   renderCards();
 }
 
@@ -255,10 +264,16 @@ byId('cards').addEventListener('keydown', (e) => {
   const open = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"] .card-open');
   if (!open || !e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
   e.preventDefault();
+  if (moving || e.repeat) return;
   const id = open.parentElement!.dataset.id!;
   const to = shownAccounts().findIndex((a) => a.id === id) + (e.key === 'ArrowLeft' ? -1 : 1);
   if (to < 1 || to >= shownAccounts().length) return;
-  void moveCard(id, to).then(() => focusCard(id, '.card-open'), () => undefined);
+  moving = true;
+  void moveCard(id, to).then(() => {
+    focusCard(id, '.card-open');
+    const place = shownAccounts().findIndex((a) => a.id === id);
+    if (place >= 0) toast(strings.cardMoved(cardName(shownAccounts()[place]!), place + 1, shownAccounts().length));
+  }, () => undefined).finally(() => { moving = false; });
 });
 
 /** The cards are drawn again after a change: the keyboard stays on the same one. */
@@ -274,19 +289,24 @@ function avatar(account: Account, name: string): HTMLElement {
     : h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial(name));
 }
 
+/** The account being opened now, if any: one from a shortcut waits for it. */
+let opening: Promise<ActionResult> | null = null;
+
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
   try {
-    await showResult(await api.openAccount(account.id, at)); // on success the launcher closes by itself
+    opening = api.openAccount(account.id, at);
+    await showResult(await opening); // on success the launcher closes by itself
   } finally {
+    opening = null;
     button.disabled = false;
   }
 }
 
 /** Keys 1 to 9 open the first nine cards (1.4.0), only on the main screen and never while typing. */
 document.addEventListener('keydown', (e) => {
-  if (!state.settings || !/^[1-9]$/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  if (!state?.settings || dragged || !/^[1-9]$/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
   if (menuOwner || !byId('cards').offsetParent || document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement) return;
   byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[Number(e.key) - 1]?.click();
 });
@@ -315,7 +335,7 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   const availabilityChanged = fresh.signInAvailable !== state.signInAvailable;
   if (cardsSame && !nameChanged && !availabilityChanged) return;
   running = nextRunning;
-  state = { ...fresh, settings: state.settings }; // only this window changes them, and this read may be older
+  useState(fresh);
   if (!cardsSame) {
     closeMenu(); // its card is about to be replaced
     renderCards();
@@ -406,7 +426,7 @@ function colorRow(account: Account): HTMLElement {
     dot.addEventListener('click', () => {
       closeMenu(true);
       void api.cards!.setColor(account.id, color).then((next) => {
-        state = { ...next, settings: state.settings };
+        useState(next);
         renderCards();
         focusCard(account.id, '.card-menu');
       }).catch(() => undefined);
@@ -437,9 +457,13 @@ async function createShortcut(account: Account): Promise<void> {
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 function toast(text: string): void {
-  byId('toast').textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3_000);
+  // Empty for a moment: a screen reader does not speak the same words twice in a row.
+  byId('toast').textContent = '';
+  toastTimer = setTimeout(() => {
+    byId('toast').textContent = text;
+    toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3_000);
+  }, 50);
 }
 
 /** "Open at…": the menu turns into the screens of Claude that have a link (1.4.0). */
@@ -480,8 +504,9 @@ menu.addEventListener('keydown', (e) => {
   const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
   const index = items.indexOf(document.activeElement as HTMLElement);
   if (e.key === 'Escape') closeMenu(true);
-  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') items[(index + 1) % items.length]?.focus();
-  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') items[(index - 1 + items.length) % items.length]?.focus();
+  const sideways = document.activeElement?.closest('.colors') != null;
+  if (e.key === 'ArrowDown' || (sideways && e.key === 'ArrowRight')) items[(index + 1) % items.length]?.focus();
+  if (e.key === 'ArrowUp' || (sideways && e.key === 'ArrowLeft')) items[(index - 1 + items.length) % items.length]?.focus();
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {
@@ -551,7 +576,7 @@ function ask(opts: {
 async function rename(account: Account): Promise<void> {
   const label = await ask({ title: strings.rename.title, value: cardName(account), confirm: strings.rename.save });
   if (label === null) return;
-  state = await api.renameAccount(account.id, label);
+  useState(await api.renameAccount(account.id, label));
   renderCards();
 }
 
@@ -617,7 +642,7 @@ async function editDetails(account: Account): Promise<void> {
     email: account.email ?? '', realName: account.realName ?? '',
   });
   if (!details) return;
-  state = await api.setDetails(account.id, details.email, details.realName ?? '');
+  useState(await api.setDetails(account.id, details.email, details.realName ?? ''));
   renderCards();
 }
 
@@ -663,7 +688,7 @@ async function usePhoto(account: Account, file: File): Promise<void> {
 }
 
 async function setPhoto(account: Account, dataUrl: string | null): Promise<void> {
-  state = await api.setPhoto(account.id, dataUrl);
+  useState(await api.setPhoto(account.id, dataUrl));
   renderCards();
 }
 
@@ -1053,7 +1078,10 @@ memoriesFileInput.addEventListener('change', () => {
   memoriesFileInput.value = ''; // the same file can be chosen again
   if (file) void loadMemoryFile(file);
 });
-document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (dragged && e.dataTransfer && !byId('cards').contains(e.target as Node)) e.dataTransfer.dropEffect = 'none';
+});
 document.addEventListener('drop', (e) => e.preventDefault());
 memoriesText.addEventListener('dragenter', () => memoriesText.classList.add('drop'));
 memoriesText.addEventListener('dragleave', () => memoriesText.classList.remove('drop'));
@@ -1093,7 +1121,7 @@ async function addGoogle(): Promise<void> {
   let id: string;
   try {
     const added = await api.antigravity!.add(details.name, details.email, details.realName ?? '');
-    state = { ...added.state, settings: state.settings };
+    useState(added.state);
     id = added.id;
   } catch {
     await ask({ ...text.addFailed, confirm: strings.ok, cancel: false });
@@ -1223,7 +1251,7 @@ function showSignIn(status: SignInStatus): void {
 }
 
 async function signInFinished(status: SignInStatus): Promise<void> {
-  state = await api.getState();
+  useState(await api.getState());
   renderCards();
   renderSignInAvailability();
   if (status.phase === 'done') {
@@ -1241,7 +1269,7 @@ api.onSignIn(showSignIn);
 
 /** Shows the new cards, or the error message in the dialog. */
 async function showResult(result: ActionResult): Promise<void> {
-  state = result.state;
+  useState(result.state);
   renderCards();
   renderSignInAvailability();
   if (result.error) {
@@ -1252,16 +1280,36 @@ async function showResult(result: ActionResult): Promise<void> {
 }
 
 /** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
-async function openRequested(): Promise<void> {
-  const request = await api.shortcuts?.takeRequest();
-  // Something is being asked or done here: the launcher came to the front and that goes first.
-  if (!request || document.querySelector('dialog[open]')) return;
+async function openRequest(request: OpenRequest): Promise<void> {
   const side: Provider = state.antigravity?.some((a) => a.id === request.id) ? 'antigravity' : 'claude';
   if (appSwitch && side !== state.settings!.provider) appSwitch.set(side);
-  const index = shownAccounts().findIndex((a) => a.id === request.id);
-  const error = index < 0 ? 'gone' : request.error;
+  const account = shownAccounts().find((a) => a.id === request.id);
+  const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
+  const error = account && button ? request.error : 'gone';
   if (error) return showResult({ state, error });
-  await openAccount(shownAccounts()[index]!, byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[index]!);
+  await openAccount(account!, button!);
+}
+
+let serving = false;
+let askedAgain = false;
+/** One at a time. The launcher does not close while there is another one to take. */
+async function openRequested(): Promise<void> {
+  askedAgain = true;
+  if (serving || !api.shortcuts) return;
+  serving = true;
+  try {
+    while (askedAgain) {
+      askedAgain = false;
+      await opening?.catch(() => undefined);
+      const request = await api.shortcuts.takeRequest();
+      if (!request) continue;
+      askedAgain = true;
+      // Something is being asked or done here: the launcher came to the front and that goes first.
+      if (!document.querySelector('dialog[open]')) await openRequest(request);
+    }
+  } finally {
+    serving = false;
+  }
 }
 
 // ---------- Self-update (Phase 5.2, 0.6.2): What's new / Later / Install; nothing is ever forced ----------
@@ -1447,7 +1495,7 @@ diagnostics.addEventListener('click', async () => {
 const gear = byId<HTMLButtonElement>('settings-open');
 let appSwitch: AppSwitch | null = null;
 if (state.settings && api.settings) {
-  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear];
+  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear.parentElement!];
   const appApi = api.settings;
   const settingsPage = new SettingsPage(api, state.settings, (next) => {
     const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
@@ -1479,7 +1527,6 @@ if (state.settings && api.settings) {
       slideCards(provider === 'antigravity' ? 1 : -1);
     });
     byId('top').prepend(appSwitch.element);
-    mainView.push(appSwitch.element);
   }
   let openedFrom: HTMLElement | null = null;
   const openSettings = (): void => {
@@ -1488,7 +1535,7 @@ if (state.settings && api.settings) {
     for (const el of mainView) el.hidden = true;
     settingsPage.open();
   };
-  gear.hidden = false;
+  gear.parentElement!.hidden = false; // an empty landmark is not announced
   gear.title = strings.settings.open;
   gear.setAttribute('aria-label', strings.settings.title);
   gear.addEventListener('click', openSettings);
@@ -1513,5 +1560,5 @@ setTimeout(() => void api.cardsShown(), 0);
 setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot boundaries
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
-api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined));
-void openRequested().catch(() => undefined).then(showWhatsNew);
+void Promise.resolve(api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined))).catch(() => undefined)
+  .then(openRequested).catch(() => undefined).then(showWhatsNew);
