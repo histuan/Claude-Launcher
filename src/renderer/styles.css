@@ -57,7 +57,7 @@
   --danger: #b3362d; --danger-hover: #9c2c24; --danger-active: #86251e; --danger-text: #a82f27; --on-danger: #ffffff;
   --button: #eceade; --button-hover: #e1decf; --button-active: #d6d2c1; --menu-active: #eceade;
   --running: #3f8a4c;
-  --pill: #e6e3d7; --pill-lit: #ffffff;
+  --grey-mark: brightness(.62); --pill: #e9e6db; --pill-lit: #ffffff;
   color-scheme: light;
 }
 /* Antigravity's side (2.0.0): one dark look, whatever the theme of the other side */
@@ -389,7 +389,7 @@ dialog .text-link { color: var(--accent-text); }
 }
 .app-switch svg { width: 16px; height: 16px; flex: none; }
 .app-switch button { color: var(--text-real-name); transition: color .15s; }
-.app-switch button svg { filter: grayscale(1) brightness(1.15); opacity: .6; transition: opacity .15s; }
+.app-switch button svg { filter: grayscale(1) var(--grey-mark, brightness(1)) brightness(1.15); opacity: .6; transition: opacity .15s; }
 .app-switch button:hover { color: var(--text); }
 .app-switch button:hover svg { opacity: .95; }
 .app-switch .lit { position: absolute; inset: 0; display: flex; color: var(--text); pointer-events: none; }

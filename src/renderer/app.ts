@@ -390,7 +390,7 @@ function openMenu(account: Account, owner: HTMLElement): void {
   closeMenu();
   const item = menuItem;
   const google = inAntigravity();
-  const items: HTMLElement[] = isMain(account) || google ? []
+  const items: HTMLElement[] = isMain(account) ? [] : google ? []
     : [signInOff() ? item(strings.menu.signIn, null, { title: signInOffText() }) : item(strings.menu.signIn, () => void signIn(account))];
   if (state.settings && !google && !isSignedOut(account)) items.unshift(openAtItem(account, owner));
   items.push(

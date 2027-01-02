@@ -35,6 +35,11 @@ test('the switch shows the other accounts in their own look and remembers the si
   await expect(page.locator('.card')).toHaveCount(5);
 });
 
+test('the switch in the light theme', async ({ page }) => {
+  await mountLauncher(page, both({ theme: 'light' }));
+  await expectShot(page, 'apps-light');
+});
+
 test('the switch works with the keyboard and by dragging it', async ({ page }) => {
   await mountLauncher(page, both());
   await side(page, 'Claude').focus();

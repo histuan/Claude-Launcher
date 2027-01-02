@@ -23,6 +23,8 @@ const MAIN_SCREENS = [
   'menu-signed-out',
   'menu-sources',
   'notice',
+  'apps-claude',
+  'apps-antigravity',
 ] as const;
 
 const MENU_SCREENS = ['menu-running', 'menu-settings', 'menu-signed-out', 'menu-sources'] as const;
@@ -59,6 +61,12 @@ const KNOWN_VIOLATIONS: readonly KnownViolation[] = [
     rule: 'label-content-name-mismatch',
     target: 'button[aria-label="Open Studio projects 2026"]',
     reason: 'Card button aria-label omits the visible initial span ("S") rendered inside .card-open.',
+  },
+  {
+    screens: ['apps-antigravity'],
+    rule: 'label-content-name-mismatch',
+    target: '.card-open', // the only card there
+    reason: 'Same as above, on the other side of the switch.',
   },
   {
     screens: MENU_SCREENS,
@@ -121,6 +129,15 @@ test.describe('Accessibility audit (axe-core)', () => {
     await expectAccessible(page, 'notice');
     await page.keyboard.press('Control+,');
     await expectAccessible(page, 'settings');
+  });
+
+  test('the switch between apps, on both sides', async ({ page }) => {
+    const first = { id: 'antigravity-main', label: null, email: null, realName: null, photo: null, profileDir: null, signedIn: null };
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS, antigravity: [first] } });
+    await expectAccessible(page, 'apps-claude');
+    await page.getByRole('radio', { name: 'Antigravity' }).click();
+    await page.waitForFunction(() => !document.documentElement.classList.contains('fading'));
+    await expectAccessible(page, 'apps-antigravity');
   });
 
   test('main screen with sign-in unavailable', async ({ page }) => {

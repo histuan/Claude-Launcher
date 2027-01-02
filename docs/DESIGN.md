@@ -195,6 +195,13 @@ Reuse these before writing new CSS.
 - Button rows are right-aligned with 8px gaps; the primary is last (rightmost).
 - **Text link** (`.text-link`): no background, clay text, underline on hover.
 
+### The switch between apps (`.app-switch`, 2.0.0)
+One dark pill (`--pill`) in the top right corner, beside the gear, with no border and no gap: the lit half (`--pill-lit`)
+fills its whole side. The lit half is a second copy of the pill in full color, seen through a clip that slides, so name
+and mark change from grey to color exactly where the light passes. It can be clicked, dragged or moved with the arrows.
+Antigravity has one look (`google`: blue-black greys, one pale blue accent, the sans font in headings) whatever the theme
+is. The colors fade only on this change.
+
 ### Settings page (`.settings`)
 A second view in the same window, not a dialog: one centred column of 600px with section titles, and rows (`.setting`)
 with the name on the left and one control on the right. A change applies and is saved at once. Controls: `.switch`
