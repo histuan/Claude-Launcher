@@ -137,6 +137,7 @@ async function uninstall(): Promise<void> {
   assert.ok(!existsSync(folder), 'the program folder is gone');
   assert.equal(registry(runKey, APP), null, 'no longer opens when Windows starts');
   assert.deepEqual(shortcuts(APP), []);
+  assert.ok(!existsSync(path.join(env('LOCALAPPDATA'), 'com.histuan.multi-account-launcher')), 'no WebView2 cache left');
   assertDataKept();
 }
 
@@ -174,6 +175,8 @@ start(oldExe, ['--remote-debugging-port=9444']);
 }
 assert.ok(!existsSync(oldFolder), '1.0.x is gone');
 assert.equal(registry(oldKey, 'DisplayName'), null, '1.0.x is out of the installed apps list');
+const cacheFolder = path.join(env('LOCALAPPDATA'), cache.replace(/^updaterCacheDirName:\s*/, '').trim());
+assert.ok(!existsSync(path.join(cacheFolder, 'installer.exe')), 'the installers 1.0.x kept are gone');
 assert.deepEqual(shortcuts(OLD), []);
 assert.deepEqual(shortcuts(APP).map(path.dirname), [programsMenu], 'Start menu only, as 1.0.x');
 assertDataKept();

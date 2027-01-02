@@ -48,7 +48,7 @@ jobs:
               console.log(JSON.stringify({ version, bundle: { createUpdaterArtifacts: true }, plugins: { updater } }));
             ' "$version" "$(cat "$key.pub")" > "$RUNNER_TEMP/test-build.json"
             npx tauri build --config "$RUNNER_TEMP/test-build.json"
-            node scripts/update-feeds.ts src-tauri/target/release/bundle/nsis "feed-$version" "$version" http://127.0.0.1:8123
+            node scripts/update-feeds.ts src-tauri/target/release/bundle/nsis "feed-$version" "$version" http://127.0.0.1:8123 "$(cat "$key.pub")"
           done
       - name: The installer stays small
         shell: bash
