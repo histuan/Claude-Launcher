@@ -157,7 +157,13 @@ await sleep(5_000);
 const oldKey = `${uninstallKeys}\\2a59b0c9-6058-5ac0-a55c-0e1b53437313`;
 let failed = 0;
 for (let n = 1; n <= 10; n++) {
-  const mark = (t: string): void => { appendFileSync(log, `--- ${n} ${new Date().toISOString()} ${t}\n`); };
+  const mark = (t: string): void => {
+    appendFileSync(log, `--- ${n} ${new Date().toISOString()} ${t}\n`);
+    // Seen from outside even when the whole runner stops answering.
+    const s = spawn('curl', ['-s', '-X', 'POST', '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`, `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/statuses/${process.env.GITHUB_SHA}`,
+      '-d', JSON.stringify({ state: 'pending', context: process.env.WHO, description: `${n} ${t} ${new Date().toISOString()}` })], { stdio: 'ignore' });
+    s.unref();
+  };
   mark('start');
   feed = '';
   install(oldDir); mark('old installed');
@@ -189,5 +195,6 @@ for (let n = 1; n <= 10; n++) {
   await sleep(4_000);
 }
 console.log('failed', failed);
+await sleep(3000);
 console.log(readFileSync(log, 'utf8'));
 process.exit(0);

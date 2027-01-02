@@ -4,6 +4,7 @@ on:
     branches: [ci/update-race]
 permissions:
   contents: read
+  statuses: write
 jobs:
   build:
     strategy:
@@ -76,6 +77,9 @@ jobs:
           name: feeds-${{ matrix.hooks }}
       - run: node app-tests/race.ts feed-old feed-90.0.1 feed-90.0.1
         timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHO: ${{ matrix.hooks }}-${{ matrix.n }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
