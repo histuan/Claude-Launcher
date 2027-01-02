@@ -40,13 +40,6 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ### Fixed
 
-- Recent Claude versions stopped with **Claude's data folder was renamed or moved** while an account was being added. The
-  main profile now waits in the launcher's own folder, where Claude does not look (#91).
-- The Claude window to sign in sometimes did not open. The launcher now opens Claude once more when no window shows after
-  about 3 seconds.
-- An error message that arrived while **Remove** was asking took the place of the question, and its **OK** removed the
-  account. The message now waits for the answer.
-- If the record of an unfinished sign-in is lost, the launcher shows where the main profile is and where to put it back.
 - A card kept looking signed in after the session ended inside Claude. It now says **Not signed in** (#59).
 
 ### Changed
@@ -54,8 +47,35 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - The pictures and names of the cards line up, whatever each card has below the name.
 - The edges of text fields are easier to see, **Home** and **End** work in the menus, and the links in the corner are easier to
   click.
-- **Copy diagnostics** shows **Copied** for 1 second instead of 2.
 - **Receive memories** keeps the memory text out of the Windows clipboard history (Win+V) and of your other devices.
+
+## [1.0.6] - 2027-01-02
+
+Adding an account works again without a warning from Claude.
+
+### Highlights
+
+- Recent Claude versions stopped with **Claude's data folder was renamed or moved** while you added an account. That
+  message no longer appears.
+- If the Claude window to sign in does not show up, the launcher opens Claude once more by itself.
+- After an interrupted sign-in, the launcher tells you where your main profile is, even when its own record is lost.
+
+### Fixed
+
+- Recent Claude versions stopped with **Claude's data folder was renamed or moved** while an account was being added. The
+  main profile now waits in the launcher's own folder, where Claude does not look (#91).
+- The Claude window to sign in sometimes did not open. The launcher now opens Claude once more when no window shows after
+  about 3 seconds.
+- An error message that arrived while **Remove** was asking took the place of the question, and its **OK** removed the
+  account. The message now waits for the answer.
+- If the record of an unfinished sign-in is lost, the launcher shows where the main profile is and where to put it back.
+- With `Claude-Data` on a drive that disconnects during a sign-in, the launcher keeps its record of the main profile and
+  finishes the restore later.
+
+### Changed
+
+- **Copy diagnostics** shows **Copied** for 1 second instead of 2.
+- Electron 45, and a security fix in the library that reads the update file (`js-yaml`).
 
 ## [1.0.5] - 2026-12-21
 
