@@ -472,7 +472,7 @@ async function waitForCdpReady(
   port: number,
   child: ChildProcess,
   getStderr: () => string,
-  timeoutMs = 60_000, // the first WebView2 of a CI runner took more than 20 s once
+  timeoutMs = 40_000, // the first WebView2 of a CI runner took more than 20 s once
 ): Promise<string> {
   const endpoint = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + timeoutMs;
