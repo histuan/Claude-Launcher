@@ -92,6 +92,12 @@ impl LauncherConfig {
             .any(|a| a.profile_dir.as_deref() == Some(profile_dir) && a.last_opened.is_some())
     }
 
+    pub fn saved_signed_out(&self, profile_dir: &str) -> bool {
+        self.accounts
+            .iter()
+            .any(|a| a.profile_dir.as_deref() == Some(profile_dir) && a.signed_in == Some(false))
+    }
+
     pub fn is_antigravity(&self, id: &str) -> bool {
         self.antigravity.iter().any(|a| a.id == id)
     }

@@ -1666,6 +1666,7 @@ if (state.settings && api.settings) {
       slideCards(provider === 'antigravity' ? 1 : -1);
     });
     byId('top').prepend(appSwitch.element);
+    appSwitch.ready();
   };
   addSwitch();
   let openedFrom: HTMLElement | null = null;
@@ -1697,7 +1698,6 @@ updateGreetingForTime();
 renderName();
 renderCards();
 renderSignInAvailability();
-appSwitch?.ready();
 // Right after the cards are in the page: the startup time is logged and the cookie checks start (background).
 // Not requestAnimationFrame: the window is still hidden until ready-to-show, where frames may not run.
 setTimeout(() => void api.cardsShown(), 0);

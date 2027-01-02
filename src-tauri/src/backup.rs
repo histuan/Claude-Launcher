@@ -13,8 +13,8 @@ use tauri_plugin_opener::OpenerExt;
 use crate::accounts::{self, AccountsState};
 use crate::api::{Account, CardColor, LauncherState};
 use crate::settings::{Settings, SettingsChange};
-use crate::store::{self, ConfigStore, LauncherConfig};
 use crate::sign_in::{self, SignInManager};
+use crate::store::{self, ConfigStore, LauncherConfig};
 use crate::{log, text};
 
 const FORMAT: u32 = 1;
@@ -419,7 +419,9 @@ mod tests {
 
     #[test]
     fn a_card_written_another_way_is_recognised_and_hidden_characters_are_dropped() {
-        let first = json(r#"{"accounts":[{"label":"Work"},{"label":"Team","email":"john@company.example"}]}"#);
+        let first = json(
+            r#"{"accounts":[{"label":"Work"},{"label":"Team","email":"john@company.example"}]}"#,
+        );
         let cfg = bring(&store::default_config(), first).cfg;
         let file = json(
             r#"{"accounts":[{"label":"  Work ","email":"nope"},{"label":"T","email":" John@Company.example "},
@@ -459,7 +461,9 @@ mod tests {
         );
         assert!(cfg.settings.privacy);
         // What the file does not say stays as it was.
-        let quiet = bring(&cfg, json(r#"{"settings":{"theme":"light"}}"#)).cfg.settings;
+        let quiet = bring(&cfg, json(r#"{"settings":{"theme":"light"}}"#))
+            .cfg
+            .settings;
         assert!(quiet.privacy && quiet.theme == crate::settings::Theme::Light);
         assert!(bring(&cfg, json("{}")).cfg.settings.privacy);
         for other in [

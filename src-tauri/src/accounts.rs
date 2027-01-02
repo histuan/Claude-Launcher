@@ -60,8 +60,14 @@ struct LiveSignedInDeps {
 
 impl SignedInDeps for LiveSignedInDeps {
     fn session_cookie(&self, profile_dir: &str) -> CookieCheck {
-        // An imported account nobody signed in yet. A folder on a drive that is off is an error here, not a missing one.
-        if matches!(sign_in::exists(profile_dir), Ok(false)) {
+        // An imported account nobody signed in yet: no folder to read, so nothing to try again. One that was signed in keeps
+        // its state when the folder is gone.
+        let saved_out = self
+            .app
+            .as_ref()
+            .and_then(|app| app.try_state::<ConfigStore>())
+            .is_some_and(|store| store.current().saved_signed_out(profile_dir));
+        if saved_out && matches!(sign_in::exists(profile_dir), Ok(false)) {
             return CookieCheck::Missing;
         }
         read_session_cookie(Path::new(profile_dir), None, now_unix_ms(), SESSION_COOKIE)

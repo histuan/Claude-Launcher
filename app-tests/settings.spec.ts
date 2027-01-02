@@ -70,7 +70,7 @@ test.describe('Tauri app: settings', () => {
       await app.page.locator('#setting-import').click();
       await (await chooser).setFiles({
         name: 'accounts.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
-          launcherBackup: 1, settings: { theme: 'graphite', afterOpen: 'stay' },
+          launcherBackup: 1, settings: { theme: 'graphite', afterOpen: 'stay', privacy: false },
           accounts: [{ main: true }, { label: 'Renamed', email: 'JohnDoe@email.com' }, { label: 'Lab', email: 'lab@email.com', photo }],
         })),
       });
