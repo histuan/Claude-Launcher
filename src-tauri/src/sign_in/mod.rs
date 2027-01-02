@@ -825,14 +825,19 @@ fn recover_at_startup_with<FAsk, FReopen, FResume, FNotify>(
     }
 }
 
-pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &TimingsLog) {
+/// Returns what the person still has to read.
+pub fn recover_at_startup(
+    manager: &SignInManager,
+    config: &ConfigStore,
+    log: &TimingsLog,
+) -> Option<Notice> {
     let write = |line: String| {
         eprintln!("{line}");
         log.write(line);
     };
     let Some(paths) = Paths::from_env() else {
         write("recovery: LOCALAPPDATA or USERPROFILE is not set".to_string());
-        return;
+        return None;
     };
     let known_exe = config.current().claude_app.map(|app| app.exe);
     if let Some(exe) = known_exe.as_deref() {
@@ -852,6 +857,7 @@ pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &T
         },
         log: &write,
     };
+    let mut unread = None;
     recover_at_startup_with(
         &flow,
         sign_in_enabled(),
@@ -869,7 +875,7 @@ pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &T
                 }
             });
             if let Some(exe) = exe {
-                if let Err(err) = claude::launch_claude(&exe, None) {
+                if let Err(err) = claude::launch_claude(&exe, None, None) {
                     write(format!(
                         "recovery: could not reopen Main Claude after restore: {err}"
                     ));
@@ -877,8 +883,9 @@ pub fn recover_at_startup(manager: &SignInManager, config: &ConfigStore, log: &T
             }
         },
         |marker| manager.resume_continued(marker),
-        |notice| window::show_warning_box_async(notice.title, notice.body),
+        |notice| unread = Some(notice),
     );
+    unread
 }
 
 // ---------- While a sign-in is not finished ----------
@@ -1044,7 +1051,7 @@ impl FlowSystem for LiveFlowSystem {
 
     fn launch_default(&self) -> Result<(), String> {
         let exe = self.resolve_exe_for_launch()?;
-        claude::launch_claude(&exe, None).map_err(|e| e.to_string())
+        claude::launch_claude(&exe, None, None).map_err(|e| e.to_string())
     }
 
     fn focus_default(

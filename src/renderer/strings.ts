@@ -1,6 +1,6 @@
 // Every user-facing text lives here, so other languages can be added later.
-import type { ActionError, StartStep } from '../core/api.js';
-import type { CardBadge, CardStatus } from '../core/card.js';
+import type { ActionError, OpenAt, StartStep } from '../core/api.js';
+import type { CardBadge, CardColor, CardStatus } from '../core/card.js';
 import type { DetailsError } from '../core/details.js';
 import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
@@ -71,6 +71,10 @@ export const strings = {
   /** Tooltip of the version label. */
   logs: (file: string) => `Logs: ${file}`,
   openAccount: (name: string) => `Open ${name}`,
+  /** Tooltip of the first nine cards. */
+  openKey: (key: number) => `Press ${key} to open`,
+  /** Tooltip of the cards that can change places. */
+  moveCard: 'Drag, or Alt + arrows, to move',
   accountOptions: (name: string) => `Options for ${name}`,
   menu: {
     rename: 'Rename',
@@ -81,6 +85,14 @@ export const strings = {
     remove: 'Remove',
     /** Every extra account (1.0.1): a click on the card always opens it. */
     signIn: 'Sign in again',
+    /** 1.4.0: opens the account on one of these screens of Claude. */
+    openAt: 'Open at…',
+    createShortcut: 'Create desktop shortcut',
+    /** 1.4.0: the dots that give a card its color. */
+    color: 'Card color',
+    colors: { clay: 'Clay', blue: 'Blue', green: 'Green', yellow: 'Yellow', purple: 'Purple', teal: 'Teal' } satisfies Record<CardColor | 'clay', string>,
+    openAtTitle: 'Open at',
+    openAtPlaces: { chat: 'New chat', code: 'New Code session', cowork: 'New Cowork task', usage: 'Usage' } satisfies Record<OpenAt, string>,
     close: 'Close this account',
     /** Tooltip of the greyed "Close this account". */
     closeOff: 'This account is not running',
@@ -205,7 +217,15 @@ export const strings = {
         + (record ? `\n\nThen delete this file:\n${record}` : ''),
     },
   },
+  /** Short notices at the bottom of the window. */
+  shortcutCreated: (name: string) => `On your desktop: “${name}”`,
+  cardMoved: (name: string, place: number, cards: number) => `${place} of ${cards}: “${name}”`,
+  shortcutFailed: 'The shortcut could not be created',
   errors: {
+    gone: {
+      title: 'This card no longer exists',
+      body: 'The shortcut points to a card that was removed. You can delete the shortcut.',
+    },
     notInstalled: {
       title: 'Claude is not installed',
       body: 'Install the Claude desktop app, then try again.',

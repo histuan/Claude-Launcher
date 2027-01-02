@@ -216,7 +216,7 @@ test('guard 1: a card click opens the account in every state (signed in, Not sig
   const clicks = appSource.split('\n').filter((l) => l.includes("open.addEventListener('click'")).map((l) => l.trim());
   assert.deepEqual(clicks, ["open.addEventListener('click', () => void openAccount(account, open));"], 'no condition on the state');
   assert.equal((appSource.match(/signIn\(account\)/g) ?? []).length, 1, 'Sign in again only from the ⋯ menu');
-  assert.match(appSource, /const items = isMain\(account\) \? \[\]/, 'every extra account has Sign in again');
+  assert.match(appSource, /const items: HTMLElement\[\] = isMain\(account\) \? \[\]/, 'every extra account has Sign in again');
 });
 
 test('--simulate-claude-change: Add account, Sign in again, Remove and photos are refused in main and greyed with a reason', () => {

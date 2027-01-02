@@ -585,6 +585,10 @@ fn main() {
         std::process::exit(1);
     }
 
+    if let Some(link) = args.iter().skip(1).find(|a| a.starts_with("claude://")) {
+        append_log(&profile_dir, &format!("link {link}"));
+    }
+
     #[cfg(target_os = "windows")]
     win_impl::run_main_instance(&profile_dir, behavior);
 }

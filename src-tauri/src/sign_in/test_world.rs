@@ -195,6 +195,7 @@ impl World {
                     photo: None,
                     profile_dir: Some(dir),
                     signed_in: Some(false),
+                    color: None,
                 });
                 next
             })

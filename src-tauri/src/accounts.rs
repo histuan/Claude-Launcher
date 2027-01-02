@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::api::{Account, ActionError, ActionResult, LauncherState};
+use crate::api::{Account, ActionError, ActionResult, CardColor, LauncherState};
 use crate::claude::cookies::{
     claude_version, now_unix_ms, profile_account_keys, profile_ever_signed_in, read_cookie_columns,
     read_session_cookie, remove_leftover_copies, CookieCheck, SESSION_COOKIE,
@@ -23,6 +24,7 @@ use crate::claude::{self, ClaudeLookup, ClaudeProcess, ProcessQueryError};
 use crate::log::{self, TimingsLog};
 use crate::self_check::{self, SelfCheckDeps};
 use crate::settings::{AfterOpen, SettingsChange};
+use crate::shortcuts;
 use crate::sign_in::{self, Action};
 use crate::signed_in::{CardChecks, SignedInDeps, SignedInTracker};
 use crate::store::{self, ClaudeCheck, ConfigStore, LauncherConfig};
@@ -326,7 +328,7 @@ impl AccountsState {
     }
 
     /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
-    fn allow_actions(&self) {
+    pub fn allow_actions(&self) {
         self.action_busy.store(ACTION_IDLE, Ordering::SeqCst);
     }
 
@@ -517,6 +519,7 @@ pub fn build_state(
         .unwrap_or_else(|| accounts.current_or_lookup_windows_name(store));
     let running = accounts.last_running();
     let checks = accounts.card_checks(&cfg.accounts, &running);
+    shortcuts::refresh_jump_list(app, &cfg.accounts);
     LauncherState {
         default_name,
         greeting_name: cfg.greeting_name.clone(),
@@ -949,6 +952,34 @@ pub fn rename_account(
 }
 
 #[tauri::command(async)]
+pub fn set_card_color(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+    color: Option<CardColor>,
+) -> Result<LauncherState, String> {
+    let cfg = store
+        .update(|c| store::set_color(c, &id, color))
+        .map_err(|e| e.to_string())?;
+    Ok(build_state(&app, &store, &accounts, &cfg))
+}
+
+#[tauri::command(async)]
+pub fn move_card(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+    to: usize,
+) -> Result<LauncherState, String> {
+    let cfg = store
+        .update(|c| store::move_account(c, &id, to))
+        .map_err(|e| e.to_string())?;
+    Ok(build_state(&app, &store, &accounts, &cfg))
+}
+
+#[tauri::command(async)]
 pub fn set_details(
     app: AppHandle,
     store: State<'_, ConfigStore>,
@@ -961,6 +992,27 @@ pub fn set_details(
         .update(|c| store::set_details(c, &id, &email, &real_name))
         .map_err(|e| e.to_string())?;
     Ok(build_state(&app, &store, &accounts, &cfg))
+}
+
+/// Where in Claude to open an account. The page sends the name, never an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenAt {
+    Chat,
+    Code,
+    Cowork,
+    Usage,
+}
+
+impl OpenAt {
+    fn link(self) -> &'static str {
+        match self {
+            Self::Chat => "claude://claude.ai/new",
+            Self::Code => "claude://code/new",
+            Self::Cowork => "claude://cowork/new",
+            Self::Usage => "claude://claude.ai/settings/usage",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1083,41 +1135,61 @@ pub fn running_accounts(
     ids
 }
 
-#[tauri::command(async)]
-pub fn open_account(
-    app: AppHandle,
-    store: State<'_, ConfigStore>,
-    accounts: State<'_, AccountsState>,
-    log: State<'_, TimingsLog>,
-    id: String,
-) -> ActionResult {
-    let cfg = store.current();
-    let outcome = execute_open_account(
-        &accounts,
-        &cfg,
-        &id,
-        || find_claude_logged(&store, &log),
+fn run_open_account(app: &AppHandle, id: &str, at: Option<OpenAt>) -> OpenOutcome {
+    let store = app.state::<ConfigStore>();
+    execute_open_account(
+        &app.state::<AccountsState>(),
+        &store.current(),
+        id,
+        || find_claude_logged(&store, &app.state::<TimingsLog>()),
         |dir| {
             let user_profile = std::env::var("USERPROFILE").map_err(|_| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set")
             })?;
             claude::create_profile_dir(dir, &user_profile)
         },
-        claude::launch_and_wait_for_window,
+        |exe, dir| claude::launch_and_wait_for_window(exe, dir, at.map(OpenAt::link)),
         claude::bring_to_front,
-    );
+    )
+}
+
+/// Opens the account's Claude and leaves the launcher open, so the next one must work too.
+pub fn open_and_stay(app: &AppHandle, id: &str) -> Option<ActionError> {
+    let cfg = app.state::<ConfigStore>().current();
+    if !cfg.accounts.iter().any(|a| a.id == id) {
+        return Some(ActionError::Gone);
+    }
+    let outcome = run_open_account(app, id, None);
+    if outcome.should_exit {
+        app.state::<AccountsState>().allow_actions();
+    }
+    outcome.error
+}
+
+#[tauri::command(async)]
+pub fn open_account(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+    at: Option<OpenAt>,
+) -> ActionResult {
+    let outcome = run_open_account(&app, &id, at);
 
     // Read now: the person may have changed it while Claude was opening.
     let latest = store.current();
-    if outcome.should_exit && latest.settings.after_open == AfterOpen::Stay {
-        accounts.allow_actions();
-    } else if outcome.should_exit {
-        // Close the launcher only after the IPC response has reached the renderer.
-        let app_to_exit = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            app_to_exit.exit(0);
-        });
+    // Nothing opened: nothing closes, and `may_close` would already count on it.
+    if outcome.should_exit {
+        if latest.settings.after_open == AfterOpen::Stay || !crate::open_request::may_close(&app) {
+            accounts.allow_actions();
+        } else {
+            // Close the launcher only after the IPC response has reached the renderer.
+            let app_to_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                app_to_exit.exit(0);
+            });
+        }
     }
 
     ActionResult {

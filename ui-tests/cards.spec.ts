@@ -1,0 +1,78 @@
+import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../src/core/settings.js';
+import { activeElementSummary, expectShot, mock, mountLauncher, openCardMenu } from './app.js';
+
+const withSettings = { state: { settings: DEFAULT_SETTINGS } };
+const names = (page: Page) => page.locator('.card .label').allTextContents();
+
+test.describe('Card color and order', () => {
+  test('a color from the menu paints the initial, and rings a photo', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    for (const [index, color] of [[1, 'Blue'], [2, 'Green'], [3, 'Yellow']] as const) {
+      await openCardMenu(page, index);
+      await page.getByRole('menuitemradio', { name: color }).click();
+      await expect(page.locator('.card').nth(index)).toHaveAttribute('data-color', color.toLowerCase());
+      expect(await activeElementSummary(page)).toContain('card-menu');
+    }
+    await page.locator('.card-menu').nth(3).blur();
+    await expectShot(page, 'cards-colors');
+    await openCardMenu(page, 1);
+    await expect(page.getByRole('menuitemradio', { name: 'Blue' })).toHaveAttribute('aria-checked', 'true');
+    await expectShot(page, 'cards-color-menu');
+    // From Remove, up goes through the dots, which the arrows also cross sideways.
+    await page.getByRole('menuitem', { name: 'Remove' }).focus();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowLeft');
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Purple');
+    await page.getByRole('menuitemradio', { name: 'Clay' }).click();
+    await expect(page.locator('.card').nth(1)).not.toHaveAttribute('data-color');
+  });
+
+  test('a card can be dragged to another place, never before Main', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    const before = await names(page);
+    const cards = page.locator('.card');
+    await cards.nth(3).dragTo(cards.nth(1), { targetPosition: { x: 20, y: 100 } });
+    expect(await names(page)).toEqual([before[0], before[3], before[1], before[2], ...before.slice(4)]);
+    await expect.poll(async () => (await mock.getCalls(page)).move).toEqual([['client', 1]]);
+
+    await cards.nth(2).dragTo(cards.nth(0), { targetPosition: { x: 20, y: 100 } });
+    expect((await names(page))[0]).toBe(before[0]);
+    await expect(cards.nth(0)).not.toHaveAttribute('draggable', 'true');
+    expect((await mock.getCalls(page)).openAccount, 'dragging does not open').toEqual([]);
+  });
+
+  test('a card dropped outside the cards goes back', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    const before = await names(page);
+    const [from, over] = [(await page.locator('.card').nth(3).boundingBox())!, (await page.locator('.card').nth(1).boundingBox())!];
+    await page.mouse.move(from.x + 40, from.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(over.x + 20, over.y + 100, { steps: 8 });
+    await expect.poll(() => names(page)).not.toEqual(before);
+    await page.mouse.move(over.x, 560, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => names(page)).toEqual(before);
+    expect((await mock.getCalls(page)).move).toEqual([]);
+  });
+
+  test('Alt + arrows move the card with the focus and keep it', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    const before = await names(page);
+    await page.locator('.card-open').nth(1).focus();
+    await page.keyboard.press('Alt+ArrowLeft'); // Main stays first
+    expect(await names(page)).toEqual(before);
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect.poll(() => names(page)).toEqual([before[0], before[2], before[1], ...before.slice(3)]);
+    expect(await activeElementSummary(page)).toBe('card-open | Open Work');
+    await expect(page.getByRole('status')).toHaveText(`3 of ${before.length}: “Work”`);
+  });
+
+  test('a shell without settings has neither', async ({ page }) => {
+    await mountLauncher(page);
+    await expect(page.locator('.card[draggable="true"]')).toHaveCount(0);
+    await openCardMenu(page, 1);
+    await expect(page.locator('#menu .colors')).toHaveCount(0);
+  });
+});

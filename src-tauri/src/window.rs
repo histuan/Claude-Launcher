@@ -2,7 +2,7 @@
 // native Windows startup/corrupt notices, and fixed external GitHub links.
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -25,7 +25,8 @@ pub struct WindowState {
     started: Instant,
     config_ms: OnceLock<u128>,
     window_ms: OnceLock<u128>,
-    shown: AtomicBool,
+    /// The number of the newest window, and whether it was shown.
+    window: Mutex<(u32, bool)>,
     cards_shown_done: AtomicBool,
 }
 
@@ -35,7 +36,7 @@ impl WindowState {
             started,
             config_ms: OnceLock::new(),
             window_ms: OnceLock::new(),
-            shown: AtomicBool::new(false),
+            window: Mutex::new((0, false)),
             cards_shown_done: AtomicBool::new(false),
         }
     }
@@ -46,6 +47,23 @@ impl WindowState {
 
     pub fn record_window_created(&self) {
         let _ = self.window_ms.set(self.started.elapsed().as_millis());
+    }
+
+    /// Before a window is built, because its page can be ready before the build returns. Also when the person closed the
+    /// window and something still needs one: it starts hidden like the first.
+    fn next_window(&self) -> u32 {
+        let mut window = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        *window = (window.0 + 1, false);
+        window.0
+    }
+
+    /// True for the first one to show the newest window. `only`: nothing to do when that is another one by now.
+    fn first_show(&self, only: Option<u32>) -> bool {
+        let mut window = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        if only.is_some_and(|number| number != window.0) {
+            return false;
+        }
+        !std::mem::replace(&mut window.1, true)
     }
 
     pub fn config_ms(&self) -> u128 {
@@ -387,14 +405,23 @@ fn maybe_show_corrupt_notice(app: &AppHandle) {
     show_corrupt_notice_async(backup);
 }
 
+/// The same one, waited for: with no window the launcher quits right after.
+pub fn show_corrupt_notice_now(app: &AppHandle) {
+    if let Some(backup) = app.state::<ConfigStore>().take_corrupt_backup() {
+        show_warning_box(
+            text::CORRUPT_CONFIG_TITLE,
+            &text::corrupt_config_body(&backup),
+        );
+    }
+}
+
 fn show_corrupt_notice_async(backup: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("corrupt-config-notice".to_string())
         .spawn(move || {
-            show_native_box(
+            show_warning_box(
                 text::CORRUPT_CONFIG_TITLE,
                 &text::corrupt_config_body(&backup),
-                NoticeKind::Warning,
             );
         });
 }
@@ -412,9 +439,8 @@ pub fn show_self_check_notice_async() {
         });
 }
 
-fn show_window_once(app: &AppHandle, window: &WebviewWindow) -> bool {
-    let state = app.state::<WindowState>();
-    let first_show = !state.shown.swap(true, Ordering::SeqCst);
+fn show_window_once(app: &AppHandle, window: &WebviewWindow, only: Option<u32>) -> bool {
+    let first_show = app.state::<WindowState>().first_show(only);
     if first_show {
         let _ = window.show();
         let _ = window.set_focus();
@@ -425,7 +451,7 @@ fn show_window_once(app: &AppHandle, window: &WebviewWindow) -> bool {
 
 /// Builds the main window from tauri.conf.json with navigation/popup restrictions, DWM dark titlebar,
 /// and a 5-second fallback that guarantees the window becomes visible even if JavaScript never runs.
-pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
+pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let win_cfg = app
         .config()
         .app
@@ -435,7 +461,8 @@ pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> 
         .ok_or_else(|| tauri::Error::WindowNotFound)?
         .clone();
 
-    let win = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
+    let number = app.state::<WindowState>().next_window();
+    let win = WebviewWindowBuilder::from_config(app, &win_cfg)?
         .on_navigation(is_allowed_navigation)
         .on_new_window(|_url, _features| NewWindowResponse::Deny)
         .build()?;
@@ -443,12 +470,12 @@ pub fn create_main_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> 
     dwm::style_titlebar(&win, true, (0x26, 0x26, 0x24), (0xF5, 0xF4, 0xEE));
     app.state::<WindowState>().record_window_created();
 
-    let handle = app.handle().clone();
+    let handle = app.clone();
     let _ = std::thread::Builder::new()
         .name("window-show-fallback".to_string())
         .spawn(move || {
             std::thread::sleep(FALLBACK_SHOW_DELAY);
-            show_fallback_if_still_hidden(&handle);
+            show_fallback_if_still_hidden(&handle, number);
         });
 
     Ok(win)
@@ -488,11 +515,11 @@ pub fn set_title_bar(window: WebviewWindow, colours: TitleBarColours) -> Result<
         .map_err(|e| e.to_string())
 }
 
-fn show_fallback_if_still_hidden(app: &AppHandle) {
+fn show_fallback_if_still_hidden(app: &AppHandle, number: u32) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
-    if show_window_once(app, &win) {
+    if show_window_once(app, &win, Some(number)) {
         if let Some(log) = app.try_state::<TimingsLog>() {
             log.write("window: shown by 5 s fallback (cards_shown did not arrive)");
         }
@@ -506,7 +533,7 @@ pub fn reveal_existing_window(app: &AppHandle) {
         return;
     };
     if let Some(state) = app.try_state::<WindowState>() {
-        state.shown.store(true, Ordering::SeqCst);
+        state.first_show(None);
     }
     if win.is_minimized().unwrap_or(false) {
         let _ = win.unminimize();
@@ -544,8 +571,8 @@ pub fn cards_shown(
     sign_in: State<'_, SignInManager>,
     log: State<'_, TimingsLog>,
 ) {
+    let _ = show_window_once(&app, &window, None);
     if !state.cards_shown_done.swap(true, Ordering::SeqCst) {
-        let _ = show_window_once(&app, &window);
         let cards_ms = state.started.elapsed().as_millis();
         let config_ms = state.config_ms();
         let window_ms = state.window_ms();
@@ -587,6 +614,24 @@ pub fn open_version_notes(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_made_after_the_first_was_closed_is_shown_too() {
+        let state = WindowState::new(Instant::now());
+        let first = state.next_window();
+        assert!(state.first_show(None));
+        assert!(
+            !state.first_show(Some(first)),
+            "the 5 s fallback has nothing to do"
+        );
+        let second = state.next_window();
+        assert!(
+            !state.first_show(Some(first)),
+            "the fallback of the first window leaves the second alone"
+        );
+        assert!(state.first_show(Some(second)));
+        assert!(!state.first_show(None));
+    }
 
     #[test]
     fn release_page_url_validates_semver_versions() {

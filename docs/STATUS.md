@@ -219,6 +219,29 @@ Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\clau
    and photos stay.
 7. With **Copy the e-mail when signing in** on, **Sign in again** on an account with an e-mail puts it on the clipboard.
 
+### Quick actions and number keys (#37, Tauri version only)
+
+1. Card menu > **Open at…** > **New chat**, **New Code session**, **New Cowork task** and **Usage**, once with the account
+   closed and once with it already open: that account's Claude comes up on the chosen screen, and no other account moves.
+2. Press **2** on the main screen: the second account opens. Nothing opens while typing a name, in a menu, in a dialog or
+   in Settings.
+
+### Shortcuts (#37, Tauri version only)
+
+1. Card menu > **Create desktop shortcut** on an account with a photo and on one without: the icon is the photo, or the
+   launcher's. Doing it again adds "(2)" instead of replacing the file.
+2. Close the launcher and open the shortcut: only Claude appears. Open it again with the launcher open: it opens there.
+3. Remove the card and open its shortcut: the launcher says the card no longer exists.
+4. In an installed version (not a debug build), right-click the launcher in the taskbar: the accounts are listed, with
+   the current names and order.
+
+### Card color and order (#37, Tauri version only)
+
+1. Card menu > pick a dot: the initial takes that color; a card with a photo gets a ring. The first dot goes back.
+2. Drag a card between two others: they slide out of the way. Drop it outside the cards, or press Esc: it goes back.
+3. With the focus on a card, press Alt + ← or →. **Main** always stays first.
+4. Close the launcher and open it again: color and order are the same.
+
 ### Automated UI screens and accessibility (step 2 of #83)
 
 These tests open `out/web/` in headless Microsoft Edge with a typed fake `window.launcher`, fixed clock, fixed greeting

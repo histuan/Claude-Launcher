@@ -1,5 +1,6 @@
 // Shape of the API the preload exposes as window.launcher (types, plus the list of start steps).
 import type { ChangelogEntry, ChangelogGroup } from './changelog.js';
+import type { CardColor } from './card.js';
 import type { Account } from './config.js';
 import type { Settings } from './settings.js';
 import type { MarkerAccount } from './signIn.js';
@@ -77,8 +78,15 @@ export type ActionError =
   | 'noProfile' | 'pending' | 'defaultRunning' | 'reopened' | 'profileInUse' | 'disk'
   // Receive memories from… (Phase 5.1): the source is no longer signed in
   | 'notSignedIn'
+  // 1.4.0: a shortcut to a card that was removed
+  | 'gone'
   // 1.0.1: --simulate-claude-change keeps the config read-only, so nothing that changes folders or photos runs
   | 'simulated';
+
+/** Where in Claude an account opens. */
+export type OpenAt = 'chat' | 'code' | 'cowork' | 'usage';
+
+export interface OpenRequest { id: string; error: ActionError | null }
 
 export interface ActionResult {
   state: LauncherState;
@@ -96,8 +104,11 @@ export interface LauncherApi {
   setDetails(id: string, email: string, realName: string): Promise<LauncherState>;
   /** "Change photo": a square PNG data URL (cropped by the window); null = back to the initial. */
   setPhoto(id: string, dataUrl: string | null): Promise<LauncherState>;
-  /** Closes the launcher once the account's Claude window is visible; error noWindow keeps it open. */
-  openAccount(id: string): Promise<ActionResult>;
+  /**
+   * Closes the launcher once the account's Claude window is visible; error noWindow keeps it open.
+   * `at` (1.4.0) works only in a shell with settings.
+   */
+  openAccount(id: string, at?: OpenAt): Promise<ActionResult>;
   /** Ends only this account's Claude processes ("Close this account"). */
   closeAccount(id: string): Promise<ActionResult>;
   /** Closes the main Claude, stashes its profile and opens a blank Claude to sign in (WINDOWS.md §4). */
@@ -146,6 +157,22 @@ export interface LauncherApi {
     copyEmail(accountId: string): Promise<boolean>;
     /** Opens the folder with the launcher's log file. */
     openLogFolder(): Promise<void>;
+  };
+  /** 1.4.0. Absent in a shell without settings. */
+  shortcuts?: {
+    /** An account that a shortcut asked for: to open here, or that did not open (`error`). null = none. */
+    takeRequest(): Promise<OpenRequest | null>;
+    /** Ready when the promise is: a request from before it has to be taken by hand. */
+    onRequest(listener: () => void): Promise<void>;
+    /** Puts a shortcut to this account on the desktop. Rejects when Windows refuses it. */
+    create(accountId: string): Promise<void>;
+  };
+  /** 1.4.0. Absent in a shell without settings. */
+  cards?: {
+    /** null = back to the launcher's own color. */
+    setColor(id: string, color: CardColor | null): Promise<LauncherState>;
+    /** Puts an extra account at this place in the list. Main is always the first one (0). */
+    move(id: string, to: number): Promise<LauncherState>;
   };
   /** The first cards are on screen: logs the startup time and starts the cookie checks (background). */
   cardsShown(): Promise<void>;

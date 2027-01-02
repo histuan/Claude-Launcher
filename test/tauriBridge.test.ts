@@ -98,7 +98,13 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
   await api.settings!.setAtLogin(true);
   await api.settings!.copyEmail('work');
   await api.settings!.openLogFolder();
+  await api.shortcuts!.takeRequest();
+  await api.shortcuts!.create('work');
+  await api.cards!.setColor('work', 'blue');
+  await api.cards!.setColor('work', null);
+  await api.cards!.move('work', 2);
   await api.openAccount('main');
+  await api.openAccount('work', 'usage');
   await api.closeAccount('work');
   await api.startSignIn({ label: 'Work', email: 'johndoe@email.com', realName: 'John Doe' });
   await api.startSignIn({ accountId: 'work' });
@@ -144,7 +150,13 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     { cmd: 'set_at_login', args: { on: true } },
     { cmd: 'copy_email', args: { id: 'work' } },
     { cmd: 'open_log_folder', args: undefined },
-    { cmd: 'open_account', args: { id: 'main' } },
+    { cmd: 'take_open_request', args: undefined },
+    { cmd: 'create_shortcut', args: { id: 'work' } },
+    { cmd: 'set_card_color', args: { id: 'work', color: 'blue' } },
+    { cmd: 'set_card_color', args: { id: 'work', color: null } },
+    { cmd: 'move_card', args: { id: 'work', to: 2 } },
+    { cmd: 'open_account', args: { id: 'main', at: null } },
+    { cmd: 'open_account', args: { id: 'work', at: 'usage' } },
     { cmd: 'close_account', args: { id: 'work' } },
     { cmd: 'start_sign_in', args: { target: { label: 'Work', email: 'johndoe@email.com', realName: 'John Doe' } } },
     { cmd: 'start_sign_in', args: { target: { accountId: 'work' } } },
