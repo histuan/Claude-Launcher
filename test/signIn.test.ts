@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  accountKeyNames, claudeVersion, containsSessionKey, defaultSlot, newAccountKey, parseMarker, type Marker,
+  accountKeyNames, claudeVersion, containsSessionKey, defaultSlot, newAccountKey, parseMarker, stashIn, type Marker,
 } from '../src/core/signIn.js';
 
 const marker: Marker = {
@@ -11,15 +11,21 @@ const marker: Marker = {
   startedAt: 1,
 };
 
-test('marker: round trip; stash must be the slot + suffix and the slot the Claude folder', () => {
-  assert.deepEqual(parseMarker(JSON.parse(JSON.stringify(marker))), marker);
-  assert.equal(parseMarker({ ...marker, stash: 'C:\\elsewhere' }), null);
-  assert.equal(parseMarker({ ...marker, slot: 'C:\\Users\\x', stash: 'C:\\Users\\x.launcher-stash' }), null);
+const STASH_DIR = 'C:\\L\\ClaudeLauncher\\main-profile';
+
+test('marker: round trip; the stash in the launcher\'s folder or the 1.0.5 place, the slot the Claude folder', () => {
+  const moved = { ...marker, stash: `${STASH_DIR}\\Claude` };
+  assert.deepEqual(parseMarker(moved, STASH_DIR), moved);
+  assert.equal(parseMarker({ ...moved, stash: `${STASH_DIR}\\Other` }, STASH_DIR), null);
+  assert.equal(stashIn('/l/main-profile', '/l/Claude-Data/claude_x'), '/l/main-profile/claude_x');
+  assert.deepEqual(parseMarker(JSON.parse(JSON.stringify(marker)), STASH_DIR), marker);
+  assert.equal(parseMarker({ ...marker, stash: 'C:\\elsewhere' }, STASH_DIR), null);
+  assert.equal(parseMarker({ ...marker, slot: 'C:\\Users\\x', stash: 'C:\\Users\\x.launcher-stash' }, STASH_DIR), null);
   const real = 'C:\\L\\Claude-Data\\claude_pzs8sxrjxfjjc';
-  assert.equal(parseMarker({ ...marker, slot: real, stash: real + '.launcher-stash' })?.slot, real);
-  assert.equal(parseMarker({ ...marker, state: 'weird' }), null);
-  assert.equal(parseMarker({ ...marker, account: null }), null);
-  assert.equal(parseMarker('nope'), null);
+  assert.equal(parseMarker({ ...marker, slot: real, stash: real + '.launcher-stash' }, STASH_DIR)?.slot, real);
+  assert.equal(parseMarker({ ...marker, state: 'weird' }, STASH_DIR), null);
+  assert.equal(parseMarker({ ...marker, account: null }, STASH_DIR), null);
+  assert.equal(parseMarker('nope', STASH_DIR), null);
 });
 
 test('sessionKey cookie present in the cookie database files', () => {

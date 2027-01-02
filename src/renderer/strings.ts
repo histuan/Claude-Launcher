@@ -118,8 +118,7 @@ export const strings = {
     waiting: {
       title: 'Use the new Claude window to sign in',
       body: 'A blank Claude window opened. Sign in there with the account for this card (email or Google). '
-        + 'The launcher notices it by itself.\n\nIf Claude says its data folder was renamed or moved, press OK and don\'t '
-        + 'rename anything. Your main account was set aside and comes back at the end.',
+        + 'The launcher notices it by itself.',
     },
     /** Shown at once after the click, until the sign-in window is up. */
     starting: {
@@ -161,6 +160,14 @@ export const strings = {
       + 'not lost. Restore it now, or continue the sign-in.',
     restore: 'Restore main profile',
     continue: 'Continue sign-in',
+    noRecord: {
+      title: 'Your main Claude profile was set aside',
+      body: (folder: string, place: string | null, record: string | null) => 'A sign-in did not finish, and the launcher '
+        + 'has no usable record of it. Nothing was changed, and your main Claude profile is safe.\n\nTo restore it, close '
+        + `Claude first. ${place ? `Move this folder:\n${folder}\nto:\n${place}\n\nIf there is already a folder in that `
+          + 'place, rename that one instead of deleting it.' : `Move this folder back to where it was:\n${folder}`}`
+        + (record ? `\n\nThen delete this file:\n${record}` : ''),
+    },
   },
   errors: {
     notInstalled: {

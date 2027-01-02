@@ -93,9 +93,11 @@ per profile is not possible on current Windows. Source: README of `Zoltak-Dev/ai
    → stop at once if a NEW default-profile process appears meanwhile (the person reopened Claude): nothing stashed
    → abort if any process whose exe is inside the profile folder still runs (e.g. Claude Code CLI)
 2. Write marker  %LOCALAPPDATA%\ClaudeLauncher\login-pending.json  (state + paths)
-3. STASH: rename the default profile folder → "<folder>.launcher-stash"   (same parent: atomic rename)
-   e.g. Claude-Data\claude_<id> → Claude-Data\claude_<id>.launcher-stash
+3. STASH: rename the default profile folder → %LOCALAPPDATA%\ClaudeLauncher\main-profile\claude_<id>   (since 1.0.6)
+   Next to its own place, as "<folder>.launcher-stash" (up to 1.0.5), Claude 20.x finds it and stops with "Claude's
+   data folder was renamed or moved" (#91). That place is used only when the launcher's folder is on another drive.
 4. Open the default Claude (no flag) → starts clean → the person signs in
+   → no window after ~3 s: open it once more, as for a card (not once the sign-in is closing)
 5. Detect sign-in (automatic) or "I've signed in" button (fallback, read-only: it checks for the saved session for
    ~15 s and, if none, says so and leaves everything as it is) or "Cancel"
 6. Wait for the cookie database write: Network\Cookies (or -journal / -wal) gets a newer mtime or another size than
@@ -109,7 +111,11 @@ per profile is not possible on current Windows. Source: README of `Zoltak-Dev/ai
 Flow rules:
 
 - Before step 3, check disk space and that no default process is alive (a live process = abort).
-- The stash is **never** deleted: only renamed back. If renaming back fails, stop and show the exact stash path.
+- The stash is **never** deleted or copied: only renamed back. If renaming back fails, stop and show the exact stash path.
+- Markers of 1.0.5 and earlier, with the stash in the old place, are still read. 1.0.5 does not read a 1.0.6 marker: it
+  moves nothing and refuses a new sign-in, and 1.0.6 finishes the restore.
+- A main profile in the launcher's folder with no readable marker: startup shows where it is and where it goes, and
+  moves nothing. Claude does not look there, so nobody else would mention it.
 - On startup, the launcher looks for the marker **before anything else**. If it exists: offer "restore main profile" (default)
   or "continue sign-in".
 - Cancel at any point = close the default Claude, delete the new folder (it is disposable) and undo the stash.

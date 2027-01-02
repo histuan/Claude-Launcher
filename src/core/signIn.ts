@@ -1,5 +1,6 @@
 // Sign-in by snapshot (WINDOWS.md §4): pure parts. The marker never holds cookies or tokens, only paths and the card.
 
+/** Up to 1.0.5 the main profile waited next to its own place, with this suffix. Claude 20.x looks for it there (#91). */
 export const STASH_SUFFIX = '.launcher-stash';
 export const MARKER_VERSION = 1;
 
@@ -19,7 +20,7 @@ export interface Marker {
   version: number;
   /** signing-in: stash done or about to be; adopted: the session already moved to the account's folder. */
   state: 'signing-in' | 'adopted';
-  /** Real folder of the default profile and its stash (same parent: the rename is atomic). */
+  /** Real folder of the default profile and its stash (always on the same drive: only ever renamed). */
   slot: string;
   stash: string;
   /** Whether a default profile existed and is (or is about to be) stashed. */
@@ -45,13 +46,19 @@ export function defaultSlot(dir: string): string | null {
   return SLOT.test(slot) && !slot.endsWith(STASH_SUFFIX) ? slot : null;
 }
 
-/** Validates a marker read from disk; null if it is not one we wrote. */
-export function parseMarker(raw: unknown): Marker | null {
+/** Where the main profile waits since 1.0.6: `dir` (in the launcher's folder), under its own name. */
+export function stashIn(dir: string, slot: string): string {
+  return dir + slot.slice(Math.max(slot.lastIndexOf('/'), slot.lastIndexOf('\\')));
+}
+
+/** Validates a marker read from disk; null if it is not one we wrote (the 1.0.5 place is still read). */
+export function parseMarker(raw: unknown, stashDir: string): Marker | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const m = raw as Record<string, unknown>;
   const a = m.account as Record<string, unknown> | null;
   if (m.state !== 'signing-in' && m.state !== 'adopted') return null;
-  if (!str(m.slot) || !SLOT.test(m.slot) || m.stash !== m.slot + STASH_SUFFIX) return null;
+  if (!str(m.slot) || !SLOT.test(m.slot) || !str(m.stash)) return null;
+  if (m.stash !== stashIn(stashDir, m.slot) && m.stash !== m.slot + STASH_SUFFIX) return null;
   if (typeof a !== 'object' || a === null || !str(a.id) || !str(a.label) || !str(a.profileDir)) return null;
   return {
     version: MARKER_VERSION,
