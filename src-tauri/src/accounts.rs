@@ -60,6 +60,10 @@ struct LiveSignedInDeps {
 
 impl SignedInDeps for LiveSignedInDeps {
     fn session_cookie(&self, profile_dir: &str) -> CookieCheck {
+        // An imported account nobody signed in yet. A folder on a drive that is off is an error here, not a missing one.
+        if matches!(sign_in::exists(profile_dir), Ok(false)) {
+            return CookieCheck::Missing;
+        }
         read_session_cookie(Path::new(profile_dir), None, now_unix_ms(), SESSION_COOKIE)
     }
 
@@ -336,6 +340,11 @@ impl AccountsState {
         {
             self.signed_in.check(accounts, running_ids);
         }
+    }
+
+    /// New cards that came with a state of their own: it shows before the first read.
+    pub fn show_saved_states(&self, accounts: &[Account]) {
+        self.signed_in.seed(accounts);
     }
 
     pub fn forget_signed_in(&self, id: &str) {

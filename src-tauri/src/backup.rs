@@ -250,6 +250,7 @@ pub fn import_cards(
             cfg = next;
         }
     }
+    accounts.show_saved_states(&cfg.accounts);
     text::speak_portuguese(cfg.settings.language.is_portuguese());
     Ok(Some(ImportResult {
         state: accounts::build_state(&app, &store, &accounts, &cfg),

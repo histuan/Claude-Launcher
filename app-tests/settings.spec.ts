@@ -78,6 +78,7 @@ test.describe('Tauri app: settings', () => {
       await app.page.keyboard.press('Escape');
       await expect(app.page.locator('.card .label')).toHaveText(['Main', 'Work', 'Home', 'Lab']);
       await expect(app.page.locator('.card').nth(3).locator('img.avatar')).toBeVisible();
+      await expect(app.page.locator('.card').nth(3)).toContainText('Not signed in', { timeout: 1_000 });
       expect(existsSync(path.join(env.photosDir, 'lab.png'))).toBe(true);
       expect(existsSync(path.join(env.profilesDir, 'lab'))).toBe(false);
 
