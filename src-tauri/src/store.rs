@@ -1557,7 +1557,7 @@ mod tests {
 
     #[test]
     fn cards_change_places_after_main_and_keep_their_color() {
-        let raw = json!({ "accounts": [
+        let raw = serde_json::json!({ "accounts": [
             { "id": "main", "profileDir": null, "color": "teal" },
             { "id": "work", "label": "Work", "profileDir": "w", "color": "neon" },
             { "id": "home", "label": "Home", "profileDir": "h", "color": "blue" },
