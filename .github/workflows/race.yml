@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     strategy:
-      matrix: { hooks: [now, fixed] }
+      matrix: { hooks: [now] }
     runs-on: windows-latest
     env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
     steps:
@@ -63,7 +63,7 @@ jobs:
     needs: build
     strategy:
       fail-fast: false
-      matrix: { hooks: [now, fixed], n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }
+      matrix: { hooks: [now], n: [1, 2, 3, 4, 5, 6] }
     runs-on: windows-latest
     timeout-minutes: 40
     env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }

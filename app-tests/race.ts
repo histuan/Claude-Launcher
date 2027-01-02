@@ -148,21 +148,32 @@ const [oldVersion, next, later] = [oldDir, nextDir, laterDir].map(versionIn) as 
 import { appendFileSync } from 'node:fs';
 const log = path.join(out, 'processes.log');
 spawn('powershell', ['-NoProfile', '-Command', `
-  Register-CimIndicationEvent -ClassName Win32_ProcessStartTrace -SourceIdentifier a
+  Register-CimIndicationEvent -Query "SELECT * FROM __InstanceCreationEvent WITHIN 0.2 WHERE TargetInstance ISA 'Win32_Process'" -SourceIdentifier a
   Register-CimIndicationEvent -ClassName Win32_ProcessStopTrace -SourceIdentifier b
   while ($true) { $e = Wait-Event; Remove-Event -EventIdentifier $e.EventIdentifier; $n = $e.SourceEventArgs.NewEvent
-    if ($n.ProcessName -match 'launch|setup|install|Multi-A|Un_') {
-      Add-Content -LiteralPath '${log}' ('{0:HH:mm:ss.fff} {1} {2} {3} exit={4}' -f $e.TimeGenerated, $e.SourceIdentifier, $n.ProcessID, $n.ProcessName, $n.ExitStatus) } }`], { stdio: 'ignore' }).unref();
+    $line = if ($e.SourceIdentifier -eq 'a') { '+{0} {1}' -f $n.TargetInstance.ProcessId, $n.TargetInstance.CommandLine } else { '-{0} {1} {2}' -f $n.ProcessID, $n.ProcessName, $n.ExitStatus }
+    Add-Content -LiteralPath '${log}' ('{0:ss.fff} {1}' -f $e.TimeGenerated, $line) }`], { stdio: 'ignore' }).unref();
 await sleep(5_000);
 const oldKey = `${uninstallKeys}\\2a59b0c9-6058-5ac0-a55c-0e1b53437313`;
 let failed = 0;
 for (let n = 1; n <= 10; n++) {
+  const post = (description: string): void => {
+    spawn('curl', ['-s', '-X', 'POST', '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`, `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/statuses/${process.env.GITHUB_SHA}`,
+      '-d', JSON.stringify({ state: 'pending', context: process.env.WHO, description: description.slice(0, 139) })], { stdio: 'ignore' }).unref();
+  };
   const mark = (t: string): void => {
     appendFileSync(log, `--- ${n} ${new Date().toISOString()} ${t}\n`);
-    // Seen from outside even when the whole runner stops answering.
-    const s = spawn('curl', ['-s', '-X', 'POST', '-H', `Authorization: Bearer ${process.env.GH_TOKEN}`, `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/statuses/${process.env.GITHUB_SHA}`,
-      '-d', JSON.stringify({ state: 'pending', context: process.env.WHO, description: `${n} ${t} ${new Date().toISOString()}` })], { stdio: 'ignore' });
-    s.unref();
+    if (t !== 'click') return;
+    let seen = readFileSync(log, 'utf8').length, sent = 0;
+    const timer = setInterval(() => {
+      const all = readFileSync(log, 'utf8');
+      const short = all.slice(seen).replace(/C:\\Users\\runneradmin\\AppData\\Local/g, '%L').replace(/"|\r/g, '').split('\n')
+        .filter((l) => l && !/--type=|conhost|\bcurl/.test(l)).map((l) => l.slice(0, 120)).join(' | ');
+      if (!short) return;
+      seen = all.length;
+      for (let i = 0; i < Math.min(short.length, 405); i += 135) post(`${n}.${sent++} ${short.slice(i, i + 130)}`);
+    }, 1000);
+    setTimeout(() => clearInterval(timer), 20_000);
   };
   mark('start');
   feed = '';
