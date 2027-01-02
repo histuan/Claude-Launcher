@@ -605,8 +605,19 @@ byId('dialog-cancel').textContent = strings.cancel;
 byId('dialog-cancel').addEventListener('click', () => dialog.close());
 byId('dialog-other').addEventListener('click', () => dialog.close('other'));
 
-/** Resolves with the typed text (or '' without a field) on confirm, null on cancel. */
-function ask(opts: {
+let asked: Promise<unknown> = Promise.resolve();
+
+/**
+ * One question at a time. An error can arrive while Remove still asks: drawn over it, its OK would also confirm the
+ * removal. Resolves with the typed text (or '' without a field) on confirm, null on cancel.
+ */
+function ask(opts: Parameters<typeof askNow>[0]): Promise<string | null> {
+  const answer = asked.then(() => askNow(opts));
+  asked = answer.catch(() => undefined);
+  return answer;
+}
+
+function askNow(opts: {
   title: string; body?: string; value?: string; confirm: string; danger?: boolean; cancel?: boolean;
   /** Cancel in red (Receive memories warning). */
   cancelDanger?: boolean;

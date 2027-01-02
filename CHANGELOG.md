@@ -43,6 +43,8 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
   main profile now waits in the launcher's own folder, where Claude does not look (#91).
 - The Claude window to sign in sometimes did not open. The launcher now opens Claude once more when no window shows after
   about 3 seconds.
+- An error message that arrived while **Remove** was asking took the place of the question, and its **OK** removed the
+  account. The message now waits for the answer.
 - If the record of an unfinished sign-in is lost, the launcher shows where the main profile is and where to put it back.
 - A card kept looking signed in after the session ended inside Claude. It now says **Not signed in** (#59).
 
