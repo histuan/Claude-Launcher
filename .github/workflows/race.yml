@@ -75,3 +75,9 @@ jobs:
         with:
           name: feeds-${{ matrix.hooks }}
       - run: node app-tests/race.ts feed-old feed-90.0.1 feed-90.0.1
+        timeout-minutes: 12
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-${{ matrix.hooks }}-${{ matrix.n }}
+          path: install-out/processes.log

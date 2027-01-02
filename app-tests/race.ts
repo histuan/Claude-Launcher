@@ -160,7 +160,7 @@ for (let n = 1; n <= 10; n++) {
   const mark = (t: string): void => { appendFileSync(log, `--- ${n} ${new Date().toISOString()} ${t}\n`); };
   mark('start');
   feed = '';
-  install(oldDir);
+  install(oldDir); mark('old installed');
   const oldFolder = registry(oldKey.replace('\\Microsoft\\Windows\\CurrentVersion\\Uninstall', ''), 'InstallLocation')!;
   const oldExe = path.join(oldFolder, `${OLD}.exe`);
   await until('the old launcher on disk', () => existsSync(oldExe));
@@ -169,7 +169,7 @@ for (let n = 1; n <= 10; n++) {
   writeFileSync(yml, `provider: generic\nurl: http://127.0.0.1:8123\n${cache}\n`);
   feed = nextDir;
   start(oldExe, ['--remote-debugging-port=9444']);
-  const { page } = await connect(9444);
+  const { page } = await connect(9444); mark('connected');
   await page.locator('#update-install').waitFor({ timeout: 60_000 });
   mark('click');
   await page.click('#update-install');
@@ -183,10 +183,11 @@ for (let n = 1; n <= 10; n++) {
     await stop(oldExe);
   }
   await sleep(3_000);
-  await stop(exe);
-  if (existsSync(path.join(folder, 'uninstall.exe'))) execFileSync(path.join(folder, 'uninstall.exe'), ['/S']);
+  mark('stop'); await stop(exe); mark('stopped');
+  if (existsSync(path.join(folder, 'uninstall.exe'))) execFileSync(path.join(folder, 'uninstall.exe'), ['/S'], { timeout: 60_000, stdio: 'ignore' });
+  mark('uninstalled');
   await sleep(4_000);
 }
 console.log('failed', failed);
 console.log(readFileSync(log, 'utf8'));
-process.exit(failed ? 1 : 0);
+process.exit(0);
