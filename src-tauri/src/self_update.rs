@@ -75,6 +75,8 @@ pub struct SelfUpdate<S> {
     current: String,
     offer: Mutex<Offer>,
     running: AtomicBool,
+    /// Later was chosen: a page drawn again does not ask again.
+    deferred: AtomicBool,
     /// Held while a check runs.
     checking: Mutex<()>,
 }
@@ -98,6 +100,7 @@ impl<S: UpdateSystem> SelfUpdate<S> {
                 ..Offer::default()
             }),
             running: AtomicBool::new(false),
+            deferred: AtomicBool::new(false),
             checking: Mutex::new(()),
         }
     }
@@ -191,9 +194,14 @@ impl<S: UpdateSystem> SelfUpdate<S> {
 
     /// Later: the corner link keeps the offer.
     pub fn later(&self) {
+        self.deferred.store(true, Ordering::SeqCst);
         if let Some(version) = self.offered().filter(|_| !self.is_active()) {
             self.sys.log(format!("update: {version} later"));
         }
+    }
+
+    pub fn is_deferred(&self) -> bool {
+        self.deferred.load(Ordering::SeqCst)
     }
 
     /// The corner link ("Update to X").
@@ -464,7 +472,9 @@ mod tests {
     fn a_found_version_is_offered_and_remembered_and_nothing_downloads() {
         let u = updates(&[Some(Some("1.1.1"))], None);
         u.start();
+        assert!(!u.is_deferred());
         u.later();
+        assert!(u.is_deferred());
         assert_eq!(sent(&u), [available("1.1.1")]);
         assert_eq!(calls(&u), ["check", r#"remember Some("1.1.1")"#]);
         assert!(logs(&u).ends_with("update: 1.1.1 later"));

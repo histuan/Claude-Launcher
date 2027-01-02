@@ -147,6 +147,7 @@ const english = {
     reportHint: 'Opens a form on GitHub and copies the diagnostics to paste in it',
     reportButton: 'Open form',
     reportFailed: 'The browser could not be opened.',
+    reportNotCopied: 'The diagnostics could not be copied: do not paste in the form. Try “Copy diagnostics” on the main screen.',
   },
   /** First-run tour (1.5.0). */
   tour: {

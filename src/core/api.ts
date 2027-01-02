@@ -29,7 +29,7 @@ export type SignInStatus =
 /** Self-update (Phase 5.2), sent from the main process to the window. */
 export type UpdateStatus =
   /** A newer release: "Version X is available. Install now?" (What's new / Later / Install). */
-  | { phase: 'available'; version: string }
+  | { phase: 'available'; version: string; /** Later was chosen before the page was drawn again. */ deferred?: boolean }
   | { phase: 'downloading'; version: string; percent: number }
   /** Downloaded: the launcher closes, installs silently and opens again. */
   | { phase: 'installing'; version: string }
