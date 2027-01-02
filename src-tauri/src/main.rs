@@ -4,6 +4,7 @@ mod accounts;
 mod antigravity;
 mod api;
 mod at_login;
+mod backup;
 mod claude;
 mod clipboard;
 mod diagnostics;
@@ -131,6 +132,8 @@ fn main() {
             accounts::copy_email,
             at_login::get_at_login,
             at_login::set_at_login,
+            backup::export_cards,
+            backup::import_cards,
             accounts::rename_account,
             accounts::set_card_color,
             accounts::hidden_accounts,

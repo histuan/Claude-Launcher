@@ -741,6 +741,37 @@ pub fn add_antigravity(
     Some((next, id))
 }
 
+/// A new card of either app with only its name, signed out. None for an empty name.
+pub fn add_card(
+    cfg: &LauncherConfig,
+    antigravity: bool,
+    label: &str,
+    user_profile: &str,
+    folder_taken: impl Fn(&str) -> bool,
+) -> Option<(LauncherConfig, String)> {
+    let (folder, signed_in) = if antigravity {
+        (crate::antigravity::PROFILES_FOLDER, None)
+    } else {
+        ("ClaudeProfiles", Some(false))
+    };
+    let account = new_account(cfg, label, |id| {
+        let dir = win32_join(user_profile, &format!(r"{folder}\{id}"));
+        (!folder_taken(&dir)).then_some(dir)
+    })?;
+    let id = account.id.clone();
+    let mut next = cfg.clone();
+    let cards = if antigravity {
+        &mut next.antigravity
+    } else {
+        &mut next.accounts
+    };
+    cards.push(Account {
+        signed_in,
+        ..account
+    });
+    Some((next, id))
+}
+
 /// A card for an account folder that has none. Nothing changes when it already has one.
 pub fn adopt_antigravity(cfg: &LauncherConfig, folder: &str, dir: &str) -> LauncherConfig {
     let mut next = cfg.clone();

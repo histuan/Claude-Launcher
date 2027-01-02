@@ -810,7 +810,7 @@ fn refresh_windows_name_in_background(app: AppHandle) {
     });
 }
 
-fn apply_set_photo(
+pub fn apply_set_photo(
     store: &ConfigStore,
     accounts: &AccountsState,
     id: &str,
