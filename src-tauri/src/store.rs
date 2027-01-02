@@ -290,11 +290,8 @@ pub fn clean_name(value: Option<&str>) -> Option<String> {
         .chars()
         .take(MAX_NAME_LENGTH)
         .collect();
-    if capped.is_empty() {
-        None
-    } else {
-        Some(capped)
-    }
+    let capped = capped.trim_end(); // the cut can leave a space
+    (!capped.is_empty()).then(|| capped.to_string())
 }
 
 /// Validates JSON read from disk. Returns Err when the root is not a config object at all.
@@ -1289,6 +1286,10 @@ mod tests {
         let cleaned = clean_name(Some(&with_emoji)).expect("non-empty");
         assert_eq!(cleaned.chars().count(), 40);
         assert!(cleaned.ends_with('🚀'));
+
+        // The space where it was cut goes too, so cleaning it again changes nothing.
+        let cut = clean_name(Some(&format!("{} extra", "a".repeat(39)))).unwrap();
+        assert_eq!(cut, "a".repeat(39));
     }
 
     #[test]

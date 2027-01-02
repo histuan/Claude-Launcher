@@ -111,7 +111,7 @@ function parseClaudeCheck(value: unknown): ClaudeCheck | null {
 }
 
 function cleanName(value: string | null): string | null {
-  const name = (value ?? '').trim().slice(0, MAX_NAME_LENGTH);
+  const name = (value ?? '').trim().slice(0, MAX_NAME_LENGTH).trimEnd(); // the cut can leave a space
   return name || null;
 }
 
