@@ -1297,7 +1297,9 @@ pub fn asks_first(app: &AppHandle, id: &str) -> bool {
         .accounts
         .iter()
         .any(|a| a.id == id && a.signed_in == Some(false));
-    signed_out && query_running(&cfg).is_ok_and(|(ids, _)| !ids.iter().any(|r| r == id))
+    signed_out
+        && app.state::<AccountsState>().sign_in_available()
+        && !query_running(&cfg).is_ok_and(|(ids, _)| ids.iter().any(|r| r == id))
 }
 
 /// Opens the account's Claude and leaves the launcher open, so the next one must work too.
