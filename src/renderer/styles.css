@@ -301,6 +301,11 @@ dialog p.tip { font-size: 12px; color: var(--text-real-name); }
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 13px;
 }
 #memories .files[hidden] { display: none; }
+/* The smallest window: the list says what goes, so the preview gives its place to the buttons. */
+@media (max-height: 560px) {
+  #memories .files { max-height: 110px; }
+  #memories .files:not([hidden]) ~ textarea[readonly] { display: none; }
+}
 #memories .group + .group { margin-top: 6px; }
 #memories .files label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
 #memories .files .folder { font-weight: 600; color: var(--text); }

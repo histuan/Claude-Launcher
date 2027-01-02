@@ -51,6 +51,8 @@ test.describe('Portuguese', () => {
     await page.click('#dialog-confirm');
     await dropMemoryZip(page, SAMPLE_MEMORY_ZIP_BASE64);
     expect(await cutOff(page)).toEqual([]);
+    await expect(page.locator('#memories-files')).toBeVisible();
+    await expect(page.locator('#memories-next'), 'no scrolling to go on').toBeInViewport({ ratio: 1 });
     await expectShot(page, 'pt-memories-720x480');
     await page.locator('#memories-file-input, #memories input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(400_000, 'a') });
     await expect(page.locator('#memories-error')).toContainText(/^Este texto tem mais de [\d.]+ caracteres/);
