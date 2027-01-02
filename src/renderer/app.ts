@@ -159,7 +159,7 @@ function renderCards(): void {
   byId('cards').classList.toggle('private', hide);
   const cards = shownAccounts().map((account, i) => {
     const name = cardName(account);
-    const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
+    const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name), 'data-focus-key': `open:${account.id}` },
       avatar(account, name),
       h('span', { class: 'label clip' }, name),
       h('span', { class: 'email clip' }, hide ? '' : account.email ?? ''),
@@ -312,7 +312,10 @@ let opening: Promise<ActionResult> | null = null;
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   // Claude would open on a sign-in screen that never finishes on an extra account (docs/WINDOWS.md §4).
-  if (isSignedOut(account) && !running.has(account.id) && !signInOff() && !await signIn(account, true)) return;
+  if (isSignedOut(account) && !running.has(account.id) && !signInOff()) {
+    // Another account is opening, or this was clicked twice: no question on top of that.
+    if (opening || document.querySelector('dialog[open]:not(#tour)') || !await signIn(account, true)) return;
+  }
   button.disabled = true; // no double launch while Claude starts
   await openNow(account.id, at).finally(() => { button.disabled = false; });
 }
@@ -1209,7 +1212,8 @@ async function addNew(): Promise<void> {
 
 /** `opening`: the card of a signed-out account was clicked. True when it must open anyway. */
 async function signIn(account: Account, opening = false): Promise<boolean> {
-  if (await explainSignInOff()) return false;
+  // Not awaited when it is on: the question must be on screen before the next click counts.
+  if (signInOff()) { await explainSignInOff(); return false; }
   const text = strings.signIn;
   const ok = await ask(opening
     ? { title: text.ended.title(cardName(account)), body: `${text.ended.body}\n\n${text.body}`, confirm: strings.menu.signIn, other: text.ended.open }
