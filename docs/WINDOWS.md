@@ -122,6 +122,9 @@ Flow rules:
   or "continue sign-in".
 - Cancel at any point = close the default Claude, delete the new folder (it is disposable) and undo the stash.
 - The profile folder also holds the Claude Code CLI (`claude-code\…`): the stash moves it too, so nothing may run from it.
+  Sessions open inside Claude end with it, as when the person quits Claude. One in a terminal stops the sign-in.
+- Windows shutting down during a sign-in ends the launcher like a crash: the marker is on disk, and the next start of the
+  launcher restores the main profile. Opening Claude before the launcher shows it signed out until then.
 - **Sign-in detection (0.4.5, version-tolerant):** when the sign-in window shows (or after the ~8 s window wait),
   the launcher records the account-related key **names** already in the blank profile's `config.json`. While
   waiting (every ~1 s), the person is signed in when a **new** account-related key name appears: any name starting
