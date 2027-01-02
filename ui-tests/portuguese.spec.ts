@@ -106,9 +106,18 @@ test.describe('Portuguese', () => {
     await expect(page.locator('#add-account')).toContainText('Adicionar conta');
     // The mouse's Back button must not bring the old page back, and a version already put off stays in the corner.
     expect(await page.evaluate(() => history.length)).toBe(before);
-    await mock.update(page, { phase: 'available', version: '1.2.0' });
+    await mock.update(page, { phase: 'available', version: '1.2.0', deferred: true });
     await expect(page.locator('#update-link')).toBeVisible();
     await expect(page.locator('#update')).toBeHidden();
+  });
+
+  test('a version found while the page was drawn again is still offered', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await page.click('#settings-open');
+    await page.getByLabel('Language').selectOption('pt');
+    await expect(page.locator('#settings-title')).toHaveText('Configurações');
+    await mock.update(page, { phase: 'available', version: '1.2.0', deferred: false });
+    await expect(page.locator('#update')).toBeVisible();
   });
 
   test('the same language under another name keeps the page', async ({ page }) => {

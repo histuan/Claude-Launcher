@@ -1391,7 +1391,7 @@ let updateRunning = false;
 /** The newer version on offer (dialog and corner link), or null. */
 let updateOffer: string | null = null;
 /** Later was chosen: a re-sent notice only updates the corner link, it does not open the dialog again. */
-let updateDeferred = new URLSearchParams(location.search).has('settings'); // drawn again in another language: it was told already
+let updateDeferred = false;
 
 updateNotes.addEventListener('click', () => void api.updates.openNotes());
 updateReleases.addEventListener('click', () => void api.updates.openReleases());
@@ -1441,6 +1441,7 @@ function showUpdate(status: UpdateStatus): void {
   }
   if (status.phase === 'available') {
     updateOffer = status.version;
+    updateDeferred ||= status.deferred === true;
     // After Later the corner link is enough. Never on top of another dialog: it waits until that one is closed.
     if (updateDeferred && !updateDialog.open) return renderUpdateLink();
     if (!updateDialog.open && document.querySelector('dialog[open]')) {
