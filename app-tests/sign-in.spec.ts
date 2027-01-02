@@ -35,7 +35,12 @@ function ownerOf(dir: string): string | null {
 }
 
 const claudes = (env: IsolatedEnv) => listProcessesInDir(env.root).filter(isFakeClaudeMain);
-const mainWindows = (env: IsolatedEnv): number => claudes(env).filter((p) => p.hasWindow).length;
+/** Windows of the Claude that uses the Main profile: its process is the one that names no folder. */
+const mainWindows = (env: IsolatedEnv): number => (
+  claudes(env).filter((p) => p.hasWindow && !p.commandLine.includes('--user-data-dir')).length);
+/** After a sign-in the new account opens by itself. */
+const cardWindows = (env: IsolatedEnv): number => (
+  claudes(env).filter((p) => p.hasWindow && p.commandLine.includes('ClaudeProfiles')).length);
 
 const logText = (env: IsolatedEnv): string => {
   const file = path.join(env.dataDir, 'sign-in-timings.log');
@@ -95,6 +100,8 @@ test.describe('Real Tauri app: sign-in (Step 7)', () => {
     const apps: RunningApp[] = [];
     makeProfile(env, f.slot, 'MAIN');
     writeFakeClaudeConfig(env, {
+      // The launcher stays open after the new account opens, so its window can be checked.
+      settings: { afterOpen: 'stay' },
       accounts: [
         { id: 'main', label: null, email: null, realName: null, photo: null, profileDir: null, signedIn: null },
         ...accounts.map((id) => ({
@@ -152,7 +159,7 @@ test.describe('Real Tauri app: sign-in (Step 7)', () => {
       expect(ownerOf(f.card)).toBe('NEW');
       expect(savedCards(env)[1]).toEqual({ id: 'work', signedIn: true });
       await expect.poll(() => mainWindows(env), { timeout: 15_000 }).toBe(1);
-      expect(claudes(env)[0]!.commandLine, 'the main one, not the new card').not.toContain('ClaudeProfiles');
+      await expect.poll(() => cardWindows(env), { timeout: 15_000 }).toBe(1);
       expect(logText(env), 'the log has no values').not.toContain('johndoe@email.com');
     });
   });
@@ -173,6 +180,7 @@ test.describe('Real Tauri app: sign-in (Step 7)', () => {
       expectMainBack(world);
       expect(ownerOf(f.card)).toBe('NEW');
       expect(savedCards(env)).toHaveLength(2);
+      await expect.poll(() => cardWindows(env), { timeout: 15_000 }).toBe(1);
       expect(mainWindows(env), 'the main Claude was closed before, and stays closed').toBe(0);
     }, ['work']);
   });

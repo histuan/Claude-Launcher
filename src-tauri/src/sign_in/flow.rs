@@ -31,6 +31,7 @@ use crate::claude::cookies::{
     cookie_db_stats, profile_account_keys, profile_ever_signed_in, profile_new_account_key,
 };
 use crate::claude::profile::STASH_SUFFIX;
+use crate::claude::SelectedProcess;
 
 use super::disk::{exists, real_dir_exists, Disk};
 use super::marker::{self, Marker, MarkerRead, Paths};
@@ -115,7 +116,10 @@ pub trait FlowSystem: Send + Sync + 'static {
     fn disk(&self) -> &Disk;
     fn list_default_pids(&self) -> Result<Vec<u32>, String>;
     fn list_default_windows(&self) -> Result<DefaultWindows, String>;
-    fn close_gracefully(&self, pids: &[u32]);
+    /// Asks Claude to close. Returns what it had started, which may outlive it.
+    fn close_gracefully(&self, pids: &[u32]) -> Vec<SelectedProcess>;
+    /// Ends what a Claude that closed left running. Returns how many had to be ended.
+    fn end_helpers(&self, helpers: &[SelectedProcess]) -> usize;
     /// Force-ends default-profile processes. When `only_main_pids` is `Some`, only those main PIDs
     /// and their verified descendants may be ended (never a newly-reopened Main Claude).
     fn kill_default(&self, only_main_pids: Option<&[u32]>) -> Result<(), String>;
@@ -1373,8 +1377,9 @@ impl<S: FlowSystem> SignInFlow<S> {
         let is_reopened =
             |now: &[u32]| -> bool { opts.stop_on_new && now.iter().any(|pid| !pids.contains(pid)) };
 
+        let mut helpers = Vec::new();
         if !opts.graceful.is_zero() {
-            self.sys.close_gracefully(&pids);
+            helpers = self.sys.close_gracefully(&pids);
             let exit_poll = self.timings.exit_poll.max(Duration::from_millis(1));
             let tries = div_ceil_duration(opts.graceful, exit_poll);
             for _ in 0..tries {
@@ -1404,6 +1409,11 @@ impl<S: FlowSystem> SignInFlow<S> {
                 return Ok(CloseResult::Reopened);
             }
             if left.is_empty() {
+                let ended = self.sys.end_helpers(&helpers);
+                if ended > 0 {
+                    self.sys
+                        .log(format!("close: {ended} programs Claude left running ended"));
+                }
                 return Ok(if killed {
                     CloseResult::Forced
                 } else {
