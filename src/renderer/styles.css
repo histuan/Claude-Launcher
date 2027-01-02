@@ -129,6 +129,7 @@ main {
   max-width: 100%; display: flex; gap: var(--card-gap);
   justify-content: safe center; overflow-x: auto; overflow-y: hidden;
   padding: 6px 6px 14px;
+  scrollbar-width: thin; scrollbar-color: var(--button-hover) transparent;
 }
 .card { position: relative; flex: none; width: var(--card-width); height: var(--card-height); }
 .card-open {
