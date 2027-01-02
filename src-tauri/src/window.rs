@@ -587,6 +587,8 @@ waited for the Windows name {name_ms} ms)"
         sign_in.on_window_ready();
         updates::start_check(&app);
         accounts::on_cards_shown(app);
+    } else {
+        updates::tell_again(&app); // the page was drawn again in another language
     }
 }
 
@@ -640,6 +642,9 @@ mod tests {
         ));
         assert!(is_allowed_navigation(
             &Url::parse("tauri://localhost/renderer/index.html").unwrap()
+        ));
+        assert!(is_allowed_navigation(
+            &Url::parse("http://tauri.localhost/renderer/index.html?lang=pt&settings").unwrap()
         ));
 
         for blocked in [

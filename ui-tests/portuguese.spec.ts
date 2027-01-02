@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import { dropMemoryZip, expectShot, mock, mountLauncher, openCardMenu, type MountOptions } from './app.js';
-import { SAMPLE_MEMORY_ZIP_BASE64 } from './fixtures.js';
+import { createSampleState, SAMPLE_MEMORY_ZIP_BASE64 } from './fixtures.js';
 
 const SMALL = { width: 720, height: 480 };
 const portuguese = (options: MountOptions = {}): MountOptions => ({
@@ -48,6 +48,38 @@ test.describe('Portuguese', () => {
     await dropMemoryZip(page, SAMPLE_MEMORY_ZIP_BASE64);
     expect(await cutOff(page)).toEqual([]);
     await expectShot(page, 'pt-memories-720x480');
+    await page.locator('#memories-file-input, #memories input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(400_000, 'a') });
+    await expect(page.locator('#memories-error')).toContainText(/^Este texto tem mais de [\d.]+ caracteres/);
+  });
+
+  test('without a name the greeting stands alone, and it can still be written', async ({ page }) => {
+    await mountLauncher(page, portuguese({ state: { settings: { ...DEFAULT_SETTINGS, language: 'pt', greeting: 'classic', privacy: true } } }));
+    await expect(page.locator('.greeting')).toHaveText('Boa tarde');
+    await mountLauncher(page, portuguese({ state: { settings: { ...DEFAULT_SETTINGS, language: 'pt', greeting: 'classic' }, defaultName: '' } }));
+    await expect(page.locator('.greeting')).toHaveText('Boa tarde');
+    await expectShot(page, 'pt-no-name');
+    await page.getByRole('button', { name: 'Editar nome' }).click();
+    await page.locator('.name-input').fill('Ana');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.greeting')).toHaveText('Boa tarde, Ana');
+  });
+
+  test('the tour stands clear of the card menu at every width', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mountLauncher(page, portuguese({ viewport: SMALL }));
+    await page.click('#settings-open');
+    await page.click('#setting-tour');
+    for (let i = 0; i < 2; i += 1) await page.keyboard.press('ArrowRight');
+    await expect(page.locator('#tour-title')).toHaveText('Menu do cartão');
+    expect(createSampleState().accounts.length).toBe(5);
+    for (let width = 720; width <= 1000; width += 4) {
+      await page.setViewportSize({ width, height: 480 });
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await expect.poll(() => page.evaluate(() => {
+        const [lit, card] = ['#tour-lit', '#tour-card'].map((s) => document.querySelector(s)!.getBoundingClientRect());
+        return card!.left >= lit!.right || card!.right <= lit!.left || card!.top >= lit!.bottom || card!.bottom <= lit!.top;
+      }), `at ${width}`).toBe(true);
+    }
   });
 
   for (const width of [720, 900]) {
@@ -63,6 +95,7 @@ test.describe('Portuguese', () => {
 
   test('another language is drawn at once, back in the settings', async ({ page }) => {
     await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    const before = await page.evaluate(() => history.length);
     await page.click('#settings-open');
     await page.getByLabel('Language').selectOption('pt');
     await expect(page.locator('#settings-title')).toHaveText('Configurações');
@@ -71,6 +104,11 @@ test.describe('Portuguese', () => {
     expect(new URL(page.url()).search).toBe('?lang=pt&settings');
     await page.keyboard.press('Escape');
     await expect(page.locator('#add-account')).toContainText('Adicionar conta');
+    // The mouse's Back button must not bring the old page back, and a version already put off stays in the corner.
+    expect(await page.evaluate(() => history.length)).toBe(before);
+    await mock.update(page, { phase: 'available', version: '1.2.0' });
+    await expect(page.locator('#update-link')).toBeVisible();
+    await expect(page.locator('#update')).toBeHidden();
   });
 
   test('the same language under another name keeps the page', async ({ page }) => {

@@ -49,10 +49,10 @@ export const portuguese: Strings = {
   rareGreetings: [
     'Olha quem voltou: {name}',
     'Que surpresa boa, {name}',
-    'Reviravolta: é {name}',
+    'Que reviravolta, {name}',
     'Os cartões sentiram sua falta, {name}',
   ],
-  greetingNoName: 'você',
+  greetingNoName: '', // "Boa tarde, você" is not something people say: just "Boa tarde"
   editName: 'Editar nome',
   yourName: 'Seu nome',
   accounts: 'Contas',
@@ -160,10 +160,10 @@ export const portuguese: Strings = {
   },
   remove: {
     title: 'Remover conta?',
-    body: (name) => `“${name}” sai do launcher e a pasta de perfil do Claude dela é apagada.`,
+    body: (name) => `“${name}” sai do launcher e a pasta do perfil dela no Claude é apagada.`,
     confirm: 'Remover',
-    runningBody: (name) => `O Claude está aberto com “${name}”. Ele será fechado, a conta sai do launcher e a pasta de perfil `
-      + 'do Claude dela é apagada.',
+    runningBody: (name) => `O Claude está aberto com “${name}”. Ele será fechado, a conta sai do launcher e a pasta do perfil `
+      + 'dela no Claude é apagada.',
     closeAndRemove: 'Fechar e remover',
   },
   add: {
@@ -196,7 +196,7 @@ export const portuguese: Strings = {
     confirm: 'Já entrei',
     checking: (seconds) => `Conferindo… (${seconds} s)`,
     notFound: 'Ainda não há login. Entre na conta pela janela do Claude. Se você já entrou por lá, aperte '
-      + 'Entrei, sim para terminar mesmo assim.',
+      + '“Entrei, sim” para terminar mesmo assim.',
     finishByHand: 'Entrei, sim',
     notSaved: {
       title: 'O login ainda não foi salvo',
@@ -223,8 +223,8 @@ export const portuguese: Strings = {
         + 'alterado, e seu perfil principal do Claude está seguro.\n\nPara restaurá-lo, feche o Claude primeiro. '
         + found.map(({ folder, place }) => (place ? `Mova esta pasta:\n${folder}\npara:\n${place}`
           : `Mova esta pasta de volta para onde ela estava:\n${folder}`)).join('\n\n')
-        + '\n\nSe já houver uma pasta nesse lugar, mova essa outra antes para algum canto, como a Área de Trabalho. Não '
-        + 'a apague.'
+        + '\n\nSe já houver uma pasta nesse lugar, mova essa outra antes para outro lugar, como a Área de Trabalho. '
+        + 'Não a apague.'
         + (record ? `\n\nDepois, apague este arquivo:\n${record}` : ''),
     },
   },
@@ -241,7 +241,7 @@ export const portuguese: Strings = {
       body: 'Instale o aplicativo Claude para computador e tente de novo.',
     },
     lookupFailed: {
-      title: 'O launcher demorou para achar o Claude',
+      title: 'O launcher não achou o Claude a tempo',
       body: 'Tente de novo.',
     },
     launchFailed: {
@@ -297,7 +297,7 @@ export const portuguese: Strings = {
       body: 'Libere pelo menos 500 MB na unidade do sistema e tente de novo.',
     },
     notSignedIn: {
-      title: 'Ninguém entrou nessa conta',
+      title: 'Esta conta está sem login',
       body: 'Escolha outra conta para copiar as memórias.',
     },
   },
@@ -399,6 +399,7 @@ export const portuguese: Strings = {
     errors: {
       empty: 'Cole as memórias primeiro, ou solte o .zip exportado.',
     },
+    moreThan: (chars) => `mais de ${chars}`,
     pastedTooLong: (chars) => `Este texto tem ${chars} caracteres, acima do limite de ${MEMORY_LIMIT}. `
       + 'Nada foi cortado: solte o .zip exportado no lugar dele (ele é importado em partes, por arquivos inteiros), ou encurte o texto.',
     noneChecked: 'Marque pelo menos um arquivo.',
