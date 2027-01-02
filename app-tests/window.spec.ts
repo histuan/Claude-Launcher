@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv,
+  APP_VERSION, assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv,
   findNativeDialogs, getMainWindowInfo, launchTauriApp, listWebView2ProcessesForDir, lockFileExclusively,
   postKeyToWebView, readClipboardText, restoreClipboard, seedFakeCookies, sendMainWindowAction,
   snapshotClipboard, spawnRawTauriApp, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
@@ -480,7 +480,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
       const report = readClipboardText();
       const expectedWindows = `${os.version()} ${os.release()}`;
       expect(report).toContain('Multi-Account Launcher for Claude');
-      expect(report).toContain('Launcher: 1.0.5');
+      expect(report).toContain(`Launcher: ${APP_VERSION}`);
       expect(report).toContain('Claude: 9.9.9.0');
       expect(report).toContain(`Windows: ${expectedWindows}`);
       expect(report).toContain('Accounts: 3 (1 signed in)');

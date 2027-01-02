@@ -10,6 +10,8 @@ import { strings } from '../src/renderer/strings.js';
 export const DEV_DATA_DIR_NAME = 'claude-launcher-tauri-dev';
 export const FAKE_CLAUDE_PACKAGE = 'Claude_9.9.9.0_x64__teste';
 export const FAKE_CLAUDE_FAMILY = 'Claude_teste';
+/** Version the compiled app reports (`tauri.conf.json` reads it from package.json), so a release bump needs no test change. */
+export const APP_VERSION = (JSON.parse(readFileSync(path.resolve('package.json'), 'utf8')) as { version: string }).version;
 
 export interface IsolatedEnv {
   root: string;
@@ -284,7 +286,7 @@ export function writeFakeClaudeConfig(
     defaultProfile: null,
     knownUpdate: null,
     claudeCheck: { version: '9.9.9.0', failed: [] },
-    lastSeenVersion: '1.0.5',
+    lastSeenVersion: APP_VERSION,
     ...overrides,
   };
   writeFileSync(env.configFile, `${JSON.stringify(base, null, 2)}\n`, 'utf8');
