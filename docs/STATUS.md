@@ -119,6 +119,14 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
 
 ## How to test
 
+### Unreleased: sign-in without Claude's folder message (#91)
+
+1. Back up `%LOCALAPPDATA%\Claude-Data\claude_<id>`. Open the launcher and choose **Add account**.
+2. The Claude window to sign in opens by itself, and **Claude's data folder was renamed or moved** does not appear. While
+   it is open, the main profile is in `%LOCALAPPDATA%\ClaudeLauncher\main-profile`.
+3. Sign in. The new card opens signed in, and the Main card still has its account.
+4. Start again and press **Cancel**: the Main card still has its account, and `main-profile` is empty.
+
 ### Tauri sign-in folders and recovery (step 6 of #83)
 
 1. `cargo test --manifest-path src-tauri/Cargo.toml sign_in`: on temporary folders, the tests stop the launcher after

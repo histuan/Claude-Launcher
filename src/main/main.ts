@@ -315,18 +315,18 @@ async function openDefaultClaude(): Promise<void> {
 
 /**
  * Sign-in window: waits (up to ~8 s) for the default Claude's window, then brings it to the front while the
- * launcher is still the foreground app. Best effort: errors only warn.
+ * launcher is still the foreground app. Like a card, a blank profile may start without a window: opened once more.
  */
-async function focusDefaultClaude(): Promise<void> {
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    const pid = windowPid(await queryClaudeWindows(runPowerShell, knownExe()).catch(() => []), null);
-    if (pid !== null) {
-      logTiming(`start: bring the sign-in window to the front: ${await bringToFront(runPowerShell, pid) ? 'done' : 'refused'}`);
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
+async function focusDefaultClaude(openAgain: () => Promise<void>): Promise<void> {
+  let pid: number | null = null;
+  let opened = false;
+  const shown = await launchUntilWindow({
+    // The first launch is the flow's own.
+    launch: async () => { if (opened) await openAgain(); opened = true; },
+    hasWindow: async () => (pid = windowPid(await queryClaudeWindows(runPowerShell, knownExe()), null)) !== null,
+  });
+  if (!shown || pid === null) return logTiming('start: no sign-in window after ~8 s');
+  logTiming(`start: bring the sign-in window to the front: ${await bringToFront(runPowerShell, pid) ? 'done' : 'refused'}`);
 }
 
 /** Timing lines are written in order, never block the flow, and a failed write only warns. */
@@ -489,6 +489,22 @@ async function recoverSignIn(marker: Marker): Promise<void> {
   await statusWork;
   if (lastSignInOutcome?.phase === 'failed') {
     dialog.showErrorBox(strings.signIn.failed.title, strings.signIn.failed.body(lastSignInOutcome.stashPath));
+  }
+}
+
+/** No readable marker, but a main profile in the launcher's folder: nothing is moved on a guess, the person is told. */
+async function reportLeftAside(): Promise<void> {
+  try {
+    const left = (await flow?.leftAside()) ?? [];
+    if (left.length === 0 || !markerFile) return;
+    logTiming('startup: a main profile is set aside without a readable marker');
+    const saved = store.current.defaultProfile; // tells the place of an old MSIX profile, whose folder is just "Claude"
+    dialog.showErrorBox(strings.recovery.noRecord.title,
+      strings.recovery.noRecord.body(left.map(({ folder, place }) => ({
+        folder, place: place ?? (saved && path.basename(saved).toLowerCase() === path.basename(folder).toLowerCase() ? saved : null),
+      })), existsSync(markerFile) ? markerFile : null));
+  } catch (err) {
+    logTiming(`startup: could not look for a main profile set aside: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
   }
 }
 
@@ -826,6 +842,7 @@ async function start(): Promise<void> {
   }));
   startup.config = performance.now();
   if (marker) await recoverSignIn(marker);
+  else await reportLeftAside();
   windowsName = new CachedLookup<string>({
     cached: store.current.windowsName ?? undefined,
     lookUp: () => (onWindows

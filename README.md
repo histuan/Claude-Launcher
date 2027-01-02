@@ -55,9 +55,9 @@ It installs for your user only and does not need administrator rights. After the
 closed, copy the folder `%LOCALAPPDATA%\Claude-Data\claude_<id>` somewhere else. `<id>` is a fixed code from Claude's
 package (for example `claude_pzs8sxrjxfjjc`); the folder was about 1 GB on the test PC.
 
-The backup is a precaution. To add an account, the launcher renames that folder to `claude_<id>.launcher-stash`,
-lets you sign in on a blank profile, and renames the folder back. It never deletes it. If something stops in the
-middle:
+The backup is a precaution. To add an account, the launcher moves that folder to
+`%LOCALAPPDATA%\ClaudeLauncher\main-profile`, lets you sign in on a blank profile, and moves the folder back. It never
+copies or deletes it. If something stops in the middle:
 
 - open the launcher again: it finds the unfinished sign-in and offers **Restore main profile**;
 - if a sign-in fails, the message shows the folder where your main profile is.

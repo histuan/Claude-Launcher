@@ -1,12 +1,12 @@
 // Sign-in by snapshot (WINDOWS.md §4). The only code that writes to the default Claude profile.
 // Rules: marker before the stash; the stash is only ever renamed back, never deleted; a live default
 // Claude aborts; a failed restore keeps the marker and reports the exact stash path.
-import { cp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { SignInStatus, StartStep } from '../core/api.js';
 import { isLauncherProfileDir } from '../core/config.js';
 import {
-  accountKeyNames, containsSessionKey, defaultSlot, MARKER_VERSION, newAccountKey, parseMarker, STASH_SUFFIX, type Marker, type MarkerAccount,
+  accountKeyNames, containsSessionKey, defaultSlot, MARKER_VERSION, newAccountKey, parseMarker, STASH_SUFFIX, stashIn, type Marker, type MarkerAccount,
 } from '../core/signIn.js';
 
 export type StartError = 'pending' | 'defaultRunning' | 'reopened' | 'profileInUse' | 'disk' | 'folder' | 'launchFailed';
@@ -37,9 +37,12 @@ export interface SignInDeps {
   launchDefault(): Promise<void>;
   /**
    * Best effort, not awaited: brings the sign-in window to the front once it shows (gives up after ~8 s). Never fails
-   * the sign-in. When it settles, the account keys present at that moment become the baseline.
+   * the sign-in. When it settles, the account keys present at that moment become the baseline. Claude may start
+   * without a window: `openAgain` opens it once more, and does nothing once the sign-in is closing.
    */
-  focusDefault?(): Promise<void>;
+  focusDefault?(openAgain: () => Promise<void>): Promise<void>;
+  /** Whether a folder can go from one to the other with a rename (default: the same drive). */
+  sameDrive?(a: string, b: string): Promise<boolean>;
   freeBytes(dir: string): Promise<number>;
   onStatus(status: SignInStatus): void;
   /** Step timings for sign-in-timings.log: paths and durations only, never cookies, tokens or config values. */
@@ -75,7 +78,26 @@ const COOKIE_DB = ['Cookies', 'Cookies-journal', 'Cookies-wal'].map((f) => path.
 // The login cookie lives in <profile>\Network\Cookies; plain <profile>\Cookies only in old layouts.
 // Partitions\*\Network\Cookies (launch previews) are not looked at.
 const COOKIE_FILES = ['Cookies', 'Cookies-journal', 'Cookies-wal'].flatMap((f) => [path.join('Network', f), f]);
-const exists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false);
+const notFound = (err: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
+/**
+ * Whether something is at `p`, a broken link included. A main profile that could not be checked must not count as
+ * missing, and "not found" is also the answer behind a link to a disconnected drive: false only when the closest thing
+ * above it can be reached, else an error.
+ */
+async function exists(p: string): Promise<boolean> {
+  for (let at = p; ; at = path.dirname(at)) {
+    try {
+      await lstat(at);
+    } catch (err) {
+      if (notFound(err) && path.dirname(at) !== at) continue;
+      throw err;
+    }
+    if (at === p) return true;
+    await stat(at);
+    return false;
+  }
+}
+const sameDrive = async (a: string, b: string): Promise<boolean> => (await stat(a)).dev === (await stat(b)).dev;
 /** Sign in again (1.0.1): the card's previous folder waits here until its new session is in place. */
 const OLD_SUFFIX = '.launcher-old';
 
@@ -100,12 +122,19 @@ export class SignInFlow {
   private baselineReady: Promise<void> = Promise.resolve();
   /** The start() in flight (never rejects), or null. */
   private starting: Promise<unknown> | null = null;
+  /** The second launch of a sign-in Claude without a window: nothing is closed or moved while it runs. */
+  private openingAgain: Promise<void> = Promise.resolve();
+  /** Counts the window waits: only the latest one may open Claude again. */
+  private windowWait = 0;
+  /** %LOCALAPPDATA%\ClaudeLauncher\main-profile: outside Claude-Data, where Claude looks for a renamed folder (#91). */
+  private readonly stashDir: string;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly pollMs: number;
 
   constructor(private readonly deps: SignInDeps) {
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.pollMs = deps.pollMs ?? 500;
+    this.stashDir = path.join(path.dirname(deps.markerFile), 'main-profile');
   }
 
   /** Also true while start() runs: the window close and a second start wait from the first step on. */
@@ -127,11 +156,20 @@ export class SignInFlow {
       throw new Error(`Refusing a profile folder outside ClaudeProfiles: ${account.profileDir}`);
     }
     if (defaultSlot(slot) !== slot) throw new Error(`Refusing a slot that is not a Claude profile folder: ${slot}`);
-    const stash = slot + STASH_SUFFIX;
     const t0 = this.now();
-    if (this.marker || (await exists(this.deps.markerFile)) || (await exists(stash))) return 'pending';
-    // Disk first: do not close the person's Claude for nothing.
-    if ((await this.deps.freeBytes(path.parse(slot).root)) < (this.deps.minFreeBytes ?? 500 * 1024 ** 2)) return 'disk';
+    // All of this first: do not close the person's Claude for nothing.
+    let stash: string;
+    try {
+      if (this.marker || (await exists(this.deps.markerFile)) || (await exists(slot + STASH_SUFFIX))
+        || (await this.leftAside()).length > 0) return 'pending';
+      if ((await this.deps.freeBytes(path.parse(slot).root)) < (this.deps.minFreeBytes ?? 500 * 1024 ** 2)) return 'disk';
+      stash = await this.stashFor(slot);
+      // Even a loose file, which leftAside skips: after a crash the restore would put it back over the main profile.
+      if (await exists(stash)) return 'folder';
+    } catch (err) {
+      console.warn(`Could not check the folders of the sign-in: ${(err as Error).message}`);
+      return 'folder';
+    }
 
     this.step('closing');
     const found = this.deps.listDefaultWindows
@@ -155,22 +193,23 @@ export class SignInFlow {
 
     this.step('preparing');
     const t1 = this.now();
-    const marker: Marker = {
-      version: MARKER_VERSION, state: 'signing-in', slot, stash, stashed: await exists(slot), mainWasRunning,
-      account, startedAt: Date.now(),
-    };
+    let marker: Marker;
     try {
+      marker = {
+        version: MARKER_VERSION, state: 'signing-in', slot, stash, stashed: await exists(slot), mainWasRunning,
+        account, startedAt: Date.now(),
+      };
       await this.writeMarker(marker);
     } catch (err) {
       // Nothing moved yet: give the person their main Claude back.
-      console.warn(`Could not write the sign-in marker: ${(err as Error).message}`);
+      console.warn(`Could not check the main profile or write the sign-in marker: ${(err as Error).message}`);
       await rm(this.deps.markerFile, { force: true }).catch(() => undefined);
       if (mainWasRunning) await this.deps.launchDefault().catch(() => undefined);
       return 'folder';
     }
     if (marker.stashed) {
       try {
-        await this.move(slot, stash);
+        await this.move(slot, stash, false);
       } catch (err) {
         console.warn(`Could not stash the default profile: ${(err as Error).message}`);
         await rm(this.deps.markerFile, { force: true });
@@ -193,8 +232,7 @@ export class SignInFlow {
     // Baseline once the sign-in window shows (nobody can sign in before), so keys a blank Claude writes while starting
     // up never count as a sign-in. Without a window wait: right after the launch.
     this.baselineSet = false;
-    const focus = this.deps.focusDefault;
-    this.baselineReady = (focus ? focus().catch(() => undefined) : Promise.resolve()).then(async () => {
+    this.baselineReady = this.showSignInWindow(marker).then(async () => {
       const keys = accountKeyNames(await this.readConfig(slot)) ?? [];
       if (this.marker !== marker) return;
       this.baseline = keys;
@@ -202,10 +240,32 @@ export class SignInFlow {
       this.baselineSet = true;
       this.log(`start: account keys when the window opened: ${keys.join(', ') || 'none'}`);
     });
-    if (!focus) await this.baselineReady;
+    if (!this.deps.focusDefault) await this.baselineReady;
     this.log('start: total', t0);
     this.deps.onStatus({ phase: 'waiting' });
     return null;
+  }
+
+  /** The launcher's folder, or the 1.0.5 place when that is on another drive: the main profile is never copied. */
+  private async stashFor(slot: string): Promise<string> {
+    try {
+      await mkdir(this.stashDir, { recursive: true });
+      if (await (this.deps.sameDrive ?? sameDrive)(path.dirname(slot), this.stashDir)) return stashIn(this.stashDir, slot);
+      this.log('start: the launcher\'s folder is on another drive: the main profile waits next to its own place');
+    } catch (err) {
+      console.warn(`Could not use ${this.stashDir}: ${(err as Error).message}`);
+    }
+    return slot + STASH_SUFFIX;
+  }
+
+  private async showSignInWindow(marker: Marker): Promise<void> {
+    const wait = ++this.windowWait;
+    await this.deps.focusDefault?.(async () => {
+      if (this.marker !== marker || this.busy || this.windowWait !== wait) return;
+      this.log('no sign-in window yet: Claude opened again');
+      this.openingAgain = this.deps.launchDefault().catch(() => undefined);
+      await this.openingAgain;
+    }).catch(() => undefined);
   }
 
   // ---------- Detection (step 5) ----------
@@ -260,6 +320,7 @@ export class SignInFlow {
     if (!marker || this.busy) return;
     this.busy = true;
     try {
+      await this.openingAgain;
       // Before Claude is ended or anything moves: without its stash, the folder in the slot is the main profile.
       if (!(await this.slotIsThrowaway(marker))) {
         this.log('finish: the slot holds the main profile (no stash); nothing is moved');
@@ -286,6 +347,7 @@ export class SignInFlow {
       if (!isNew && !(await this.sessionSaved(marker.slot))) {
         this.log('finish: the new profile is not signed in; the card\'s folder is kept', t0);
         await this.deps.launchDefault().catch(() => undefined); // the sign-in Claude again, so Wait longer can work
+        void this.showSignInWindow(marker);
         this.notSaved = true;
         this.deps.onStatus({ phase: 'notSaved' });
         return;
@@ -349,6 +411,7 @@ export class SignInFlow {
     if (!marker || this.busy) return;
     this.busy = true;
     try {
+      await this.openingAgain;
       if (!(await this.closeDefault())) return this.failed(marker);
       await this.restore(marker, { phase: 'cancelled' });
     } catch (err) {
@@ -364,10 +427,26 @@ export class SignInFlow {
   /** The marker of an interrupted sign-in, or null. Read before anything else on startup. */
   async pending(): Promise<Marker | null> {
     try {
-      return parseMarker(JSON.parse(await readFile(this.deps.markerFile, 'utf8')));
+      return parseMarker(JSON.parse(await readFile(this.deps.markerFile, 'utf8')), this.stashDir);
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Main profiles in the launcher's folder, with the place each came from (null when its name does not tell). Without a
+   * marker nobody else would mention them: Claude does not look there.
+   */
+  async leftAside(): Promise<{ folder: string; place: string | null }[]> {
+    const found = await readdir(this.stashDir, { withFileTypes: true }).catch(async (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOTDIR' || (err.code === 'ENOENT' && !(await exists(this.stashDir)))) return [];
+      throw err;
+    });
+    const claudeData = path.join(path.dirname(path.dirname(this.deps.markerFile)), 'Claude-Data');
+    return found.filter((entry) => !entry.isFile()).map(({ name }) => ({
+      folder: path.join(this.stashDir, name),
+      place: /^claude_/i.test(name) ? path.join(claudeData, name) : null,
+    }));
   }
 
   /**
@@ -389,6 +468,7 @@ export class SignInFlow {
             return await this.cancel();
           }
         }
+        void this.showSignInWindow(marker);
         this.deps.onStatus({ phase: 'waiting' });
         return;
       }
@@ -489,7 +569,7 @@ export class SignInFlow {
       await this.settleOldFolder(marker);
       if (await exists(marker.stash)) {
         await rm(marker.slot, { recursive: true, force: true, maxRetries: 5 });
-        await this.move(marker.stash, marker.slot);
+        await this.move(marker.stash, marker.slot, false);
       } else if (!marker.stashed) {
         await rm(marker.slot, { recursive: true, force: true, maxRetries: 5 });
       }
@@ -550,12 +630,21 @@ export class SignInFlow {
   private async writeMarker(marker: Marker): Promise<void> {
     await mkdir(path.dirname(this.deps.markerFile), { recursive: true });
     const tmp = `${this.deps.markerFile}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(marker, null, 2)}\n`, 'utf8');
+    const file = await open(tmp, 'w');
+    try {
+      await file.writeFile(`${JSON.stringify(marker, null, 2)}\n`, 'utf8');
+      await file.sync(); // on the disk before the main profile moves: after a power cut it is the only record
+    } finally {
+      await file.close();
+    }
     await rename(tmp, this.deps.markerFile);
   }
 
-  /** Rename with retries (file locks linger a few seconds after a kill); copy + delete across volumes. */
-  private async move(from: string, to: string): Promise<void> {
+  /**
+   * Rename with retries (file locks linger a few seconds after a kill); copy + delete across volumes, except for the
+   * main profile (`copy` false), which is never copied.
+   */
+  private async move(from: string, to: string, copy = true): Promise<void> {
     if (await exists(to)) throw new Error(`Destination already exists: ${to}`);
     const tries = Math.ceil(15_000 / this.pollMs);
     for (let i = 0; ; i++) {
@@ -564,7 +653,7 @@ export class SignInFlow {
         return;
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
-        if (code === 'EXDEV') {
+        if (code === 'EXDEV' && copy) {
           await cp(from, to, { recursive: true, errorOnExist: true, force: false });
           await rm(from, { recursive: true, force: true, maxRetries: 5 });
           return;

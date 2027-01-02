@@ -10,9 +10,11 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ### Fixed
 
-- Recent Claude versions show **Claude's data folder was renamed or moved** while an account is being added, and suggest
-  renaming a folder. The launcher set that folder aside on purpose and puts it back at the end, so the sign-in screen now
-  says to press **OK** and rename nothing.
+- Recent Claude versions stopped with **Claude's data folder was renamed or moved** while an account was being added. The
+  main profile now waits in the launcher's own folder, where Claude does not look (#91).
+- The Claude window to sign in sometimes did not open. The launcher now opens Claude once more when no window shows after
+  about 3 seconds.
+- If the record of an unfinished sign-in is lost, the launcher shows where the main profile is and where to put it back.
 
 ### Changed
 

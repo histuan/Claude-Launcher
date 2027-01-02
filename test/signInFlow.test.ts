@@ -1,8 +1,8 @@
 // Sign-in flow on real temporary folders (runs on Linux and in the windows-latest job). Processes are faked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { SignInStatus } from '../src/core/api.js';
@@ -45,7 +45,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }, opts: { ki
   const target = path.join(userProfile, 'ClaudeProfiles', 'work');
   const w: World = {
     slot,
-    stash: slot + STASH_SUFFIX,
+    stash: path.join(root, 'Local', 'ClaudeLauncher', 'main-profile', 'claude_x'),
     markerFile: path.join(root, 'Local', 'ClaudeLauncher', 'login-pending.json'),
     target,
     account: { id: 'work', label: 'Work', profileDir: target, isNew: opts.isNew ?? true },
@@ -367,13 +367,16 @@ test('abort: the marker cannot be written → nothing stashed, the main Claude i
 });
 
 test('abort: an existing stash is never overwritten', async (t) => {
-  const w = await world(t);
-  await mkdir(w.stash);
-  await writeFile(path.join(w.stash, 'older-main.txt'), 'OLD');
-  assert.equal(await new SignInFlow(w.deps).start(w.slot, w.account), 'pending');
-  assert.equal(await read(path.join(w.stash, 'older-main.txt')), 'OLD');
-  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
-  assert.deepEqual(w.pids, [11]);
+  for (const place of ['here', 'another main profile', '1.0.5']) {
+    const w = await world(t);
+    const stash = place === 'here' ? w.stash : place === '1.0.5' ? w.slot + STASH_SUFFIX : path.join(path.dirname(w.stash), 'Claude');
+    await mkdir(stash, { recursive: true });
+    await writeFile(path.join(stash, 'older-main.txt'), 'OLD');
+    assert.equal(await new SignInFlow(w.deps).start(w.slot, w.account), 'pending', place);
+    assert.equal(await read(path.join(stash, 'older-main.txt')), 'OLD');
+    assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+    assert.deepEqual(w.pids, [11]);
+  }
 });
 
 test('crash while signing in: marker found on startup → restore puts the main profile back', async (t) => {
@@ -904,4 +907,192 @@ test('(1.0.1) the card\'s folder set aside when the finish stopped is put back b
   await flow.cancel();
   assert.match(await read(path.join(w.target, 'Network', 'Cookies')), /sessionKey old/);
   assert.equal(existsSync(w.target + OLD), false);
+});
+
+// ---------- 1.0.6: the main profile waits where Claude does not look (#91) ----------
+
+test('(1.0.6) while the sign-in is open, no renamed folder is left next to the main profile\'s place', async (t) => {
+  const w = await world(t);
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), null);
+  assert.deepEqual(readdirSync(path.dirname(w.slot)), [], 'Claude-Data holds nothing for Claude to find');
+  assert.equal(JSON.parse(await read(w.markerFile)).stash, w.stash);
+  await signInInClaude(w, flow);
+  assert.deepEqual(last(w), { phase: 'done', account: w.account });
+  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+  assert.deepEqual(readdirSync(path.dirname(w.stash)), []);
+});
+
+test('(1.0.6) a sign-in that 1.0.5 left open is restored, continued or finished from the old place', async (t) => {
+  for (const how of ['restore', 'continue', 'adopted'] as const) {
+    const w = await world(t, { mainRunning: false });
+    const old = w.slot + STASH_SUFFIX;
+    await rename(w.slot, old);
+    await mkdir(path.dirname(w.markerFile), { recursive: true });
+    await writeFile(w.markerFile, JSON.stringify({
+      version: 1, state: how === 'adopted' ? 'adopted' : 'signing-in', slot: w.slot, stash: old, stashed: true,
+      mainWasRunning: false, account: w.account, startedAt: 1,
+    }));
+    const flow = new SignInFlow(w.deps);
+    await flow.recover((await flow.pending())!, how === 'continue' ? 'continue' : 'restore');
+    if (how === 'continue') await signInInClaude(w, flow);
+    assert.equal(last(w)?.phase, how === 'restore' ? 'cancelled' : 'done', how);
+    assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN', how);
+    assert.equal(existsSync(old), false, how);
+    assert.equal(existsSync(w.markerFile), false, how);
+  }
+});
+
+test('(1.0.6) the launcher\'s folder on another drive: the main profile waits in the 1.0.5 place, never copied', async (t) => {
+  for (const cancel of [true, false]) {
+    const w = await world(t);
+    w.deps.sameDrive = async () => false;
+    const flow = new SignInFlow(w.deps);
+    assert.equal(await flow.start(w.slot, w.account), null);
+    assert.equal(await read(path.join(w.slot + STASH_SUFFIX, 'main.txt')), 'MAIN');
+    assert.equal(existsSync(w.stash), false);
+    if (cancel) await flow.cancel();
+    else await signInInClaude(w, flow);
+    assert.equal(last(w)?.phase, cancel ? 'cancelled' : 'done');
+    assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+  }
+});
+
+test('(1.0.6) a main profile set aside without a readable marker is reported with its place, and nothing moves', async (t) => {
+  for (const marker of [null, '', '{"version":1}']) {
+    const w = await world(t);
+    await mkdir(path.dirname(w.stash), { recursive: true });
+    await writeFile(path.join(path.dirname(w.stash), 'desktop.ini'), '');
+    const flow = new SignInFlow(w.deps);
+    assert.deepEqual(await flow.leftAside(), [], 'a loose file is not a profile');
+    await rename(w.slot, w.stash);
+    await mkdir(path.join(path.dirname(w.stash), 'Claude'));
+    if (marker !== null) await writeFile(w.markerFile, marker);
+    assert.equal(await flow.pending(), null);
+    assert.deepEqual((await flow.leftAside()).sort((a, b) => (a.folder < b.folder ? -1 : 1)), [
+      { folder: path.join(path.dirname(w.stash), 'Claude'), place: null },
+      { folder: w.stash, place: w.slot },
+    ]);
+    assert.equal(await flow.start(w.slot, w.account), 'pending');
+    assert.equal(await read(path.join(w.stash, 'main.txt')), 'MAIN');
+  }
+  assert.deepEqual(await new SignInFlow((await world(t)).deps).leftAside(), [], 'the folder does not exist yet');
+});
+
+/** As on a disconnected drive: a link whose target is gone, so Windows says "not found" for everything behind it. */
+async function disconnect(dir: string): Promise<() => Promise<void>> {
+  await rename(dir, `${dir}-away`);
+  await symlink(`${dir}-gone`, dir, 'junction');
+  return async () => {
+    await unlink(dir);
+    await rename(`${dir}-away`, dir);
+  };
+}
+
+test('(1.0.6) a set-aside main profile that cannot be checked is not taken for missing: the marker stays', async (t) => {
+  const w = await world(t);
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), null);
+  const back = await disconnect(path.dirname(w.stash));
+  await flow.cancel();
+  assert.deepEqual(last(w), { phase: 'failed', stashPath: w.stash });
+  assert.equal(existsSync(w.markerFile), true);
+  await assert.rejects(flow.leftAside(), 'nor for "nothing set aside"');
+  await back();
+  await flow.recover((await flow.pending())!, 'restore');
+  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+});
+
+test('(1.0.6) the drive of the main profile goes away while Claude closes: nothing starts, Claude is opened again', async (t) => {
+  const w = await world(t);
+  let back!: () => Promise<void>;
+  w.deps.kill = async () => { w.pids = []; back = await disconnect(path.dirname(w.slot)); };
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), 'folder');
+  assert.equal(existsSync(w.markerFile), false, 'no marker says that there was no main profile');
+  assert.equal(w.launches, 1);
+  await back();
+  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+});
+
+test('(1.0.6) a loose file with the main profile\'s name, or a place that cannot be checked: Claude is not even closed', async (t) => {
+  for (const problem of ['file', 'unreachable']) {
+    const w = await world(t);
+    await mkdir(path.dirname(w.stash), { recursive: true });
+    if (problem === 'file') await writeFile(w.stash, 'a file');
+    else await disconnect(path.dirname(w.stash));
+    assert.equal(await new SignInFlow(w.deps).start(w.slot, w.account), 'folder', problem);
+    assert.equal(existsSync(w.markerFile), false, problem);
+    assert.deepEqual(w.pids, [11], problem);
+    assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN', problem);
+  }
+});
+
+test('(1.0.6) a file where the main profile would wait: the 1.0.5 place is used', async (t) => {
+  const w = await world(t);
+  await mkdir(path.dirname(w.markerFile), { recursive: true });
+  await writeFile(path.dirname(w.stash), 'a file');
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), null);
+  assert.equal(await read(path.join(w.slot + STASH_SUFFIX, 'main.txt')), 'MAIN');
+  await flow.cancel();
+  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+});
+
+test('(1.0.6) no sign-in window: Claude is opened again, but never once the sign-in is closing', async (t) => {
+  const w = await world(t, { mainRunning: false });
+  let openAgain!: () => Promise<void>;
+  w.deps.focusDefault = (again) => { openAgain = again; return new Promise(() => undefined); };
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), null);
+  await openAgain();
+  assert.equal(w.launches, 2);
+
+  // Cancel while the second launch is still running: nothing closes or moves before it is over.
+  let launched!: () => void;
+  w.deps.launchDefault = () => new Promise<void>((r) => { launched = () => { w.launches++; w.pids = [33]; r(); }; });
+  const again = openAgain();
+  const cancelled = flow.cancel();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(existsSync(w.stash), true, 'the main profile is not back yet');
+  launched();
+  await Promise.all([again, cancelled]);
+  assert.ok(w.calls.includes('kill:33'), 'the Claude opened again is closed too');
+  assert.deepEqual(last(w), { phase: 'cancelled' });
+  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+
+  w.deps.launchDefault = async () => { w.launches++; };
+  await openAgain();
+  assert.equal(w.launches, 3, 'the main Claude is not opened by a late second launch');
+});
+
+test('(1.0.6) after "not saved yet" opens Claude again, the earlier window wait opens nothing more', async (t) => {
+  const w = await existingCard(t);
+  const waits: (() => Promise<void>)[] = [];
+  w.deps.focusDefault = async (again) => { waits.push(again); };
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), null);
+  await blankClaude(w);
+  await writeFile(cookieFile(w), 'claude.ai otherCookie');
+  await flow.finishByHand();
+  assert.deepEqual(last(w), { phase: 'notSaved' });
+  assert.equal(waits.length, 2);
+  const { launches } = w;
+  await waits[0]!();
+  assert.equal(w.launches, launches);
+  await waits[1]!();
+  assert.equal(w.launches, launches + 1);
+});
+
+test('(1.0.6) Continue after a restart also opens Claude again when no window shows', async (t) => {
+  const w = await world(t, { mainRunning: false });
+  assert.equal(await new SignInFlow(w.deps).start(w.slot, w.account), null);
+  w.pids = [];
+  let openAgain: (() => Promise<void>) | null = null;
+  w.deps.focusDefault = async (again) => { openAgain = again; };
+  const flow = new SignInFlow(w.deps);
+  await flow.recover((await flow.pending())!, 'continue');
+  assert.equal(w.launches, 2);
+  await openAgain!();
+  assert.equal(w.launches, 3);
 });
