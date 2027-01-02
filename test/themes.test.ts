@@ -40,6 +40,7 @@ const PAIRS: [text: string, backgrounds: string[], least: number][] = [
   ['--accent', SURFACES, 3],
   ['--running', SURFACES, 3],
   ['--text-real-name', SURFACES, 3],
+  ['--field-border', ['--bg', '--surface'], 3],
   // The two sides of the switch: on and off.
   ['--text', ['--pill-lit'], 4.5],
   ['--text-real-name', ['--pill'], 4.5],

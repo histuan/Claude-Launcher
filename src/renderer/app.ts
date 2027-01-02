@@ -42,11 +42,14 @@ const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 
 /** Antigravity's side of the switch (2.0.0). */
 let appSwitch: AppSwitch | null = null;
-const inAntigravity = (): boolean => (
-  (appSwitch?.side ?? state.settings?.provider) === 'antigravity' && state.antigravity !== undefined);
+/** Set at the start, in a shell that has settings. */
+let settingsView: SettingsPage | null = null;
+const inAntigravity = (): boolean => appSwitch?.side === 'antigravity' && state.antigravity !== undefined;
 const shownAccounts = (): Account[] => (inAntigravity() ? state.antigravity! : state.accounts);
 /** The same message about the app whose cards are on screen. */
 const aboutApp = (text: string, antigravity = inAntigravity()): string => (antigravity ? text.replaceAll(strings.apps.claude, strings.apps.antigravity) : text);
+
+const ofAntigravity = (id: string): boolean => state.antigravity?.some((a) => a.id === id) ?? false;
 
 const cardName = (a: Account): string => a.label ?? strings.mainAccount;
 const isMain = (a: Account): boolean => a.profileDir === null;
@@ -107,6 +110,12 @@ function updateGreetingForTime(now: Date = new Date()): void {
 /** Only the settings page changes the settings: an answer asked for before a change would bring the old ones back. */
 function useState(next: LauncherState): void {
   state = { ...next, settings: state.settings };
+  if (!appSwitch || state.antigravity) return;
+  // The last card of an app that is not installed was removed: there is no other side anymore.
+  appSwitch.element.remove();
+  appSwitch = null;
+  settingsView?.setProvider('claude');
+  renderSignInAvailability();
 }
 
 function renderName(): void {
@@ -321,6 +330,7 @@ async function openAccount(account: Account, button: HTMLButtonElement, at?: Ope
 }
 
 async function openNow(id: string, at?: OpenAt): Promise<void> {
+  const antigravity = ofAntigravity(id); // the switch can change sides while this waits
   const mine = api.openAccount(id, at);
   opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
@@ -330,7 +340,7 @@ async function openNow(id: string, at?: OpenAt): Promise<void> {
       hidden.delete(id);
       windowless.delete(id);
     }
-    await showResult(result); // on success the launcher closes by itself
+    await showResult(result, antigravity); // on success the launcher closes by itself
   } finally {
     if (opening === mine) opening = null;
   }
@@ -559,6 +569,8 @@ menu.addEventListener('keydown', (e) => {
   const sideways = document.activeElement?.closest('.colors') != null;
   if (e.key === 'ArrowDown' || (sideways && e.key === 'ArrowRight')) items[(index + 1) % items.length]?.focus();
   if (e.key === 'ArrowUp' || (sideways && e.key === 'ArrowLeft')) items[(index - 1 + items.length) % items.length]?.focus();
+  if (e.key === 'Home') items[0]?.focus();
+  if (e.key === 'End') items.at(-1)?.focus();
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {
@@ -603,8 +615,23 @@ byId('dialog-cancel').textContent = strings.cancel;
 byId('dialog-cancel').addEventListener('click', () => dialog.close());
 byId('dialog-other').addEventListener('click', () => dialog.close('other'));
 
-/** Resolves with the typed text (or '' without a field) on confirm, null on cancel. */
-function ask(opts: {
+/** The question on screen and the ones waiting for it, if any. */
+let asked: Promise<void> | null = null;
+
+/**
+ * One question at a time. An error can arrive while Remove still asks: drawn over it, its OK would also confirm the
+ * removal. Resolves with the typed text (or '' without a field) on confirm, null on cancel.
+ */
+function ask(opts: Parameters<typeof askNow>[0]): Promise<string | null> {
+  const answer = asked ? asked.then(() => askNow(opts)) : askNow(opts);
+  // A turn after the answer: who asked still reads `dialog.returnValue` before the next question clears it.
+  const over = (): void => { if (asked === mine) asked = null; };
+  const mine: Promise<void> = answer.then(over, over);
+  asked = mine;
+  return answer;
+}
+
+function askNow(opts: {
   title: string; body?: string; value?: string; confirm: string; danger?: boolean; cancel?: boolean;
   /** Cancel in red (Receive memories warning). */
   cancelDanger?: boolean;
@@ -763,14 +790,15 @@ async function setPhoto(account: Account, dataUrl: string | null): Promise<void>
 
 async function remove(account: Account): Promise<void> {
   const name = cardName(account);
+  const antigravity = ofAntigravity(account.id);
   /** A running account gets "Cancel" / "Close and remove" (its folder is locked while Claude runs). */
   const askRunning = (): Promise<string | null> => ask({
-    title: strings.remove.title, body: aboutApp(strings.remove.runningBody(name)), confirm: strings.remove.closeAndRemove, danger: true,
+    title: strings.remove.title, body: aboutApp(strings.remove.runningBody(name), antigravity), confirm: strings.remove.closeAndRemove, danger: true,
   });
   const isRunning = running.has(account.id);
   const ok = isRunning
     ? await askRunning()
-    : await ask({ title: strings.remove.title, body: aboutApp(strings.remove.body(name)), confirm: strings.remove.confirm, danger: true });
+    : await ask({ title: strings.remove.title, body: aboutApp(strings.remove.body(name), antigravity), confirm: strings.remove.confirm, danger: true });
   if (ok === null) return;
   let result = await api.removeAccount(account.id, isRunning);
   // The "Running" indicator is refreshed every ~3 s: the account may have started in between.
@@ -778,12 +806,13 @@ async function remove(account: Account): Promise<void> {
     if ((await askRunning()) === null) return;
     result = await api.removeAccount(account.id, true);
   }
-  await showResult(result);
+  await showResult(result, antigravity);
   await refreshRunning();
 }
 
 async function closeAccount(account: Account): Promise<void> {
-  await showResult(await api.closeAccount(account.id));
+  const antigravity = ofAntigravity(account.id);
+  await showResult(await api.closeAccount(account.id), antigravity);
   await refreshRunning();
 }
 
@@ -1379,7 +1408,8 @@ async function showResult(result: ActionResult, antigravity = inAntigravity()): 
   renderSignInAvailability();
   if (result.error) {
     const text = strings.errors[result.error];
-    const body = result.error === 'noProfile' ? `${text.body}\n\n${state.signInLog}` : text.body;
+    // The path has the Windows user name in it.
+    const body = result.error === 'noProfile' && !state.settings?.privacy ? `${text.body}\n\n${state.signInLog}` : text.body;
     await ask({
       title: aboutApp(text.title, antigravity), body: aboutApp(body, antigravity), confirm: strings.ok, cancel: false,
     });
@@ -1388,7 +1418,7 @@ async function showResult(result: ActionResult, antigravity = inAntigravity()): 
 
 /** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
 async function openRequest(request: OpenRequest): Promise<void> {
-  const side: Provider = state.antigravity?.some((a) => a.id === request.id) ? 'antigravity' : 'claude';
+  const side: Provider = ofAntigravity(request.id) ? 'antigravity' : 'claude';
   appSwitch?.set(side);
   const account = shownAccounts().find((a) => a.id === request.id);
   const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
@@ -1415,6 +1445,7 @@ async function openRequested(): Promise<void> {
       // Something is being asked or done here: the launcher came to the front and that goes first.
       if (document.querySelector('dialog[open]:not(#tour)')) continue;
       tour.stop(); // it only shows
+      await settingsView?.close();
       await openRequest(request);
     }
   } finally {
@@ -1441,6 +1472,8 @@ let updateRunning = false;
 let updateOffer: string | null = null;
 /** Later was chosen: a re-sent notice only updates the corner link, it does not open the dialog again. */
 let updateDeferred = false;
+/** The notice waiting for another dialog to close. */
+let updateRetry: ReturnType<typeof setTimeout> | undefined;
 
 updateNotes.addEventListener('click', () => void api.updates.openNotes());
 updateReleases.addEventListener('click', () => void api.updates.openReleases());
@@ -1476,12 +1509,14 @@ async function installUpdate(): Promise<void> {
 /** The corner link: the same dialog again; during a sign-in or the memory assistant, the busy message. */
 async function reopenUpdate(): Promise<void> {
   if (!updateOffer) return;
+  clearTimeout(updateRetry);
   const error = await api.updates.show().catch(() => null);
   renderUpdate({ phase: 'available', version: updateOffer });
   if (error) updateError.textContent = strings.update.busy;
 }
 
 function showUpdate(status: UpdateStatus): void {
+  clearTimeout(updateRetry); // newer news take its place
   if (status.phase === 'none') {
     updateOffer = null;
     if (updateDialog.open && !updateRunning) updateDialog.close();
@@ -1495,7 +1530,7 @@ function showUpdate(status: UpdateStatus): void {
     if (updateDeferred && !updateDialog.open) return renderUpdateLink();
     if (!updateDialog.open && document.querySelector('dialog[open]')) {
       renderUpdateLink();
-      setTimeout(() => showUpdate(status), 1_000);
+      updateRetry = setTimeout(() => showUpdate(status), 1_000);
       return;
     }
   }
@@ -1688,6 +1723,7 @@ if (state.settings && api.settings) {
   }, async () => await ask({
     title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
   }) !== null, startTour, toast);
+  settingsView = settingsPage;
   const addSwitch = (): void => {
     if (!state.antigravity || appSwitch) return;
     appSwitch = new AppSwitch(state.settings!.provider, (provider) => {
@@ -1718,7 +1754,7 @@ if (state.settings && api.settings) {
     if (e.key === ',' && e.ctrlKey && !e.altKey && !settingsPage.isOpen) {
       e.preventDefault();
       openSettings();
-    } else if (e.key === 'Escape' && settingsPage.isOpen) settingsPage.close();
+    } else if (e.key === 'Escape') void settingsPage.close();
   });
   // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
   await applyTheme(api, state.settings).catch(() => undefined);

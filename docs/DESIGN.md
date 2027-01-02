@@ -210,7 +210,7 @@ first in a danger dialog.
 
 ### Cards (`.card`)
 160 x 216, surface with border, clay border on hover. "Running" top-left, ⋯ menu top-right, Main badge at the
-bottom.
+bottom. The content starts 40px from the top, so the pictures of a row line up whatever each card has under the name.
 
 A card can have one of six colors (`[data-color]`, the same in every palette, dark text on top): it fills the initial,
 or rings the photo. The color never carries a meaning of its own.
@@ -220,7 +220,8 @@ or rings the photo. The color never carries a meaning of its own.
 clay text and a clay outline instead of a fill.
 
 ### Inputs
-`--bg` fill, 1px border, 8px radius, clay border on focus (no outline).
+`--bg` fill, 1px `--field-border`, 8px radius, clay border on focus (no outline). `--field-border` is 3:1 on `--bg` and
+`--surface` in every palette (`test/themes.test.ts`); `--border` is only for edges that are decoration.
 
 ### Dialogs (`<dialog>`)
 Native modal dialog, opened with `openModal()` in `app.ts` so the focus goes back to the opener on close. Esc

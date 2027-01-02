@@ -2,6 +2,18 @@ import { expect, test } from '@playwright/test';
 import { assertCornerButtonsFitOneRow, expectShot, mock, mountLauncher } from './app.js';
 
 test.describe('Self-update dialog and corner link', () => {
+  test('a version taken back while another dialog was open is not offered after it', async ({ page }) => {
+    await mountLauncher(page);
+    await page.locator('#whatsnew-link').click();
+    await mock.update(page, { phase: 'available', version: '1.1.0' });
+    await expect(page.locator('#update-link')).toBeVisible();
+    await mock.update(page, { phase: 'none' });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(1_200); // it looks again after 1 s
+    await expect(page.locator('#update-link')).toBeHidden();
+    await expect(page.locator('#update')).not.toHaveAttribute('open', '');
+  });
+
   test('available, busy, downloading, installing, failed and deferred corner link', async ({ page }) => {
     await mountLauncher(page);
 

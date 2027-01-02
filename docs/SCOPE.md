@@ -1,5 +1,9 @@
 # Scope — Multi-Account Launcher for Claude (v1, Windows)
 
+This is the scope of 1.0. Section 2.3 also describes what 1.1 added; the light themes, Portuguese and the Tauri updater
+came with 1.1 too, so where sections 3, 5 and 6 say otherwise they are the history of v1. The look of today is in
+`DESIGN.md`.
+
 ## 1. What it is
 
 A single-screen app that **adds** and **opens** Claude Desktop accounts. Each account runs in a separate
@@ -51,7 +55,7 @@ same keys. The messages Windows draws before the page exists are in `src-tauri/s
 - The **first card is always the "Main" account**: the default Claude profile (no `--user-data-dir`). It cannot be removed.
   It shows a small fixed **"Main"** badge that stays even if the card is renamed (0.4.3).
 - "● Running" means the account's **Claude process is open**, not that the account is signed in.
-- The launcher's version (e.g. `v0.4.3`) is shown as small muted text in the bottom-left corner of the window.
+- The launcher's version (e.g. `v0.4.3`) is shown as small muted text in a bottom corner of the window.
 - Single row of cards. Horizontal scrolling only when they do not fit in the window.
 
 ### 2.3 Card ⋯ menu

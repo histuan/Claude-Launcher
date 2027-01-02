@@ -5,6 +5,8 @@
   --surface: #30302e;
   --surface-hover: #383835;
   --border: #3d3d3a;
+  /* The edge of something to type in, 3:1 (WCAG 1.4.11) on --bg and --surface */
+  --field-border: #7b7a73;
   --accent: #d97757;
   --accent-hover: #e08a6d;
   --text: #f5f4ee;
@@ -43,7 +45,7 @@
 }
 /* Other palettes (1.2.0): the same colours under other names. test/themes.test.ts checks the contrast of each. */
 [data-theme="graphite"] {
-  --bg: #171716; --surface: #20201f; --surface-hover: #2a2a29; --border: #363634;
+  --bg: #171716; --surface: #20201f; --surface-hover: #2a2a29; --border: #363634; --field-border: #6b6a66;
   --text: #f4f4f1; --text-email: #b6b5b0; --text-real-name: #9f9e98;
   --accent: #d97757; /* also for its small picture inside another palette */
   --button: #31312f; --button-hover: #3d3d3b; --button-active: #292927; --menu-active: #31312f;
@@ -51,7 +53,7 @@
   --pill: #0c0c0b; --pill-lit: #31312f;
 }
 [data-theme="light"] {
-  --bg: #faf9f5; --surface: #ffffff; --surface-hover: #f4f2ea; --border: #dcd9cd;
+  --bg: #faf9f5; --surface: #ffffff; --surface-hover: #f4f2ea; --border: #dcd9cd; --field-border: #8f8c80;
   --text: #1f1e1d; --text-email: #55544f; --text-real-name: #67665f;
   --accent: #b5512f; --accent-hover: #a04526; --accent-active: #8b3b20; --accent-text: #a04526; --on-accent: #ffffff;
   --danger: #b3362d; --danger-hover: #9c2c24; --danger-active: #86251e; --danger-text: #a82f27; --on-danger: #ffffff;
@@ -62,7 +64,7 @@
 }
 /* Antigravity's side (2.0.0): one dark look, whatever the theme of the other side */
 [data-theme="google"] {
-  --bg: #121316; --surface: #1c1e22; --surface-hover: #272a30; --border: #363a42;
+  --bg: #121316; --surface: #1c1e22; --surface-hover: #272a30; --border: #363a42; --field-border: #686d78;
   --text: #e9eaee; --text-email: #b9bcc5; --text-real-name: #9a9eaa;
   --accent: #a9c4fb; --accent-hover: #c0d4fd; --accent-active: #8fb0f2; --accent-text: #a9c4fb; --on-accent: #0c2352;
   --button: #2a2d34; --button-hover: #363a43; --button-active: #22252b; --menu-active: #2a2d34;
@@ -132,9 +134,10 @@ main {
   scrollbar-width: thin; scrollbar-color: var(--button-hover) transparent;
 }
 .card { position: relative; flex: none; width: var(--card-width); height: var(--card-height); }
+/* From the top: the pictures of a row line up, whatever each card has under the name. 40px = a two-line status above. */
 .card-open {
-  width: 100%; height: 100%; padding: 28px 10px 30px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  width: 100%; height: 100%; padding: 40px 10px 30px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
   border: 1px solid var(--border); border-radius: var(--card-radius);
   background: var(--surface); cursor: pointer; text-align: center;
   transition: border-color .12s, background-color .12s;
@@ -193,10 +196,10 @@ main {
 .note { margin: -24px 0 0; font-size: 12px; color: var(--text-real-name); text-align: center; }
 /* Bottom-right: "Update to X" (after Later) and the version, a link to its release page (title = log path) */
 .corner {
-  position: fixed; right: 12px; bottom: 8px; display: flex; align-items: baseline; gap: 12px;
+  position: fixed; right: 12px; bottom: 2px; display: flex; align-items: baseline; gap: 12px;
   font-size: 11px; user-select: none;
 }
-.corner .text-link { font-size: 11px; }
+.corner .text-link { padding-block: 6px; font-size: 11px; } /* 24px to click on */
 .text-link.version { color: var(--text-real-name); }
 
 /* Sign-in start steps: done ✓, current, next (dimmed) */
@@ -242,7 +245,7 @@ dialog p { margin: 0 0 12px; color: var(--text-email); font-size: 14px; }
 dialog p:empty { display: none; }
 dialog input {
   width: 100%; margin-bottom: 16px; padding: 8px 10px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit;
+  border: 1px solid var(--field-border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit;
 }
 dialog input:focus { border-color: var(--accent); outline: none; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
@@ -280,7 +283,7 @@ img.avatar { object-fit: cover; background: var(--surface); }
 #memories .how li { padding: 2px 0; }
 #memories textarea {
   width: 100%; margin-bottom: 8px; padding: 8px 10px; resize: vertical;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
+  border: 1px solid var(--field-border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
 }
 #memories textarea:focus, #memories textarea.drop { border-color: var(--accent); outline: none; }
 #memories textarea[hidden] { display: none; }
@@ -298,6 +301,11 @@ dialog p.tip { font-size: 12px; color: var(--text-real-name); }
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 13px;
 }
 #memories .files[hidden] { display: none; }
+/* The smallest window: the list says what goes, so the preview gives its place to the buttons. */
+@media (max-height: 560px) {
+  #memories .files { max-height: 110px; }
+  #memories .files:not([hidden]) ~ textarea[readonly] { display: none; }
+}
 #memories .group + .group { margin-top: 6px; }
 #memories .files label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
 #memories .files .folder { font-weight: 600; color: var(--text); }

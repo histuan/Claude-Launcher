@@ -130,6 +130,60 @@ test('adding a Google account makes the card, copies its e-mail and opens it', a
   await expect(page.locator('.card')).toHaveCount(4);
 });
 
+test('the switch leaves with the last Antigravity account when the app is not installed', async ({ page }) => {
+  await mountLauncher(page, both({ provider: 'antigravity' }, { running: [] }));
+  await page.evaluate(() => {
+    const remove = window.launcher.removeAccount.bind(window.launcher);
+    window.launcher.removeAccount = async (id, closeFirst) => {
+      const result = await remove(id, closeFirst);
+      return { ...result, state: { ...result.state, antigravity: undefined } };
+    };
+  });
+  await openCardMenu(page, 1);
+  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await page.locator('#dialog-confirm').click();
+  await expect(page.locator('.card')).toHaveCount(5);
+  await expect(page.locator('.app-switch')).toHaveCount(0);
+  expect(await theme(page)).toBe('warm');
+});
+
+test('a state asked for before the last Antigravity account left does not bring its side back', async ({ page }) => {
+  await mountLauncher(page, both({ provider: 'antigravity' }, { running: [] }));
+  await page.evaluate(() => {
+    const { launcher } = window;
+    const remove = launcher.removeAccount.bind(launcher);
+    launcher.removeAccount = async (id, closeFirst) => {
+      const result = await remove(id, closeFirst);
+      return { ...result, state: { ...result.state, antigravity: undefined } };
+    };
+  });
+  await openCardMenu(page, 1);
+  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await page.locator('#dialog-confirm').click();
+  await expect(page.locator('.app-switch')).toHaveCount(0);
+  await openCardMenu(page, 1); // the answer of the mock to a rename still has the Antigravity accounts
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await page.locator('#dialog-input').fill('Job');
+  await page.locator('#dialog-confirm').click();
+  await expect(page.locator('.card .label').nth(1)).toHaveText('Job');
+  await expect(page.locator('.card')).toHaveCount(5);
+});
+
+test('an error names the app of its account, also after the switch changed sides', async ({ page }) => {
+  await mountLauncher(page, both({}, { running: [] }));
+  await page.evaluate(() => {
+    const open = window.launcher.openAccount.bind(window.launcher);
+    window.launcher.openAccount = async (id, at) => {
+      await new Promise((r) => { setTimeout(r, 400); });
+      return open(id, at);
+    };
+  });
+  await mock.nextError(page, 'openAccount', 'noWindow');
+  await page.locator('.card-open').nth(1).click();
+  await side(page, 'Antigravity').click();
+  await expect(page.locator('#dialog-title')).toHaveText('Claude is starting in the background');
+});
+
 test('keys, moving and shortcuts follow the side on screen', async ({ page }) => {
   await mountLauncher(page, both({ provider: 'antigravity' }, { running: [] }));
   await page.keyboard.press('2');

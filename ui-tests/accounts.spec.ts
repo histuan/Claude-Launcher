@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import {
   activeElementSummary, assertCornerButtonsFitOneRow, expectShot, mock, mountLauncher, openCardMenu,
 } from './app.js';
@@ -69,6 +70,10 @@ test.describe('Accounts and main screen', () => {
     await page.locator('#menu button').nth(4).hover();
     await expectShot(page, '05-menu-hover');
 
+    await page.keyboard.press('End');
+    await expect(page.locator('#menu [role=menuitem]').last()).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(page.locator('#menu [role=menuitem]').first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     expect(await activeElementSummary(page)).toBe('BUTTON | Edit details');
@@ -128,6 +133,39 @@ test.describe('Accounts and main screen', () => {
     await expectShot(page, '06-remove-running');
   });
 
+  test('an error that arrives while Remove asks waits for its answer', async ({ page }) => {
+    await mountLauncher(page);
+    await page.evaluate(() => {
+      const held = window as unknown as { fail: () => void; removed: string[] };
+      held.removed = [];
+      const open = window.launcher.openAccount.bind(window.launcher);
+      window.launcher.openAccount = async (id) => {
+        await new Promise<void>((done) => { held.fail = done; });
+        return open(id);
+      };
+      const remove = window.launcher.removeAccount.bind(window.launcher);
+      window.launcher.removeAccount = (id, closeFirst) => { held.removed.push(id); return remove(id, closeFirst); };
+    });
+    await mock.nextError(page, 'openAccount', 'noWindow');
+
+    await page.locator('.card-open').nth(1).click(); // slow to open
+    await openCardMenu(page, 2);
+    await page.locator('#menu button', { hasText: 'Remove' }).click();
+    const title = await page.locator('#dialog-title').innerText();
+    await page.evaluate(async () => {
+      (window as unknown as { fail: () => void }).fail();
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    await expect(page.locator('#dialog-title')).toHaveText(title);
+    await expect(page.locator('#dialog-cancel')).toBeVisible();
+
+    await page.locator('#dialog-cancel').click();
+    await expect(page.locator('#dialog-title')).toHaveText('Claude is starting in the background');
+    await page.locator('#dialog-confirm').click();
+    await expect(page.locator('#dialog')).not.toHaveAttribute('open', '');
+    expect(await page.evaluate(() => (window as unknown as { removed: string[] }).removed)).toEqual([]);
+  });
+
   test('edit details dialog and email validation', async ({ page }) => {
     await mountLauncher(page);
 
@@ -164,6 +202,16 @@ test.describe('Accounts and main screen', () => {
     await expect(page.locator('#dialog')).toHaveAttribute('open', '');
     await expect(page.locator('#dialog-title')).toHaveText('Sign-in is turned off');
     await expectShot(page, '21-signin-off-dialog');
+  });
+
+  test('privacy mode leaves the log path out of the sign-in message', async ({ page }) => {
+    for (const privacy of [false, true]) {
+      await mountLauncher(page, { state: { signInAvailable: false, settings: { ...DEFAULT_SETTINGS, privacy } } });
+      const { signInLog } = await page.evaluate(() => window.launcher.getState());
+      await page.locator('#add-account').click({ force: true });
+      await expect(page.locator('#dialog-title')).toHaveText('Sign-in is turned off');
+      expect((await page.locator('#dialog-body').innerText()).includes(signInLog)).toBe(!privacy);
+    }
   });
 
   test('diagnostics copy success and failure feedback', async ({ page }) => {

@@ -51,6 +51,8 @@ test.describe('Portuguese', () => {
     await page.click('#dialog-confirm');
     await dropMemoryZip(page, SAMPLE_MEMORY_ZIP_BASE64);
     expect(await cutOff(page)).toEqual([]);
+    await expect(page.locator('#memories-files')).toBeVisible();
+    await expect(page.locator('#memories-next'), 'no scrolling to go on').toBeInViewport({ ratio: 1 });
     await expectShot(page, 'pt-memories-720x480');
     await page.locator('#memories-file-input, #memories input[type=file]').first().setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(400_000, 'a') });
     await expect(page.locator('#memories-error')).toContainText(/^Este texto tem mais de [\d.]+ caracteres/);
@@ -101,10 +103,46 @@ test.describe('Portuguese', () => {
       await expect(page.locator('#tour-offer')).toBeVisible();
       await mock.update(page, { phase: 'available', version: '1.12.10' });
       await page.click('#update-later');
+      await expect(page.locator('#update-link')).toBeVisible();
       const [offer, links] = await page.evaluate(() => ['#tour-offer', '#update-link'].map((s) => document.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect));
       expect(offer!.right).toBeLessThan(links!.left);
     });
   }
+
+  test('leaving the settings waits for what is being saved, another language included', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await page.evaluate(() => {
+      const set = window.launcher.settings!.set.bind(window.launcher.settings);
+      window.launcher.settings!.set = async (change) => {
+        await new Promise((r) => { setTimeout(r, 400); });
+        return set(change);
+      };
+    });
+    await page.click('#settings-open');
+    await page.getByLabel('Language').selectOption('pt');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#settings-title')).toBeVisible();
+    await expect(page.locator('#add-account')).toBeVisible();
+    await expect(page.locator('#add-account')).toContainText('Adicionar conta');
+    await expect(page.locator('.settings')).toBeHidden();
+  });
+
+  test('another language waits for a dialog that is open', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await page.click('#settings-open');
+    await mock.update(page, { phase: 'available', version: '1.2.0' });
+    await expect(page.locator('#update')).toHaveAttribute('open', '');
+    // Under the dialog, like a file picked before it: a person cannot reach the list now.
+    await page.locator('#setting-language').evaluate((list: HTMLSelectElement) => {
+      list.value = 'pt';
+      list.dispatchEvent(new Event('change'));
+    });
+    await page.waitForTimeout(800);
+    await expect(page.locator('#update')).toHaveAttribute('open', '');
+    await expect(page.locator('#settings-title')).toHaveText('Settings');
+    await page.click('#update-later');
+    await expect(page.locator('#settings-title')).toHaveText('Configurações');
+  });
 
   test('another language is drawn at once, back in the settings', async ({ page }) => {
     await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
