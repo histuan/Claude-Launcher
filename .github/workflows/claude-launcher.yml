@@ -60,6 +60,10 @@ jobs:
         run: npm ci
       - if: steps.version.outputs.new
         run: npm test
+      # The same Rust tests as in the PR, which may not have had what is in main now. No shared cache where it is signed.
+      - if: steps.version.outputs.new
+        shell: bash
+        run: npm run build:web && cargo test --manifest-path src-tauri/Cargo.toml
       # Signed for the launcher's own updater (docs/DEVELOPMENT.md → "Update files and the release key").
       - name: Build and sign the installer
         if: steps.version.outputs.new
