@@ -73,9 +73,11 @@ Confirmed again in the 0.4.5 test: every copy of the cookie database fails with 
 few seconds after "Close this account"; the card says "Checking…" meanwhile (up to ~10 s), then updates.
 
 A session can also end with the cookie and the account keys still there. Claude then writes `windowSizeWasSignedIn: false` in
-`config.json`, and that alone makes the card say "Not signed in" (#59, Tauri version). Clicking the card of a closed account
+`config.json`, and that alone makes the card say "Not signed in" (#59, Tauri version), once the launcher has opened the account
+since its last sign-in: a new sign-in is ended by force, and the file can still be the one of its sign-in screen. Clicking the card of a closed account
 that is signed out offers **Sign in again**, because Claude's own sign-in screen cannot finish on an extra account
-(`docs/WINDOWS.md` §4). **Open anyway** is there in case the card is wrong.
+(`docs/WINDOWS.md` §4). **Open anyway** is there in case the card is wrong. A shortcut to such an account shows the launcher
+with the same question.
 
 ## 3. Look
 
