@@ -28,6 +28,43 @@ test.describe('First-run tour', () => {
     expect(await offered(page)).toEqual([{ tourOffered: true }]);
   });
 
+  test('the offer covers nothing in the smallest window, nor the settings', async ({ page }) => {
+    const covered = () => page.evaluate(() => {
+      const offer = document.querySelector('#tour-offer')!.getBoundingClientRect();
+      return offer.width === 0 ? [] : [...document.querySelectorAll('#add-account, #signin-note, .corner button')].filter((el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.left < offer.right && box.right > offer.left && box.top < offer.bottom && box.bottom > offer.top;
+      }).map((el) => el.id);
+    });
+    const viewport = { width: 720, height: 480 };
+    await mountLauncher(page, { offerTour, state: { ...withSettings(), antigravity: [] }, viewport });
+    await expect(page.locator('#tour-offer')).toBeVisible();
+    expect(await covered()).toEqual([]);
+    await mock.update(page, { phase: 'available', version: '1.2.0' });
+    await page.click('#update-later');
+    await expect(page.locator('#update-link')).toBeVisible();
+    await expect(page.locator('#tour-start')).toBeVisible();
+    expect(await covered()).toEqual([]);
+    await page.click('#settings-open');
+    await expect(page.locator('#tour-offer')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tour-offer')).toBeVisible();
+
+    await mountLauncher(page, { offerTour, state: { ...withSettings(), signInAvailable: false }, viewport });
+    await expect(page.locator('#signin-note')).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await covered()).toEqual([]);
+  });
+
+  test('a shortcut clicked during the tour ends it and opens its account', async ({ page }) => {
+    await mountLauncher(page, { offerTour, state: withSettings() });
+    await page.click('#tour-start');
+    await expect(title(page)).toHaveText('Your greeting');
+    await mock.openRequest(page, { id: 'work', error: null });
+    await expect.poll(async () => (await mock.getCalls(page)).openAccount.map(([id]) => id)).toEqual(['work']);
+    await expect(page.locator('#tour')).toBeHidden();
+  });
+
   test('it is not offered again, nor in a shell without settings', async ({ page }) => {
     await mountLauncher(page, { state: withSettings({ tourOffered: true }) });
     await page.waitForTimeout(300);
@@ -43,7 +80,24 @@ test.describe('First-run tour', () => {
     await page.waitForTimeout(700);
     await expect(page.locator('#tour-offer')).toBeHidden();
     await page.click('#whatsnew-close');
-    await expect(page.locator('#tour-offer')).toContainText('New: a one-minute tour');
+    await expect(page.locator('#tour-offer')).toContainText('There is a tour now.');
+  });
+
+  test('the card stands clear of the card menu at every width', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { accounts } = createSampleState();
+    const five = [...accounts, { ...accounts[1]!, id: 'fifth' }].slice(0, 5);
+    await mountLauncher(page, { state: { ...withSettings({ tourOffered: true }), accounts: five }, viewport: { width: 720, height: 480 } });
+    await page.click('#settings-open');
+    await page.click('#setting-tour');
+    for (let i = 0; i < 2; i += 1) await page.keyboard.press('ArrowRight');
+    await expect(title(page)).toHaveText('Card menu');
+    for (let width = 720; width <= 1000; width += 20) {
+      await page.setViewportSize({ width, height: 480 });
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await page.waitForTimeout(60);
+      await expectClear(page);
+    }
   });
 
   for (const size of [{ width: 720, height: 480 }, { width: 1100, height: 700 }]) {

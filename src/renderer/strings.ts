@@ -142,10 +142,10 @@ export const strings = {
   },
   /** First-run tour (1.5.0). */
   tour: {
-    offerNew: 'First time here? See where everything is.',
-    offerUpdated: 'New: a one-minute tour of everything.',
+    offerNew: 'First time here?',
+    offerUpdated: 'There is a tour now.',
     offerLabel: 'Tour',
-    start: 'Show me',
+    start: 'Show me around',
     refuse: 'Not now',
     /** After Not now or Skip. */
     later: 'The tour is in Settings → Help',

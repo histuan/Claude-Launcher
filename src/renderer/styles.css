@@ -511,6 +511,10 @@ dialog .text-link { color: var(--accent-text); }
 .tour-offer span { margin-right: 8px; }
 .tour-offer .dialog-buttons { gap: 4px; }
 .tour-offer .dialog-buttons button { padding: 3px 12px; border-radius: 999px; }
+body:has(> .settings:not([hidden])) > .tour-offer { display: none; }
+/* No room for it under the note. Between Add account and the links only the buttons fit, and they say enough */
+@media (max-height: 560px) { main:has(#signin-note:not([hidden])) ~ .tour-offer { display: none; } }
+@media (max-width: 870px) { .tour-offer { padding-left: 3px; } .tour-offer span { display: none; } }
 /* Refusing is one click away, but it does not compete */
 :is(#tour-refuse, #tour-skip):not(:hover, :active) { background: none; color: var(--text-email); }
 
@@ -532,7 +536,7 @@ dialog .text-link { color: var(--accent-text); }
 #tour-card .dialog-buttons { margin-top: 16px; }
 #tour-skip { margin-right: auto; }
 /* Narrow enough to stand beside one card in the middle of the smallest window */
-@media (max-width: 870px) {
+@media (max-width: 920px) {
   #tour-card { width: 240px; padding: 16px; }
   #tour-card .dialog-buttons button { padding: 8px 11px; }
   #tour-skip { margin-left: -11px; }

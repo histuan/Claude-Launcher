@@ -34,6 +34,7 @@ export class Tour {
     this.back.addEventListener('click', () => this.go(this.at - 1));
     this.next.addEventListener('click', () => (this.onLast ? dialog.close('done') : this.go(this.at + 1)));
     dialog.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === 'ArrowRight' && !this.onLast) this.go(this.at + 1);
       if (e.key === 'ArrowLeft') this.go(this.at - 1);
     });
@@ -47,8 +48,9 @@ export class Tour {
     this.steps = steps.filter((step) => step.parts().some((part) => part && part.getClientRects().length > 0));
     if (this.steps.length === 0) return;
     this.dialog.returnValue = '';
+    this.write(0); // first: a screen reader reads the dialog as it opens
     open(this.dialog);
-    this.go(0);
+    this.place();
     this.next.focus();
   }
 
@@ -58,6 +60,12 @@ export class Tour {
 
   private go(to: number): void {
     if (to < 0) return;
+    this.write(to);
+    this.leave();
+    this.place();
+  }
+
+  private write(to: number): void {
     this.at = to;
     const step = this.steps[to]!;
     this.title.textContent = step.title;
@@ -68,8 +76,11 @@ export class Tour {
     if ((to === 0 && document.activeElement === this.back) || (this.onLast && document.activeElement === this.skip)) this.next.focus();
     this.back.hidden = to === 0;
     this.skip.hidden = this.onLast;
-    this.leave();
-    this.place();
+  }
+
+  /** Something else asks for the window. */
+  stop(): void {
+    this.dialog.close();
   }
 
   /** The window changed size, or the cards were drawn again. */

@@ -11,7 +11,7 @@ show it, and the Português phase translates it too).
   who never saw the parts added since 1.0.
 - A line in the bottom left corner, never a dialog: the launcher is opened to get to an account, and the offer must not
   be in the way of that. After an update it waits until the list of changes is closed.
-- **Not now** → "The tour is in Settings → Help". The offer never comes back by itself. **Show me** → the tour starts.
+- **Not now** → "The tour is in Settings → Help". The offer never comes back by itself. **Show me around** → the tour starts.
   Ignored, it is there again on the next start.
 - **Settings → Help → Take the tour** starts it again at any time.
 
