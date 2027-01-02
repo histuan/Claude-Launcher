@@ -111,6 +111,14 @@ test.describe('Real Tauri app: sign-in (Step 7)', () => {
           return app;
         },
       });
+    } catch (error) {
+      // Where the sign-in stopped: its log, what runs and which folders are where.
+      console.log([
+        logText(env),
+        ...claudes(env).map((p) => `running: ${p.pid} window=${p.hasWindow} ${p.commandLine}`),
+        ...[f.slot, f.stash, f.card].map((dir) => `${dir}: ${existsSync(dir) ? ownerOf(dir) ?? 'no owner' : 'missing'}`),
+      ].join('\n'));
+      throw error;
     } finally {
       for (const app of apps) await app.close();
       killFakeProcesses(env.root);
