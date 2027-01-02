@@ -99,6 +99,11 @@ impl Requests {
         true
     }
 
+    /// Asked for in the moment it takes to close, with the window already gone.
+    fn closing_with_work(&self) -> bool {
+        self.stage == Stage::Closing && (self.window_wanted || !self.waiting.is_empty())
+    }
+
     /// Asked for in the moment it takes to quit: who goes on, a thread with no window (`Quiet`) or the page.
     fn resume(&mut self) -> Option<Stage> {
         if !self.window_wanted && self.waiting.is_empty() {
@@ -180,16 +185,32 @@ pub fn keep_running(app: &AppHandle) -> bool {
         None => false,
         Some(Stage::Window) => {
             app.state::<accounts::AccountsState>().allow_actions();
-            show_page(app);
+            if app.get_webview_window("main").is_some() {
+                show_page(app);
+            } else {
+                // The person closed it meanwhile: there is no page to open the accounts.
+                app.state::<OpenRequests>().with(|r| r.stage = Stage::Quiet);
+                work_apart(app);
+            }
             true
         }
         Some(_) => {
-            let app = app.clone();
-            // Not on this thread: WebView2 would wait for it forever.
-            std::thread::spawn(move || work(&app));
+            work_apart(app);
             true
         }
     }
+}
+
+/// Not on the thread of the event loop: WebView2 would wait for it forever.
+fn work_apart(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || work(&app));
+}
+
+/// The person closed the window while the launcher was about to quit with something still to open. True = not yet: that
+/// quit comes in a moment, and `keep_running` decides then.
+pub fn quits_soon_with_work(app: &AppHandle) -> bool {
+    app.state::<OpenRequests>().with(|r| r.closing_with_work())
 }
 
 /// False while the page still has accounts to open: the launcher does not close after the first one. After a true,
@@ -316,12 +337,18 @@ mod tests {
         r.add(Some("work".into()));
         assert!(!r.close(), "the page still has one to open");
         assert_eq!(r.stage, Stage::Window);
+        assert!(
+            !r.closing_with_work(),
+            "closing the window by hand closes the launcher"
+        );
         r.waiting.clear();
 
         assert!(r.close());
         assert_eq!(r.resume(), None, "nothing came: it closes");
+        assert!(!r.closing_with_work());
 
         r.add(Some("home".into()));
+        assert!(r.closing_with_work(), "also with the window closed by hand");
         assert_eq!(r.resume(), Some(Stage::Window));
         assert_eq!(r.waiting, [request("home")], "the page takes it");
         r.waiting.clear();

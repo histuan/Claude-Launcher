@@ -155,11 +155,14 @@ fn main() {
     match built {
         Ok(app) => {
             app.run(|app_handle, event| {
-                if let RunEvent::ExitRequested {
-                    code: Some(0), api, ..
-                } = &event
-                {
-                    if open_request::keep_running(app_handle) {
+                if let RunEvent::ExitRequested { code, api, .. } = &event {
+                    let stays = match code {
+                        Some(0) => open_request::keep_running(app_handle),
+                        // The last window closed.
+                        None => open_request::quits_soon_with_work(app_handle),
+                        Some(_) => false,
+                    };
+                    if stays {
                         api.prevent_exit();
                     }
                 }

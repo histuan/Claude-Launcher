@@ -601,6 +601,12 @@ impl<S: FlowSystem> SignInFlow<S> {
             }
         }
 
+        // Closed while Claude was closing, which takes seconds: the last moment with nothing to put back.
+        if self.lock().closing {
+            self.reopen_main_if_needed(main_was_running);
+            return Err(ActionError::Pending);
+        }
+
         // 3. Prepare clean profile: write marker and rename Main profile to stash.
         self.step(StartStep::Preparing);
         let t1 = self.sys.now();
