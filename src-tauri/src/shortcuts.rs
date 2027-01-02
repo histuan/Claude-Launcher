@@ -99,19 +99,14 @@ pub fn name_process(app_id: &str) {
     }
 }
 
-/// Debug builds leave it alone: Windows keeps one list per app id, and it would point to them.
-pub fn refresh_jump_list(app: &AppHandle, cfg: &LauncherConfig) {
-    if cfg!(debug_assertions) {
-        return;
-    }
+fn jump_list_items(cfg: &LauncherConfig) -> Items {
     // One Antigravity card that nobody named is not worth a line.
     let several = cfg.antigravity.len() > 1;
     let antigravity = cfg
         .antigravity
         .iter()
         .filter(|a| several || a.label.is_some());
-    let items: Items = cfg
-        .accounts
+    cfg.accounts
         .iter()
         .filter(|a| usable(a))
         .map(|a| (a.id.clone(), card_name(a).to_string()))
@@ -120,7 +115,15 @@ pub fn refresh_jump_list(app: &AppHandle, cfg: &LauncherConfig) {
                 .filter(|a| usable(a))
                 .map(|a| (a.id.clone(), format!("Antigravity: {}", card_name(a)))),
         )
-        .collect();
+        .collect()
+}
+
+/// Debug builds leave it alone: Windows keeps one list per app id, and it would point to them.
+pub fn refresh_jump_list(app: &AppHandle, cfg: &LauncherConfig) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let items = jump_list_items(cfg);
     let state = app.state::<JumpList>();
     if std::mem::replace(&mut *lock(&state.wanted), items.clone()) == items {
         return;
@@ -431,6 +434,22 @@ mod tests {
             Ok(())
         });
         list.bring_up_to_date(|_| panic!("an older thread has nothing left to write"));
+    }
+
+    #[test]
+    fn the_first_antigravity_account_is_in_the_list_only_next_to_another_one() {
+        let mut cfg = store::default_config();
+        cfg.accounts = vec![account("main", None)];
+        cfg.antigravity = vec![account("antigravity-main", None)];
+        let names = |cfg: &LauncherConfig| -> Vec<String> {
+            jump_list_items(cfg).into_iter().map(|(_, n)| n).collect()
+        };
+        assert_eq!(names(&cfg), ["Main"]);
+        cfg.antigravity.push(account("lab", Some("Lab")));
+        assert_eq!(
+            names(&cfg),
+            ["Main", "Antigravity: Main", "Antigravity: Lab"]
+        );
     }
 
     /// Windows keeps the list under an app id of this test, which is removed at the end.

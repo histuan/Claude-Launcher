@@ -1881,6 +1881,35 @@ fn f15_t7_transient_process_query_error_during_finish_retries_and_preserves_sess
         .any(|l| l.contains("process query failed, retrying")));
 }
 
+/// The page may be gone before it hears of it, and with it the only word about where the main profile is.
+#[test]
+fn closing_while_a_failure_is_being_told_waits_to_say_it() {
+    let flow = make_flow("close-during-failed", WorldOpts::default());
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+    let settles = Arc::new(Mutex::new(None));
+    let (seen, closer) = (Arc::clone(&settles), Arc::downgrade(&flow));
+    {
+        let mut g = flow.sys.state.lock().unwrap();
+        g.fail_list_pids = Some("Win32 snapshot error".into());
+        g.status_hook = Some(Arc::new(move |status| {
+            if matches!(status, SignInStatus::Failed { .. }) {
+                *seen.lock().unwrap() = Some(closer.upgrade().unwrap().begin_closing());
+            }
+        }));
+    }
+    flow.cancel();
+    assert_eq!(*settles.lock().unwrap(), Some(true));
+    assert!(matches!(
+        flow.cancel_and_wait_for_close(),
+        Some(SignInStatus::Failed {
+            stash_path: Some(_)
+        })
+    ));
+}
+
 #[test]
 fn persistent_process_query_error_during_finish_or_cancel_keeps_marker_and_stash() {
     for how in ["finish", "cancel", "close"] {
@@ -3948,6 +3977,45 @@ fn nothing_begins_or_finishes_once_the_launcher_is_closing_unless_it_stays() {
     assert!(!flow.sys.card.exists(), "closing settles it, not this");
     assert_eq!(flow.cancel_and_wait_for_close(), None);
     assert_eq!(flow.sys.last_status(), Some(SignInStatus::Cancelled));
+}
+
+#[test]
+fn closing_the_launcher_while_claude_closes_moves_nothing_and_opens_claude_again() {
+    let flow = make_flow("close-during-close", WorldOpts::default());
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+    let closed_rx = Arc::new(Mutex::new(closed_rx));
+    let closer = Arc::downgrade(&flow);
+    let still_waiting = Arc::clone(&closed_rx);
+    flow.sys.state.lock().unwrap().in_use_hook = Some(Box::new(move |_, _| {
+        let waiting = closer.upgrade().unwrap();
+        let tx = closed_tx.clone();
+        std::thread::spawn(move || {
+            waiting.cancel_and_wait_for_close();
+            tx.send(()).unwrap();
+        });
+        let early = still_waiting
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_millis(100));
+        assert!(early.is_err(), "closing waits for the start");
+        Ok(false)
+    }));
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Pending)
+    );
+    closed_rx
+        .lock()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert!(!flow.sys.paths.marker_file().exists());
+    assert_eq!(flow.sys.phases(), vec!["starting:closing"]);
+    assert_eq!(
+        fs::read_to_string(flow.sys.slot.join("main.txt")).unwrap(),
+        "MAIN"
+    );
+    assert_eq!(flow.sys.launches(), 1, "the main Claude comes back");
 }
 
 // 1.0.6 lesson 4: the wait for the first window stays over after NotSaved, or it would open a second Claude.
