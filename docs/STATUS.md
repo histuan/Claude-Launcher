@@ -1,6 +1,6 @@
 # Status
 
-**Current state:** **v1.0.5 released** (Electron remains the only shipped app). The Tauri 2 migration for **1.1.0**
+**Current state:** **v1.0.6 in review** (#91; 1.0.5 is released and Electron remains the only shipped app). The Tauri 2 migration for **1.1.0**
 (#83, 10 steps) is in progress: Step 1 added the `src-tauri/` scaffold with placeholder sample data only, the typed
 `window.launcher` bridge (`src/renderer/tauriBridge.ts`), `npm run build:web`, a separate CI workflow
 (`.github/workflows/tauri.yml`), and the `== rust` step in `tools/check.ps1`. Step 2 replaced the Electron screenshot
@@ -119,7 +119,14 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
 
 ## How to test
 
-### Unreleased: sign-in without Claude's folder message (#91)
+### 1.0.6 (release)
+
+Before the merge, do not install the PR build or run `npm start` on a PC in daily use: both save `lastSeenVersion = 1.0.6`.
+
+After the merge, with 1.0.5 installed: update from the launcher. It opens again with **What's new in 1.0.6**, once, and
+the accounts are still signed in. Then follow the steps below.
+
+### 1.0.6: sign-in without Claude's folder message (#91)
 
 1. Back up `%LOCALAPPDATA%\Claude-Data\claude_<id>`. Open the launcher and choose **Add account**.
 2. The Claude window to sign in opens by itself, and **Claude's data folder was renamed or moved** does not appear. While

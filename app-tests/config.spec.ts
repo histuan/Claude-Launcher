@@ -5,7 +5,7 @@ import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { parseConfig, type LauncherConfig } from '../src/core/config.js';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, FAKE_CLAUDE_FAMILY,
+  APP_VERSION, assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, FAKE_CLAUDE_FAMILY,
   findNativeDialogs, launchTauriApp, seedFakeCookies, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
 } from './launcher.js';
 
@@ -110,12 +110,12 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       await expect(app.page.locator('.card')).toHaveCount(1);
       await expect(app.page.locator('.card .label').first()).toHaveText('Main');
       await expect(app.page.locator('.name')).toHaveText('JohnDoe');
-      await expect(app.page.locator('#version')).toHaveText('v1.0.5');
+      await expect(app.page.locator('#version')).toHaveText(`v${APP_VERSION}`);
       await expect(app.page.locator('#whatsnew')).not.toHaveAttribute('open', '');
 
       const cfg = await waitForConfig(
         env.configFile,
-        (c) => c.lastSeenVersion === '1.0.5' && c.windowsName === 'JohnDoe',
+        (c) => c.lastSeenVersion === APP_VERSION && c.windowsName === 'JohnDoe',
       );
       const verified = readAndVerifyConfigRoundTrip(env.configFile);
       // The background lookup and self-check may save these between the two reads.
@@ -237,6 +237,8 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       claudeApp: { exe: env.fakeClaudeExe, family: FAKE_CLAUDE_FAMILY },
       defaultProfile: mainSlot,
       claudeCheck: { version: '9.9.9.0', failed: [] },
+      // Already seen, so What's new stays closed whatever version is being tested.
+      lastSeenVersion: APP_VERSION,
     };
 
     mkdirSync(env.photosDir, { recursive: true });
@@ -268,7 +270,7 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       expect(verified.defaultProfile).toBe(mainSlot);
       expect(verified.knownUpdate).toBe(fixture.expected.knownUpdate);
       expect(verified.claudeCheck).toEqual(isolatedCfg.claudeCheck);
-      expect(verified.lastSeenVersion).toBe(fixture.expected.lastSeenVersion);
+      expect(verified.lastSeenVersion).toBe(APP_VERSION);
       expect(verified.accounts[1]?.signedIn).toBe(true);
       expect(verified.accounts[2]?.signedIn).toBe(false);
       expect(errors).toEqual([]);
@@ -320,6 +322,9 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
     const outside = captureOutsideSnapshots();
     const env = createIsolatedEnv('app-whatsnew-');
     mkdirSync(env.dataDir, { recursive: true });
+    // The version just before the running one, so exactly one entry is new.
+    const previousVersion = [...readFileSync('CHANGELOG.md', 'utf8').matchAll(/^## \[(\d[^\]]*)\]/gm)][1]?.[1];
+    expect(previousVersion).toBeTruthy();
     writeFileSync(env.configFile, `${JSON.stringify({
       version: 1,
       greetingName: null,
@@ -329,26 +334,26 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
       defaultProfile: null,
       knownUpdate: null,
       claudeCheck: { version: '9.9.9.0', failed: [] },
-      lastSeenVersion: '1.0.4',
+      lastSeenVersion: previousVersion,
     }, null, 2)}\n`, 'utf8');
 
     const first = await launchTauriApp(env, { username: 'JohnDoe' });
     const firstErrors = trackPageErrors(first.page);
     try {
       await expect(first.page.locator('#whatsnew')).toHaveAttribute('open', '');
-      await expect(first.page.locator('#whatsnew-title')).toHaveText("What's new in 1.0.5");
+      await expect(first.page.locator('#whatsnew-title')).toHaveText(`What's new in ${APP_VERSION}`);
       await expect(first.page.locator('#whatsnew .tag', { hasText: 'New' })).toHaveCount(1);
       await first.page.locator('#whatsnew-close').click();
       await expect(first.page.locator('#whatsnew')).not.toHaveAttribute('open', '');
 
-      await waitForConfig(env.configFile, (c) => c.lastSeenVersion === '1.0.5');
+      await waitForConfig(env.configFile, (c) => c.lastSeenVersion === APP_VERSION);
       readAndVerifyConfigRoundTrip(env.configFile);
       expect(firstErrors).toEqual([]);
     } finally {
       await first.close();
     }
 
-    // Reopen: lastSeenVersion is now 1.0.5, so What's new must not open automatically.
+    // Reopen: lastSeenVersion is now the running version, so What's new must not open automatically.
     const second = await launchTauriApp(env, { username: 'JohnDoe' });
     const secondErrors = trackPageErrors(second.page);
     try {
@@ -381,8 +386,8 @@ test.describe('Real Tauri app: config, photos, What\'s new and single instance',
     const thirdErrors = trackPageErrors(third.page);
     try {
       await expect(third.page.locator('#whatsnew')).toHaveAttribute('open', '');
-      await expect(third.page.locator('#whatsnew-title')).toHaveText("What's new in 1.0.5");
-      await waitForConfig(env.configFile, (c) => c.lastSeenVersion === '1.0.5');
+      await expect(third.page.locator('#whatsnew-title')).toHaveText(`What's new in ${APP_VERSION}`);
+      await waitForConfig(env.configFile, (c) => c.lastSeenVersion === APP_VERSION);
       expect(thirdErrors).toEqual([]);
     } finally {
       await third.close();
