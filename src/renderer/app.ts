@@ -316,7 +316,8 @@ async function openNow(id: string, at?: OpenAt): Promise<void> {
   opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
     const result = await mine;
-    if (!result.error) { // its window is back: no need to wait for the next look
+    // Its window is back: no need to wait for the next look. A second click is ignored, so it brings nothing back.
+    if (!result.error && opening === mine) {
       hidden.delete(id);
       windowless.delete(id);
     }
