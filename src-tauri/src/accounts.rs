@@ -14,7 +14,7 @@ use crate::antigravity;
 use crate::api::{Account, ActionError, ActionResult, CardColor, LauncherState};
 use crate::claude::cookies::{
     claude_version, now_unix_ms, profile_account_keys, profile_ever_signed_in, read_cookie_columns,
-    read_session_cookie, remove_leftover_copies, CookieCheck, SESSION_COOKIE,
+    read_session_cookie, remove_leftover_copies, session_ended, CookieCheck, SESSION_COOKIE,
 };
 use crate::claude::lookup::ClaudeSource;
 use crate::claude::profile::{
@@ -65,6 +65,10 @@ impl SignedInDeps for LiveSignedInDeps {
 
     fn account_keys(&self, profile_dir: &str) -> Option<Vec<String>> {
         profile_account_keys(Path::new(profile_dir))
+    }
+
+    fn session_ended(&self, profile_dir: &str) -> bool {
+        session_ended(Path::new(profile_dir))
     }
 
     fn claude_changed(&self) -> bool {

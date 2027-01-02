@@ -72,6 +72,11 @@ closed ("Not signed in" then appears on the card). The launcher does not try to 
 Confirmed again in the 0.4.5 test: every copy of the cookie database fails with `EBUSY` while Claude runs, and for a
 few seconds after "Close this account"; the card says "Checking…" meanwhile (up to ~10 s), then updates.
 
+A session can also end with the cookie and the account keys still there. Claude then writes `windowSizeWasSignedIn: false` in
+`config.json`, and that alone makes the card say "Not signed in" (#59, Tauri version). Clicking the card of a closed account
+that is signed out offers **Sign in again**, because Claude's own sign-in screen cannot finish on an extra account
+(`docs/WINDOWS.md` §4). **Open anyway** is there in case the card is wrong.
+
 ## 3. Look
 
 | Item | Definition |

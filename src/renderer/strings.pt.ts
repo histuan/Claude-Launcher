@@ -173,6 +173,11 @@ export const portuguese: Strings = {
   },
   signIn: {
     title: (name) => `Entrar em “${name}”`,
+    ended: {
+      title: (name) => `“${name}” está sem login`,
+      body: 'O Claude abriria na tela de entrar, e entrar por ali não funciona para esta conta.',
+      open: 'Abrir mesmo assim',
+    },
     body: signInBody,
     start: 'Continuar',
     waiting: {

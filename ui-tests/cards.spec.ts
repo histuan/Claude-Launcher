@@ -6,6 +6,48 @@ import { activeElementSummary, expectShot, mock, mountLauncher, openCardMenu } f
 const withSettings = { state: { settings: DEFAULT_SETTINGS } };
 const names = (page: Page) => page.locator('.card .label').allTextContents();
 
+test.describe('The card of a signed-out account', () => {
+  const card = (page: Page) => page.locator('.card[data-id="personal"] .card-open');
+  const opened = async (page: Page) => (await mock.getCalls(page)).openAccount.map(([id]) => id);
+
+  test('a click offers to sign in again, and can still open it', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await card(page).click();
+    await expect(page.locator('#dialog-title')).toHaveText('“Personal” is signed out');
+    expect(await activeElementSummary(page)).toContain('dialog-confirm');
+    await expectShot(page, 'card-signed-out');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#dialog')).toBeHidden();
+    expect(await opened(page)).toEqual([]);
+    await card(page).click();
+    await page.getByRole('button', { name: 'Sign in again' }).click();
+    await expect(page.locator('#signin')).toBeVisible();
+    expect(await opened(page)).toEqual([]);
+  });
+
+  test('Open anyway opens it, and no other dialog has that button', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await card(page).click();
+    await page.getByRole('button', { name: 'Open anyway' }).click();
+    await expect.poll(() => opened(page)).toEqual(['personal']);
+    await openCardMenu(page, 1);
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await expect(page.locator('#dialog-other')).toBeHidden();
+    await page.locator('#dialog-input').fill('Job');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.card .label').nth(1)).toHaveText('Job');
+  });
+
+  test('one that is running, or with no way to sign in, just opens', async ({ page }) => {
+    await mountLauncher(page, { ...withSettings, running: ['personal'] });
+    await card(page).click();
+    await expect.poll(() => opened(page)).toEqual(['personal']);
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS, signInAvailable: false } });
+    await card(page).click();
+    await expect.poll(() => opened(page)).toEqual(['personal']);
+  });
+});
+
 test.describe('Card color and order', () => {
   test('a color from the menu paints the initial, and rings a photo', async ({ page }) => {
     await mountLauncher(page, withSettings);
