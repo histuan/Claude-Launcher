@@ -484,6 +484,18 @@ fn helpers_in(plan: ClosePlan, known_exe: Option<&str>) -> Vec<SelectedProcess> 
     helpers
 }
 
+/// The processes with a window and what they started: a browser shows one window and keeps its tabs in other processes.
+#[cfg(any(target_os = "windows", test))]
+fn with_a_window(helpers: &[&SelectedProcess], mut windowed: HashSet<u32>) -> HashSet<u32> {
+    // A parent always comes before its children here.
+    for helper in helpers {
+        if windowed.contains(&helper.parent_pid) {
+            windowed.insert(helper.pid);
+        }
+    }
+    windowed
+}
+
 /// Verifies that an opened process handle still matches the selected target in every detail
 /// (PID, parent PID, creation time, executable path, command line and profile boundary).
 pub fn matches_verified_target(
@@ -1304,11 +1316,11 @@ mod win {
         grace: Duration,
     ) -> usize {
         let self_pid = std::process::id();
-        let (pids, handles): (Vec<u32>, Vec<OwnedHandle>) = helpers
+        let (helpers, handles): (Vec<&SelectedProcess>, Vec<OwnedHandle>) = helpers
             .iter()
             .filter_map(|helper| {
                 match open_and_verify_for_terminate(helper, profile_dir, known_exe, self_pid) {
-                    OpenTerminateOutcome::Verified(handle) => Some((helper.pid, handle)),
+                    OpenTerminateOutcome::Verified(handle) => Some((helper, handle)),
                     _ => None,
                 }
             })
@@ -1317,18 +1329,21 @@ mod win {
             return 0;
         }
         // A browser that Claude had just started may have its window only now.
-        let windowed = pids_with_visible_window();
-        let mut ended = 0;
-        for (pid, handle) in pids.iter().zip(&handles) {
-            if is_process_exited(handle.0) || windowed.contains(pid) {
-                continue;
-            }
-            if unsafe { TerminateProcess(handle.0, 1) } != 0 {
-                ended += 1;
-            }
+        let spared = super::with_a_window(&helpers, pids_with_visible_window());
+        let ended: Vec<OwnedHandle> = helpers
+            .iter()
+            .zip(handles)
+            .filter(|(helper, handle)| {
+                !spared.contains(&helper.pid)
+                    && !is_process_exited(handle.0)
+                    && unsafe { TerminateProcess(handle.0, 1) } != 0
+            })
+            .map(|(_, handle)| handle)
+            .collect();
+        if !ended.is_empty() {
+            let _ = wait_for_handles(&ended, Instant::now() + Duration::from_secs(1));
         }
-        let _ = wait_for_handles(&handles, Instant::now() + Duration::from_secs(1));
-        ended
+        ended.len()
     }
 
     /// Single verified force-end pass for `profile_dir`, restricting targets to `only_main_pids`
@@ -2712,6 +2727,22 @@ mod tests {
     }
 
     #[cfg(target_os = "windows")]
+    #[test]
+    fn a_browser_that_got_its_window_keeps_its_tabs() {
+        let process = |pid, parent_pid| SelectedProcess {
+            pid,
+            parent_pid,
+            created_at: 1,
+            image_name: "browser.exe".to_string(),
+            exe: None,
+            command_line: None,
+            is_main: false,
+        };
+        let all = [process(2, 1), process(3, 2), process(4, 3), process(5, 1)];
+        let spared = with_a_window(&all.iter().collect::<Vec<_>>(), HashSet::from([2, 99]));
+        assert_eq!(spared, HashSet::from([2, 3, 4, 99]));
+    }
+
     #[test]
     fn a_helper_that_stays_is_ended_and_one_that_is_not_the_same_is_left_alone() {
         let mut child = std::process::Command::new("ping")
