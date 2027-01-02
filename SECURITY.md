@@ -21,9 +21,9 @@ The maintainer will review the report and reply in the private advisory.
 
 In scope:
 
-- profile isolation, folder moves, stash and restore, and profile deletion (`src/main/signInFlow.ts`, `src/main/system/claudeProfile.ts`);
-- process spawning, PowerShell calls, and `Claude.exe` path resolution (`src/main/system/`);
-- Electron window hardening (`contextIsolation`, `sandbox`, preload, IPC input validation, CSP, and navigation blocks);
+- profile isolation, folder moves, stash and restore, and profile deletion (`src-tauri/src/sign_in/`, `src-tauri/src/claude/`);
+- process spawning, PowerShell calls, and `Claude.exe` path resolution (`src-tauri/src/claude/`);
+- window hardening (CSP, navigation blocks, and the commands the page can call, `src-tauri/capabilities/`);
 - automatic updates, release publishing, and CI workflows (`.github/workflows/`);
 - local file handling (configuration, card photos, memory exports) and diagnostics redaction.
 

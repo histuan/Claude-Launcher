@@ -29,6 +29,8 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - **Running (hidden)** on the card of an account whose Claude is open without a window. Clicking the card shows it.
 - The launcher points out an email that another card already uses.
 - The launcher speaks **Portuguese (Brazil)**: it follows the language of Windows, or the one picked in Settings.
+- **Report a problem** in Settings → Help opens the form on GitHub with the diagnostics copied, ready to paste. Nothing is
+  sent until you send the form.
 - A one-minute **tour** of every part of the window, offered once and always in Settings → Help.
 
 ### Fixed

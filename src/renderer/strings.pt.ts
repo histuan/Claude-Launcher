@@ -120,6 +120,11 @@ export const portuguese: Strings = {
     tour: 'Fazer o tour',
     tourHint: 'Um minuto, todas as partes do launcher',
     tourButton: 'Começar',
+    report: 'Relatar um problema',
+    reportHint: 'Abre um formulário no GitHub e copia o diagnóstico para colar nele',
+    reportButton: 'Abrir',
+    reportFailed: 'Não foi possível abrir o navegador.',
+    reportNotCopied: 'O diagnóstico não foi copiado: não cole nada no formulário. Tente “Copiar diagnóstico” na tela principal.',
   },
   tour: {
     offerNew: 'Primeira vez aqui?',

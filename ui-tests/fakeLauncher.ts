@@ -50,6 +50,7 @@ export interface FakeLauncherCallLog {
   atLogin: boolean[];
   copyEmail: string[];
   openLogFolder: number;
+  openBugForm: number;
   openAccount: [id: string, at?: OpenAt][];
   move: [id: string, to: number][];
   shortcuts: string[];
@@ -133,6 +134,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     atLogin: [],
     copyEmail: [],
     openLogFolder: 0,
+    openBugForm: 0,
     openAccount: [],
     move: [],
     shortcuts: [],
@@ -254,6 +256,10 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       copyEmail: (id) => {
         calls.copyEmail.push(id);
         return Promise.resolve(true);
+      },
+      openBugForm: () => {
+        calls.openBugForm += 1;
+        return Promise.resolve();
       },
       openLogFolder: () => {
         calls.openLogFolder += 1;

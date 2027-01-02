@@ -160,6 +160,19 @@ export class SettingsPage {
     this.page.scrollTop = 0;
   }
 
+  /** The form opens with or without the diagnostics: there is a link for them on the main screen too. */
+  private async reportProblem(): Promise<void> {
+    this.error.textContent = '';
+    const copied = await this.api.copyDiagnostics().catch(() => false);
+    try {
+      await this.api.settings!.openBugForm();
+      // Said because what is on the clipboard now is something else, and the form is public.
+      if (!copied) this.fail(text.reportNotCopied);
+    } catch {
+      this.fail(text.reportFailed);
+    }
+  }
+
   private async openLogs(): Promise<void> {
     this.error.textContent = '';
     await this.api.settings!.openLogFolder().catch(() => this.fail(text.logsFailed));
@@ -200,6 +213,7 @@ export class SettingsPage {
       row({ label: text.reset, hint: text.resetHint, control: this.button(text.resetButton, () => this.reset()) }, 'setting-reset'),
       h('h2', {}, text.help),
       row({ label: text.tour, hint: text.tourHint, control: this.button(text.tourButton, async () => { this.close(); this.tour(); }) }, 'setting-tour'),
+      row({ label: text.report, hint: text.reportHint, control: this.button(text.reportButton, () => this.reportProblem()) }, 'setting-report'),
     ));
   }
 

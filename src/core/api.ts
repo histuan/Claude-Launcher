@@ -161,6 +161,8 @@ export interface LauncherApi {
     copyEmail(accountId: string): Promise<boolean>;
     /** Opens the folder with the launcher's log file. */
     openLogFolder(): Promise<void>;
+    /** The bug form on GitHub, in the browser, with the version filled in. Nothing else goes with it. */
+    openBugForm(): Promise<void>;
   };
   /** 1.4.0. Absent in a shell without settings. */
   shortcuts?: {
