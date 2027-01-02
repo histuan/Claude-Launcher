@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CARD_COLORS } from '../src/core/card.js';
-import { DEFAULT_SETTINGS, rgbToHex, shownTheme, THEMES } from '../src/core/settings.js';
+import { DEFAULT_SETTINGS, shownTheme, THEMES, type Theme } from '../src/core/settings.js';
 
 const css = readFileSync('src/renderer/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -40,11 +40,14 @@ const PAIRS: [text: string, backgrounds: string[], least: number][] = [
   ['--accent', SURFACES, 3],
   ['--running', SURFACES, 3],
   ['--text-real-name', SURFACES, 3],
+  // The two sides of the switch: on and off.
+  ['--text', ['--pill-lit'], 4.5],
+  ['--text-real-name', ['--pill'], 4.5],
 ];
 
 test('every palette has readable text on every background it is used on', () => {
   const base = palette('warm');
-  for (const theme of THEMES.filter((t) => t !== 'system')) {
+  for (const theme of [...THEMES.filter((t) => t !== 'system'), 'google']) {
     const colours = new Map([...base, ...palette(theme)]);
     for (const [text, backgrounds, least] of PAIRS) {
       for (const background of backgrounds) {
@@ -67,20 +70,16 @@ test('the initial of a card is readable on every card color', () => {
 
 test('a palette only renames colours that the first one has', () => {
   const base = palette('warm');
-  for (const theme of ['graphite', 'light']) {
+  for (const theme of ['graphite', 'light', 'google']) {
     for (const name of palette(theme).keys()) assert.ok(base.has(name), `${theme} has an unknown ${name}`);
   }
 });
 
 test('the default looks as it did before the settings, and System follows Windows', () => {
-  assert.equal(shownTheme(DEFAULT_SETTINGS.theme, true), 'warm');
-  assert.equal(shownTheme('system', true), 'light');
-  assert.equal(shownTheme('system', false), 'warm');
-  assert.equal(shownTheme('graphite', true), 'graphite');
-});
-
-test('rgbToHex reads what the browser computes and refuses anything else', () => {
-  assert.equal(rgbToHex('rgb(38, 38, 36)'), '#262624');
-  assert.equal(rgbToHex('rgb(0, 9, 255)'), '#0009ff');
-  for (const bad of ['rgba(0, 0, 0, 0)', 'rgb(1, 2, 300)', '#262624', '']) assert.equal(rgbToHex(bad), null);
+  const claude = (theme: Theme, light: boolean) => shownTheme({ theme, provider: 'claude' }, light);
+  assert.equal(shownTheme(DEFAULT_SETTINGS, true), 'warm');
+  assert.equal(claude('system', true), 'light');
+  assert.equal(claude('system', false), 'warm');
+  assert.equal(claude('graphite', true), 'graphite');
+  assert.equal(shownTheme({ theme: 'light', provider: 'antigravity' }, true), 'google');
 });

@@ -5,6 +5,16 @@ worth building either way: several Antigravity windows at once is the ideal, one
 kept signed in is enough. Building it in the launcher waits for the Tauri go/no-go decision. The cheap part that
 helps now is designing the Claude Desktop adapter (R1 in the F14 plan) so a second provider fits.
 
+## Built (2027-01-02)
+Path 1 of Step 0 works and is in the Tauri version: `src-tauri/src/antigravity.rs`.
+- Each card has `%USERPROFILE%\AntigravityProfiles\<id>`, with `data` (`--user-data-dir`) and `home` (`HOME` and
+  `USERPROFILE`). With `SSH_CONNECTION` set, the sign-in goes to a file in `home`; the launcher never reads it.
+- `GIT_CONFIG_GLOBAL` points to the person's own `.gitconfig`. `.ssh` is not shared: commands that use SSH keys from
+  inside an extra account need their own.
+- Closing the window only hides Antigravity next to the clock, so **Close this account** ends its processes.
+- Antigravity also runs its own `Antigravity.exe` to execute scripts; those do not count as the first account.
+- Left out: the Gemini app and choosing the account of `agy`.
+
 ## Decisions (2026-12-01)
 - Everything runs under one Windows user. Family members share that user, each with their own card and Google
   account. Separate Windows users are not an option.

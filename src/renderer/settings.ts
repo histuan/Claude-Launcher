@@ -1,6 +1,6 @@
 // Settings page (1.2.0): a second view over the same window. Every change applies and is saved at once.
 import type { LauncherApi, LauncherState } from '../core/api.js';
-import { DEFAULT_SETTINGS, rgbToHex, shownTheme, THEMES, type Settings } from '../core/settings.js';
+import { DEFAULT_SETTINGS, shownTheme, THEMES, type Provider, type Settings } from '../core/settings.js';
 import { h } from './dom.js';
 import { strings } from './strings.js';
 
@@ -9,12 +9,12 @@ const systemLight = window.matchMedia('(prefers-color-scheme: light)');
 
 /** Paints the window with the chosen palette; the title bar is drawn by Windows, so the shell gets its colours. */
 export async function applyTheme(api: LauncherApi, settings: Settings): Promise<void> {
-  const shown = shownTheme(settings.theme, systemLight.matches);
+  const shown = shownTheme(settings, systemLight.matches);
   document.documentElement.dataset.theme = shown;
-  const style = getComputedStyle(document.body);
-  const background = rgbToHex(style.backgroundColor);
-  const foreground = rgbToHex(style.color);
-  if (background && foreground) await api.settings?.titleBar({ dark: shown !== 'light', background, foreground });
+  // The palette itself, not what is painted: those colours may still be changing.
+  const palette = getComputedStyle(document.documentElement);
+  const [background, foreground] = ['--bg', '--text'].map((name) => palette.getPropertyValue(name).trim()) as [string, string];
+  await api.settings?.titleBar({ dark: shown !== 'light', background, foreground });
 }
 
 interface Row { label: string; hint?: string; control: HTMLElement }
@@ -32,6 +32,7 @@ function row({ label, hint, control }: Row, id: string): HTMLElement {
 export class SettingsPage {
   private readonly page = h('div', { class: 'settings', role: 'main', 'aria-labelledby': 'settings-title' });
   private readonly error = h('p', { class: 'error', role: 'alert' });
+  /** Also set from outside: the switch between the apps is on the main screen. */
   private settings: Settings;
   private atLogin = false;
   /** Clicks on "Open when Windows starts" not saved yet. */
@@ -110,14 +111,22 @@ export class SettingsPage {
       void applyTheme(this.api, this.settings).catch(() => undefined);
       try {
         const state = await this.api.settings!.set(change);
-        if (state.settings) this.settings = state.settings;
+        // The switch may have changed sides meanwhile: that is saved next.
+        if (state.settings) this.settings = { ...state.settings, provider: this.settings.provider };
         this.changed(state);
       } catch (error) {
-        this.settings = before;
-        void applyTheme(this.api, before).catch(() => undefined);
+        this.settings = { ...before, provider: this.settings.provider };
+        void applyTheme(this.api, this.settings).catch(() => undefined);
         throw error;
       }
     });
+  }
+
+  /** The switch on the main screen. Nothing to say when it is not saved: the next start opens on the other side. */
+  setProvider(provider: Provider): void {
+    this.settings = { ...this.settings, provider };
+    void applyTheme(this.api, this.settings).catch(() => undefined);
+    void this.queue(() => this.api.settings!.set({ provider }).then(() => undefined, () => undefined));
   }
 
   private setAtLogin(on: boolean): Promise<boolean> {
@@ -131,7 +140,9 @@ export class SettingsPage {
 
   private async reset(): Promise<void> {
     if (!await this.confirmReset()) return;
-    if (!await this.set(DEFAULT_SETTINGS) || (this.atLogin && !await this.setAtLogin(false))) return;
+    const { provider: _side, ...defaults } = DEFAULT_SETTINGS; // the side on screen stays
+    const saved = await this.set(defaults);
+    if (!saved || (this.atLogin && !await this.setAtLogin(false))) return;
     this.draw();
     this.page.querySelector<HTMLElement>('#setting-reset')?.focus();
   }
@@ -169,6 +180,7 @@ export class SettingsPage {
       this.error,
       h('h2', {}, text.appearance),
       themes,
+      ...(s.provider === 'antigravity' ? [h('p', { class: 'hint' }, text.themeElsewhere)] : []),
       row({ label: text.privacy, hint: text.privacyHint, control: this.toggle(s.privacy, (privacy) => this.set({ privacy })) }, 'setting-privacy'),
       row({ label: text.greeting, control: this.choice(s.greeting, text.greetings, (greeting) => this.set({ greeting })) }, 'setting-greeting'),
       h('h2', {}, text.opening),

@@ -219,6 +219,19 @@ Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\clau
    and photos stay.
 7. With **Copy the e-mail when signing in** on, **Sign in again** on an account with an e-mail puts it on the clipboard.
 
+### Antigravity accounts (#61, Tauri version only)
+
+Needs Google Antigravity installed; without it the switch does not show.
+
+1. Click the switch in the top right corner, drag it, or focus it and press ← or →: the cards, the colors and the button
+   change. Close the launcher and open it again: it opens on the same side.
+2. Folders that already exist in `%USERPROFILE%\AntigravityProfiles` with `data` and `home` inside show up as cards.
+3. Open two of them: two windows, each with its own Google account. **Running** shows on both.
+4. **+ Add Google account** makes the card and opens Antigravity, which asks for the sign-in. Close it, open the card
+   again: it is still signed in.
+5. **Close this account** ends that Antigravity only (closing its window leaves it next to the clock). **Remove** deletes
+   its folder after asking.
+
 ### Quick actions and number keys (#37, Tauri version only)
 
 1. Card menu > **Open at…** > **New chat**, **New Code session**, **New Cowork task** and **Usage**, once with the account

@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use crate::api::Account;
-use crate::store::{self, ConfigStore};
+use crate::store::{self, ConfigStore, LauncherConfig};
 use crate::text;
 
 /// COM for one thread, released with it.
@@ -99,16 +99,31 @@ pub fn name_process(app_id: &str) {
     }
 }
 
-/// Debug builds leave it alone: Windows keeps one list per app id, and it would point to them.
-pub fn refresh_jump_list(app: &AppHandle, accounts: &[Account]) {
-    if cfg!(debug_assertions) {
-        return;
-    }
-    let items: Items = accounts
+fn jump_list_items(cfg: &LauncherConfig) -> Items {
+    // One Antigravity card that nobody named is not worth a line.
+    let several = cfg.antigravity.len() > 1;
+    let antigravity = cfg
+        .antigravity
+        .iter()
+        .filter(|a| several || a.label.is_some());
+    cfg.accounts
         .iter()
         .filter(|a| usable(a))
         .map(|a| (a.id.clone(), card_name(a).to_string()))
-        .collect();
+        .chain(
+            antigravity
+                .filter(|a| usable(a))
+                .map(|a| (a.id.clone(), format!("Antigravity: {}", card_name(a)))),
+        )
+        .collect()
+}
+
+/// Debug builds leave it alone: Windows keeps one list per app id, and it would point to them.
+pub fn refresh_jump_list(app: &AppHandle, cfg: &LauncherConfig) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let items = jump_list_items(cfg);
     let state = app.state::<JumpList>();
     if std::mem::replace(&mut *lock(&state.wanted), items.clone()) == items {
         return;
@@ -179,7 +194,7 @@ fn desktop_dir() -> Result<PathBuf> {
 }
 
 /// A file name Windows accepts, still readable as the card's name.
-fn file_stem(name: &str) -> String {
+fn file_stem(app: &str, name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| {
@@ -190,8 +205,8 @@ fn file_stem(name: &str) -> String {
             }
         })
         .collect();
-    // With "Claude" in front it is never a reserved name (CON, NUL) nor empty.
-    format!("Claude {}", clean.trim_matches([' ', '.']))
+    // With the app in front it is never a reserved name (CON, NUL) nor empty.
+    format!("{app} {}", clean.trim_matches([' ', '.']))
         .trim_end()
         .to_string()
 }
@@ -244,10 +259,16 @@ fn write_photo_icon(photos_dir: &Path, account: &Account) -> Option<PathBuf> {
     Some(path)
 }
 
-fn save_shortcut(exe: &Path, account: &Account, icon: &Path, dir: &Path) -> Result<PathBuf> {
+fn save_shortcut(
+    exe: &Path,
+    app: &str,
+    account: &Account,
+    icon: &Path,
+    dir: &Path,
+) -> Result<PathBuf> {
     let link = open_link(exe, &account.id, icon)?;
     let file = link.cast::<IPersistFile>()?;
-    let path = reserve_path(dir, &file_stem(card_name(account)))?;
+    let path = reserve_path(dir, &file_stem(app, card_name(account)))?;
     if let Err(err) = unsafe { file.Save(&HSTRING::from(path.as_path()), true) } {
         let _ = fs::remove_file(&path);
         return Err(err);
@@ -261,18 +282,23 @@ pub fn create_shortcut(
     store: State<'_, ConfigStore>,
     id: String,
 ) -> std::result::Result<(), String> {
-    let account = store
-        .current()
-        .accounts
-        .into_iter()
-        .find(|a| a.id == id && usable(a))
+    let cfg = store.current();
+    let app = if cfg.is_antigravity(&id) {
+        "Antigravity"
+    } else {
+        "Claude"
+    };
+    let account = cfg
+        .find(&id)
+        .filter(|a| usable(a))
+        .cloned()
         .ok_or("No such account")?;
     let photos_dir = store.photos_dir().to_path_buf();
     with_com(move || {
         let exe = std::env::current_exe().map_err(|e: io::Error| e.to_string())?;
         let icon = write_photo_icon(&photos_dir, &account).unwrap_or_else(|| exe.clone());
         let desktop = desktop_dir().map_err(|e| e.to_string())?;
-        save_shortcut(&exe, &account, &icon, &desktop).map_err(|e| e.to_string())?;
+        save_shortcut(&exe, app, &account, &icon, &desktop).map_err(|e| e.to_string())?;
         Ok(())
     })
 }
@@ -326,10 +352,10 @@ mod tests {
 
     #[test]
     fn file_names_are_always_valid() {
-        assert_eq!(file_stem("Work"), "Claude Work");
-        assert_eq!(file_stem(r"a/b\c:*?"), "Claude a-b-c---");
-        assert_eq!(file_stem(".. CON. "), "Claude CON");
-        assert_eq!(file_stem("..."), "Claude");
+        assert_eq!(file_stem("Claude", "Work"), "Claude Work");
+        assert_eq!(file_stem("Claude", r"a/b\c:*?"), "Claude a-b-c---");
+        assert_eq!(file_stem("Claude", ".. CON. "), "Claude CON");
+        assert_eq!(file_stem("Claude", "..."), "Claude");
     }
 
     #[test]
@@ -356,8 +382,14 @@ mod tests {
         let folder = dir.clone();
         let (path, target, arguments) = with_com(move || {
             let exe = std::env::current_exe().unwrap();
-            let path = save_shortcut(&exe, &account("work", Some("Work")), &exe, &folder)
-                .map_err(|e| e.to_string())?;
+            let path = save_shortcut(
+                &exe,
+                "Claude",
+                &account("work", Some("Work")),
+                &exe,
+                &folder,
+            )
+            .map_err(|e| e.to_string())?;
             unsafe {
                 let link: IShellLinkW =
                     CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
@@ -402,6 +434,22 @@ mod tests {
             Ok(())
         });
         list.bring_up_to_date(|_| panic!("an older thread has nothing left to write"));
+    }
+
+    #[test]
+    fn the_first_antigravity_account_is_in_the_list_only_next_to_another_one() {
+        let mut cfg = store::default_config();
+        cfg.accounts = vec![account("main", None)];
+        cfg.antigravity = vec![account("antigravity-main", None)];
+        let names = |cfg: &LauncherConfig| -> Vec<String> {
+            jump_list_items(cfg).into_iter().map(|(_, n)| n).collect()
+        };
+        assert_eq!(names(&cfg), ["Main"]);
+        cfg.antigravity.push(account("lab", Some("Lab")));
+        assert_eq!(
+            names(&cfg),
+            ["Main", "Antigravity: Main", "Antigravity: Lab"]
+        );
     }
 
     /// Windows keeps the list under an app id of this test, which is removed at the end.

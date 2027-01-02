@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{Account, CardColor, MarkerAccount};
-use crate::claude::win32_join;
+use crate::claude::{same_path, win32_join};
 use crate::settings::Settings;
 
 /// Development data directory inside %APPDATA%.
@@ -23,6 +23,7 @@ use crate::settings::Settings;
 pub const DATA_DIR_NAME: &str = "claude-launcher-tauri-dev";
 
 pub const CONFIG_VERSION: u32 = 1;
+const ANTIGRAVITY_FIRST: &str = "antigravity-main";
 pub const MAX_NAME_LENGTH: usize = 40;
 pub const MAX_EMAIL_LENGTH: usize = 254;
 pub const MAX_REAL_NAME_LENGTH: usize = 60;
@@ -52,6 +53,9 @@ pub struct LauncherConfig {
     pub version: u32,
     pub greeting_name: Option<String>,
     pub accounts: Vec<Account>,
+    /// Google Antigravity accounts, in the same shape. The first one is the account it opens by itself.
+    #[serde(skip_serializing_if = "only_first")]
+    pub antigravity: Vec<Account>,
     pub claude_app: Option<CachedClaude>,
     pub windows_name: Option<String>,
     pub default_profile: Option<String>,
@@ -60,6 +64,42 @@ pub struct LauncherConfig {
     pub last_seen_version: Option<String>,
     #[serde(skip_serializing_if = "Settings::is_default")]
     pub settings: Settings,
+}
+
+/// Nobody added or changed anything there.
+fn only_first(antigravity: &[Account]) -> bool {
+    matches!(antigravity, [first] if *first == first_account(&first.id))
+}
+
+/// Ids are unique across the two apps, so an id alone says which card it is.
+impl LauncherConfig {
+    pub fn find(&self, id: &str) -> Option<&Account> {
+        self.all_accounts().find(|a| a.id == id)
+    }
+
+    pub fn all_accounts(&self) -> impl Iterator<Item = &Account> {
+        self.accounts.iter().chain(&self.antigravity)
+    }
+
+    pub fn is_antigravity(&self, id: &str) -> bool {
+        self.antigravity.iter().any(|a| a.id == id)
+    }
+
+    fn find_mut(&mut self, id: &str) -> Option<&mut Account> {
+        self.accounts
+            .iter_mut()
+            .chain(&mut self.antigravity)
+            .find(|a| a.id == id)
+    }
+
+    /// The cards that are on screen together with this one.
+    fn siblings_mut(&mut self, id: &str) -> &mut Vec<Account> {
+        if self.is_antigravity(id) {
+            &mut self.antigravity
+        } else {
+            &mut self.accounts
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,8 +166,13 @@ pub fn is_main(account: &Account) -> bool {
 }
 
 fn default_main_account() -> Account {
+    first_account("main")
+}
+
+/// The first card of an app: the account it opens with no flags.
+fn first_account(id: &str) -> Account {
     Account {
-        id: "main".to_string(),
+        id: id.to_string(),
         label: None,
         email: None,
         real_name: None,
@@ -143,6 +188,7 @@ pub fn default_config() -> LauncherConfig {
         version: CONFIG_VERSION,
         greeting_name: None,
         accounts: vec![default_main_account()],
+        antigravity: vec![first_account(ANTIGRAVITY_FIRST)],
         claude_app: None,
         windows_name: None,
         default_profile: None,
@@ -243,10 +289,48 @@ pub fn parse_config(raw: &Value) -> Result<LauncherConfig, StoreError> {
         .and_then(Value::as_array)
         .ok_or_else(|| StoreError::InvalidConfig("Config has no accounts list".to_string()))?;
 
+    let mut seen: HashSet<String> = HashSet::new();
+    let (main, others) = parse_accounts(items, &mut seen);
+    let mut accounts = Vec::with_capacity(1 + others.len());
+    accounts.push(main.unwrap_or_else(default_main_account));
+    accounts.extend(others);
+
+    let items = data.get("antigravity").and_then(Value::as_array);
+    let (first, others) = parse_accounts(items.map_or(&[], Vec::as_slice), &mut seen);
+    let first = first.unwrap_or_else(|| {
+        first_account(&free_id(ANTIGRAVITY_FIRST, |id| {
+            !seen.contains(id) && others.iter().all(|a| a.id != id)
+        }))
+    });
+    let mut antigravity = vec![first];
+    antigravity.extend(others);
+
+    let last_seen_version = data
+        .get("lastSeenVersion")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Ok(LauncherConfig {
+        version: CONFIG_VERSION,
+        greeting_name: clean_name(data.get("greetingName").and_then(Value::as_str)),
+        accounts,
+        antigravity,
+        claude_app: parse_cached_claude(data.get("claudeApp")),
+        windows_name: text(data.get("windowsName")),
+        default_profile: text_non_empty(data.get("defaultProfile")),
+        known_update: text_non_empty(data.get("knownUpdate")),
+        claude_check: parse_claude_check(data.get("claudeCheck")),
+        last_seen_version,
+        settings: Settings::parse(data.get("settings")),
+    })
+}
+
+/// The first card (no folder of its own) and the others, without repeated ids.
+fn parse_accounts(items: &[Value], seen: &mut HashSet<String>) -> (Option<Account>, Vec<Account>) {
     let mut main: Option<Account> = None;
     let mut others: Vec<Account> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-
     for item in items {
         let Some(a) = item.as_object() else { continue };
         let Some(id) = text_non_empty(a.get("id")) else {
@@ -275,30 +359,7 @@ pub fn parse_config(raw: &Value) -> Result<LauncherConfig, StoreError> {
         }
         seen.insert(id);
     }
-
-    let mut accounts = Vec::with_capacity(1 + others.len());
-    accounts.push(main.unwrap_or_else(default_main_account));
-    accounts.extend(others);
-
-    let last_seen_version = data
-        .get("lastSeenVersion")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    Ok(LauncherConfig {
-        version: CONFIG_VERSION,
-        greeting_name: clean_name(data.get("greetingName").and_then(Value::as_str)),
-        accounts,
-        claude_app: parse_cached_claude(data.get("claudeApp")),
-        windows_name: text(data.get("windowsName")),
-        default_profile: text_non_empty(data.get("defaultProfile")),
-        known_update: text_non_empty(data.get("knownUpdate")),
-        claude_check: parse_claude_check(data.get("claudeCheck")),
-        last_seen_version,
-        settings: Settings::parse(data.get("settings")),
-    })
+    (main, others)
 }
 
 fn parse_hex4(bytes: &[u8]) -> Option<u16> {
@@ -471,22 +532,20 @@ pub fn set_greeting_name(cfg: &LauncherConfig, name: Option<&str>) -> LauncherCo
 
 /// Empty name: Main goes back to its default text (None); other accounts keep their name.
 pub fn rename_account(cfg: &LauncherConfig, id: &str, label: &str) -> LauncherConfig {
-    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
-        return cfg.clone();
-    };
-    let name = clean_name(Some(label));
-    if name.is_none() && !is_main(&cfg.accounts[idx]) {
-        return cfg.clone();
-    }
     let mut next = cfg.clone();
-    next.accounts[idx].label = name;
+    if let Some(account) = next.find_mut(id) {
+        let name = clean_name(Some(label));
+        if name.is_some() || is_main(account) {
+            account.label = name;
+        }
+    }
     next
 }
 
 /// None = back to the launcher's own color.
 pub fn set_color(cfg: &LauncherConfig, id: &str, color: Option<CardColor>) -> LauncherConfig {
     let mut next = cfg.clone();
-    if let Some(account) = next.accounts.iter_mut().find(|a| a.id == id) {
+    if let Some(account) = next.find_mut(id) {
         account.color = color;
     }
     next
@@ -495,10 +554,11 @@ pub fn set_color(cfg: &LauncherConfig, id: &str, color: Option<CardColor>) -> La
 /// Puts an extra account in another place. Main is always the first card, so nothing goes before it.
 pub fn move_account(cfg: &LauncherConfig, id: &str, to: usize) -> LauncherConfig {
     let mut next = cfg.clone();
-    if let Some(from) = cfg.accounts.iter().position(|a| a.id == id && !is_main(a)) {
-        let account = next.accounts.remove(from);
-        let to = to.max(1).min(next.accounts.len());
-        next.accounts.insert(to, account);
+    let cards = next.siblings_mut(id);
+    if let Some(from) = cards.iter().position(|a| a.id == id && !is_main(a)) {
+        let account = cards.remove(from);
+        let to = to.max(1).min(cards.len());
+        cards.insert(to, account);
     }
     next
 }
@@ -508,22 +568,20 @@ pub fn set_details(cfg: &LauncherConfig, id: &str, email: &str, real_name: &str)
     let Ok(details) = check_details(email, real_name) else {
         return cfg.clone();
     };
-    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
-        return cfg.clone();
-    };
     let mut next = cfg.clone();
-    next.accounts[idx].email = Some(details.email);
-    next.accounts[idx].real_name = details.real_name;
+    if let Some(account) = next.find_mut(id) {
+        account.email = Some(details.email);
+        account.real_name = details.real_name;
+    }
     next
 }
 
 /// Photo file name in userData/photos (None = back to the initial).
 pub fn set_photo(cfg: &LauncherConfig, id: &str, photo: Option<&str>) -> LauncherConfig {
-    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
-        return cfg.clone();
-    };
     let mut next = cfg.clone();
-    next.accounts[idx].photo = photo.map(str::to_string);
+    if let Some(account) = next.find_mut(id) {
+        account.photo = photo.map(str::to_string);
+    }
     next
 }
 
@@ -561,14 +619,8 @@ pub fn set_claude_app(cfg: &LauncherConfig, app: CachedClaude) -> LauncherConfig
 
 /// Removes an extra account from config; never removes Main (`profile_dir: None`).
 pub fn remove_account(cfg: &LauncherConfig, id: &str) -> LauncherConfig {
-    let Some(idx) = cfg.accounts.iter().position(|a| a.id == id) else {
-        return cfg.clone();
-    };
-    if is_main(&cfg.accounts[idx]) {
-        return cfg.clone();
-    }
     let mut next = cfg.clone();
-    next.accounts.remove(idx);
+    next.siblings_mut(id).retain(|a| a.id != id || is_main(a));
     next
 }
 
@@ -602,6 +654,14 @@ fn is_windows_device(id: &str) -> bool {
             && id.ends_with(|c: char| c.is_ascii_digit()))
 }
 
+/// The name itself, or the name and the first number that is free.
+fn free_id(base: &str, free: impl Fn(&str) -> bool) -> String {
+    std::iter::once(base.to_string())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|id| free(id))
+        .expect("some number is free")
+}
+
 /// New account with its own profile folder. `folder_taken` skips ids whose folder is already on the disk.
 /// None for an empty name.
 pub fn add_account(
@@ -610,30 +670,69 @@ pub fn add_account(
     user_profile: &str,
     folder_taken: impl Fn(&str) -> bool,
 ) -> Option<(LauncherConfig, Account)> {
-    let name = clean_name(Some(label))?;
-    let base = slug_for(&name);
-    let dir_for = |id: &str| win32_join(user_profile, &format!(r"ClaudeProfiles\{id}"));
-    let free = |id: &str| {
-        !cfg.accounts.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-            && is_extra_account_id(id)
-            && !folder_taken(&dir_for(id))
-    };
-    let id = std::iter::once(base.clone())
-        .chain((2..).map(|n| format!("{base}-{n}")))
-        .find(|id| free(id))?;
-    let account = Account {
-        profile_dir: Some(dir_for(&id)),
-        id,
-        label: Some(name),
-        email: None,
-        real_name: None,
-        photo: None,
-        signed_in: None,
-        color: None,
-    };
+    let account = new_account(cfg, label, |id| {
+        let dir = win32_join(user_profile, &format!(r"ClaudeProfiles\{id}"));
+        (!folder_taken(&dir)).then_some(dir)
+    })?;
     let mut next = cfg.clone();
     next.accounts.push(account.clone());
     Some((next, account))
+}
+
+/// `dir_for` gives the folder of an id, or None when that id cannot be used.
+fn new_account(
+    cfg: &LauncherConfig,
+    label: &str,
+    dir_for: impl Fn(&str) -> Option<String>,
+) -> Option<Account> {
+    let name = clean_name(Some(label))?;
+    let id = free_id(&slug_for(&name), |id| {
+        !cfg.all_accounts().any(|a| a.id.eq_ignore_ascii_case(id))
+            && is_extra_account_id(id)
+            && dir_for(id).is_some()
+    });
+    Some(Account {
+        profile_dir: dir_for(&id),
+        label: Some(name),
+        ..first_account(&id)
+    })
+}
+
+/// New Antigravity account, in a folder of `root`. None for an empty name.
+pub fn add_antigravity(
+    cfg: &LauncherConfig,
+    label: &str,
+    details: Details,
+    root: &str,
+    folder_taken: impl Fn(&str) -> bool,
+) -> Option<(LauncherConfig, String)> {
+    let account = new_account(cfg, label, |id| {
+        let dir = win32_join(root, id);
+        (!folder_taken(&dir)).then_some(dir)
+    })?;
+    let id = account.id.clone();
+    let mut next = cfg.clone();
+    next.antigravity.push(Account {
+        email: Some(details.email),
+        real_name: details.real_name,
+        ..account
+    });
+    Some((next, id))
+}
+
+/// A card for an account folder that has none. Nothing changes when it already has one.
+pub fn adopt_antigravity(cfg: &LauncherConfig, folder: &str, dir: &str) -> LauncherConfig {
+    let mut next = cfg.clone();
+    let known = |a: &Account| {
+        a.profile_dir
+            .as_deref()
+            .is_some_and(|d| same_path(d) == same_path(dir))
+    };
+    if !cfg.antigravity.iter().any(known) {
+        next.antigravity
+            .extend(new_account(cfg, folder, |_| Some(dir.to_string())));
+    }
+    next
 }
 
 /// After a sign-in: the card is there, once, and signed in. A card that is missing is added even for "Sign in again"
@@ -764,7 +863,10 @@ pub fn delete_photo(dir: &Path, id: &str) -> io::Result<()> {
     }
 }
 
-pub fn load_all_photos(dir: &Path, accounts: &[Account]) -> HashMap<String, String> {
+pub fn load_all_photos<'a>(
+    dir: &Path,
+    accounts: impl IntoIterator<Item = &'a Account>,
+) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for account in accounts {
         if let Some(file_name) = account.photo.as_deref() {
@@ -1600,6 +1702,103 @@ mod tests {
         assert!(saved["accounts"][2].get("color").is_none());
         assert_eq!(saved["accounts"][3]["color"], "purple");
         assert_eq!(parse_config(&saved).unwrap(), changed);
+    }
+
+    fn antigravity_cfg() -> LauncherConfig {
+        parse_config(&serde_json::json!({
+            "accounts": [
+                { "id": "main", "profileDir": null },
+                { "id": "work", "label": "Work", "profileDir": "w" },
+            ],
+            "antigravity": [
+                { "id": "work", "label": "Same id", "profileDir": "x" },
+                { "id": "lab", "label": "Lab", "profileDir": "l" },
+                { "id": "home", "label": "Home", "profileDir": "h" },
+            ],
+        }))
+        .unwrap()
+    }
+
+    fn ids(accounts: &[Account]) -> Vec<&str> {
+        accounts.iter().map(|a| a.id.as_str()).collect()
+    }
+
+    #[test]
+    fn antigravity_cards_are_kept_apart_and_never_repeat_an_id() {
+        let cfg = antigravity_cfg();
+        assert_eq!(ids(&cfg.accounts), ["main", "work"]);
+        assert_eq!(ids(&cfg.antigravity), [ANTIGRAVITY_FIRST, "lab", "home"]);
+        assert!(!cfg.is_antigravity("work") && cfg.is_antigravity("lab"));
+
+        // The id of the first card belongs to a Claude card: it takes another one.
+        let taken = parse_config(&serde_json::json!({ "accounts": [
+            { "id": ANTIGRAVITY_FIRST, "label": "Mine", "profileDir": "m" }
+        ] }))
+        .unwrap();
+        assert_eq!(ids(&taken.antigravity), ["antigravity-main-2"]);
+    }
+
+    #[test]
+    fn edits_reach_the_antigravity_card_and_leave_claude_alone() {
+        let cfg = antigravity_cfg();
+        let mut next = rename_account(&cfg, "lab", "Studio");
+        next = set_color(&next, "lab", Some(CardColor::Teal));
+        next = set_details(&next, "lab", "johndoe@email.com", "John Doe");
+        next = set_photo(&next, "lab", Some("lab.png"));
+        next = move_account(&next, "lab", 99);
+        next = rename_account(&next, ANTIGRAVITY_FIRST, "Mine");
+        assert_eq!(next.accounts, cfg.accounts);
+        assert_eq!(ids(&next.antigravity), [ANTIGRAVITY_FIRST, "home", "lab"]);
+        assert_eq!(next.antigravity[0].label.as_deref(), Some("Mine"));
+        let lab = next.find("lab").unwrap();
+        assert_eq!(lab.label.as_deref(), Some("Studio"));
+        assert_eq!(lab.email.as_deref(), Some("johndoe@email.com"));
+        assert_eq!(lab.photo.as_deref(), Some("lab.png"));
+        assert_eq!(lab.color, Some(CardColor::Teal));
+        assert_eq!(
+            parse_config_str(&serialize_config(&next).unwrap()).unwrap(),
+            next
+        );
+
+        assert_eq!(remove_account(&cfg, ANTIGRAVITY_FIRST), cfg);
+        let removed = remove_account(&cfg, "lab");
+        assert_eq!(ids(&removed.antigravity), [ANTIGRAVITY_FIRST, "home"]);
+        assert_eq!(removed.accounts, cfg.accounts);
+    }
+
+    #[test]
+    fn a_new_antigravity_account_never_takes_the_id_or_folder_of_another() {
+        let details = || check_details("johndoe@email.com", "").unwrap();
+        let taken = |dir: &str| dir == r"C:\P\work-2";
+        let (cfg, id) =
+            add_antigravity(&antigravity_cfg(), "Work", details(), r"C:\P", taken).unwrap();
+        assert_eq!(id, "work-3", "Claude has work, the disk has work-2");
+        let added = cfg.antigravity.last().unwrap();
+        assert_eq!(added.profile_dir.as_deref(), Some(r"C:\P\work-3"));
+        assert_eq!(added.email.as_deref(), Some("johndoe@email.com"));
+        assert!(add_antigravity(&cfg, "  ", details(), r"C:\P", taken).is_none());
+        // And a Claude account never takes the id of an Antigravity one: they would share the photo.
+        let (_, claude) = add_account(&cfg, "Lab", USER, |_| false).unwrap();
+        assert_eq!(claude.id, "lab-2");
+    }
+
+    #[test]
+    fn a_folder_without_a_card_gets_one_once() {
+        let cfg = adopt_antigravity(&default_config(), "Conta 2", r"C:\P\Conta 2");
+        let card = &cfg.antigravity[1];
+        assert_eq!(card.id, "conta-2");
+        assert_eq!(card.label.as_deref(), Some("Conta 2"));
+        assert_eq!(card.profile_dir.as_deref(), Some(r"C:\P\Conta 2"));
+        assert_eq!(adopt_antigravity(&cfg, "conta 2", r"c:\p\conta 2\"), cfg);
+    }
+
+    #[test]
+    fn an_untouched_antigravity_side_stays_out_of_the_file() {
+        assert!(!serialize_config(&default_config())
+            .unwrap()
+            .contains("antigravity"));
+        let named = rename_account(&default_config(), ANTIGRAVITY_FIRST, "Mine");
+        assert!(serialize_config(&named).unwrap().contains("antigravity"));
     }
 
     #[test]

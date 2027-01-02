@@ -84,6 +84,9 @@ pub struct LauncherState {
     pub default_name: String,
     pub greeting_name: Option<String>,
     pub accounts: Vec<Account>,
+    /// 2.0.0. Left out when Antigravity is not installed and has no cards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub antigravity: Option<Vec<Account>>,
     pub photos: HashMap<String, String>,
     pub signed_out: Vec<String>,
     pub checking: Vec<String>,
@@ -182,6 +185,7 @@ mod tests {
                     color: None,
                 },
             ],
+            antigravity: None,
             photos: HashMap::new(),
             signed_out: Vec::new(),
             checking: Vec::new(),

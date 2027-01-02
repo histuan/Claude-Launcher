@@ -141,6 +141,9 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
       setColor: (id, color) => invoke<LauncherState>('set_card_color', { id, color }),
       move: (id, to) => invoke<LauncherState>('move_card', { id, to }),
     },
+    antigravity: {
+      add: (label, email, realName) => invoke<{ state: LauncherState; id: string }>('add_antigravity_account', { label, email, realName }),
+    },
     openAccount: (id: string, at?: OpenAt) => invoke<ActionResult>('open_account', { id, at: at ?? null }),
     closeAccount: (id: string) => trackStateQuery(() => invoke<ActionResult>('close_account', { id })),
     startSignIn: (target: SignInTarget) => invoke<ActionResult>('start_sign_in', { target }),
