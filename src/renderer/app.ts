@@ -265,13 +265,16 @@ let opening: Promise<ActionResult> | null = null;
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
-  const mine = api.openAccount(account.id, at);
+  await openNow(account.id, at).finally(() => { button.disabled = false; });
+}
+
+async function openNow(id: string, at?: OpenAt): Promise<void> {
+  const mine = api.openAccount(id, at);
   opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
     await showResult(await mine); // on success the launcher closes by itself
   } finally {
     if (opening === mine) opening = null;
-    button.disabled = false;
   }
 }
 
@@ -1201,7 +1204,7 @@ async function signInFinished(status: SignInStatus): Promise<void> {
   if (status.phase === 'done') {
     // The main Claude was already put back (and reopened if it was open); now open the new account so the person
     // lands in it. The launcher closes once its window is visible.
-    await showResult(await api.openAccount(status.account.id));
+    await openNow(status.account.id);
   } else if (status.phase === 'failed') {
     await ask({
       title: strings.signIn.failed.title, body: strings.signIn.failed.body(status.stashPath), confirm: strings.ok, cancel: false,
