@@ -1,6 +1,6 @@
 /* Theme: every colour, font and size to tweak lives in these variables (SCOPE §3).
    The window chrome repeats --bg and --text in src/main/main.ts. */
-:root {
+:root, [data-theme="warm"] {
   --bg: #262624;
   --surface: #30302e;
   --surface-hover: #383835;
@@ -33,7 +33,27 @@
   --card-gap: 20px;
   --avatar-size: 64px;
   --running: #7fb77e;
+  /* Text on a clay or red fill */
+  --on-accent: #262624;
+  --on-danger: #262624;
   color-scheme: dark;
+}
+/* Other palettes (1.2.0): the same colours under other names. test/themes.test.ts checks the contrast of each. */
+[data-theme="graphite"] {
+  --bg: #171716; --surface: #20201f; --surface-hover: #2a2a29; --border: #363634;
+  --text: #f4f4f1; --text-email: #b6b5b0; --text-real-name: #9f9e98;
+  --accent: #d97757; /* also for its small picture inside another palette */
+  --button: #31312f; --button-hover: #3d3d3b; --button-active: #292927; --menu-active: #31312f;
+  --on-accent: #171716; --on-danger: #171716;
+}
+[data-theme="light"] {
+  --bg: #faf9f5; --surface: #ffffff; --surface-hover: #f4f2ea; --border: #dcd9cd;
+  --text: #1f1e1d; --text-email: #55544f; --text-real-name: #67665f;
+  --accent: #b5512f; --accent-hover: #a04526; --accent-active: #8b3b20; --accent-text: #a04526; --on-accent: #ffffff;
+  --danger: #b3362d; --danger-hover: #9c2c24; --danger-active: #86251e; --danger-text: #a82f27; --on-danger: #ffffff;
+  --button: #eceade; --button-hover: #e1decf; --button-active: #d6d2c1; --menu-active: #eceade;
+  --running: #3f8a4c;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -70,6 +90,7 @@ main {
 #greeting-suffix:empty { display: none; }
 .name-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .name { cursor: text; border-radius: 6px; min-width: 0; }
+.name.private { cursor: inherit; }
 .pencil {
   position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%);
   display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
@@ -106,7 +127,7 @@ main {
 .avatar {
   flex: none; width: var(--avatar-size); height: var(--avatar-size); margin-bottom: 10px;
   display: grid; place-items: center; border-radius: 50%;
-  background: var(--accent); color: var(--bg);
+  background: var(--accent); color: var(--on-accent);
   font-family: var(--font-serif); font-size: 28px; font-weight: 500;
 }
 .clip { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -252,12 +273,12 @@ dialog p.tip { font-size: 12px; color: var(--text-real-name); }
 .dialog-buttons button:hover:enabled { background: var(--button-hover); }
 .dialog-buttons button:active:enabled { background: var(--button-active); }
 
-.add, .dialog-buttons button.primary { background: var(--accent); color: var(--bg); font-weight: 600; }
+.add, .dialog-buttons button.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .add:hover:not([aria-disabled="true"]), .dialog-buttons button.primary:hover:enabled { background: var(--accent-hover); }
 .add:active:not([aria-disabled="true"]), .dialog-buttons button.primary:active:enabled { background: var(--accent-active); }
 .add[aria-disabled="true"] { opacity: .45; cursor: default; }
 
-.dialog-buttons button.danger { background: var(--danger); color: var(--bg); font-weight: 600; }
+.dialog-buttons button.danger { background: var(--danger); color: var(--on-danger); font-weight: 600; }
 .dialog-buttons button.danger:hover:enabled { background: var(--danger-hover); }
 .dialog-buttons button.danger:active:enabled { background: var(--danger-active); }
 .dialog-buttons button:disabled { opacity: .5; cursor: progress; }
@@ -314,3 +335,88 @@ dialog .text-link { color: var(--accent-text); }
 .releases details ul { color: var(--text-email); }
 #whatsnew p.empty { margin: 14px 0; }
 @media (prefers-reduced-motion: reduce) { .releases summary { transition: none; } }
+
+/* ---------- Settings (1.2.0) ---------- */
+.gear, .settings .back {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--text-email); cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+.gear { position: fixed; top: calc(var(--titlebar-height) + 6px); right: 12px; z-index: 2; }
+.gear:hover, .settings .back:hover { background: var(--surface-hover); color: var(--text); }
+.gear:active, .settings .back:active { background: var(--button-active); }
+.gear svg, .settings .back svg {
+  width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.settings {
+  flex: 1; min-height: 0; margin-top: var(--titlebar-height); overflow-y: auto; background: var(--bg);
+  scrollbar-color: var(--button-hover) transparent;
+}
+.settings .column { max-width: 600px; margin: 0 auto; padding: 16px 24px 56px; }
+.settings .heading { display: flex; align-items: center; gap: 10px; margin: 0 0 24px -42px; }
+.settings h1 { margin: 0; font-family: var(--font-serif); font-weight: 400; font-size: 28px; letter-spacing: -.01em; }
+.settings h2 { margin: 30px 0 4px; font-size: 13px; font-weight: 600; }
+.settings .error { margin: 0 0 12px; font-size: 14px; color: var(--danger-text); }
+.settings .error:empty { display: none; }
+.setting {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  min-height: 54px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px;
+}
+.settings h2 + .setting { border-top: 0; }
+.setting p { margin: 2px 0 0; font-size: 12px; color: var(--text-real-name); }
+.setting select {
+  flex: none; padding: 7px 32px 7px 12px; border: 1px solid var(--border); border-radius: 8px; appearance: none;
+  background: var(--surface) no-repeat; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%; background-size: 5px 5px;
+}
+.setting select:hover, .setting button:hover { background-color: var(--surface-hover); }
+.setting button {
+  flex: none; padding: 7px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  font-size: 13px; cursor: pointer; transition: background-color var(--transition);
+}
+.setting button:active { background: var(--button-active); }
+.switch {
+  position: relative; flex: none; width: 38px; height: 22px; margin: 0; appearance: none; cursor: pointer;
+  border: 1px solid var(--text-real-name); border-radius: 999px; transition: background-color .15s, border-color .15s;
+}
+.switch::before {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--text-email); transition: transform .18s cubic-bezier(.2, .8, .2, 1), background-color .15s;
+}
+.switch:checked { border-color: var(--accent); background: var(--accent); }
+.switch:checked::before { background: var(--on-accent); transform: translateX(16px); }
+.themes { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 0 16px; }
+.theme { width: 118px; font-size: 12px; color: var(--text-email); cursor: pointer; }
+.theme:has(:checked) { color: var(--text); }
+.theme input { position: absolute; opacity: 0; pointer-events: none; }
+.pictures {
+  position: relative; display: block; height: 70px; margin-bottom: 7px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 9px; transition: border-color var(--transition);
+}
+.theme:hover .pictures { border-color: var(--text-real-name); }
+.theme :checked + .pictures { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme :focus-visible + .pictures { outline: 2px solid var(--text); outline-offset: 2px; }
+/* A small drawing of the main screen, in the palette it stands for */
+.picture { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--bg); }
+.picture + .picture { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.picture::before, .picture::after { content: ''; position: absolute; border-radius: 2px; }
+.picture::before { top: 12px; left: 28%; right: 28%; height: 4px; background: var(--text); }
+.picture::after { bottom: 9px; left: 50%; width: 22px; height: 5px; margin-left: -11px; background: var(--accent); }
+.picture i { width: 17px; height: 22px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+/* Privacy mode: a bar where the e-mail was, so the card keeps its shape and nothing can be read or copied */
+.private .email:empty { display: block; width: 84px; height: 7px; margin-top: 7px; border-radius: 4px; background: var(--border); }
+@media (max-width: 760px) {
+  .settings .heading { margin-left: 0; }
+  /* A long greeting with its pencil ends before the gear */
+  body:has(nav:not([hidden])) .greeting { padding: 0 60px; }
+}
+@media (prefers-reduced-motion: reduce) { .gear, .settings .back, .setting button, .switch, .switch::before, .pictures { transition: none; } }
+@media (forced-colors: active) {
+  .pictures, .avatar, .running::before { forced-color-adjust: none; }
+  .theme :checked + .pictures { outline-color: Highlight; }
+  .theme :focus-visible + .pictures { outline-color: CanvasText; }
+  .switch::before { background: CanvasText; }
+  .switch:checked { background: Highlight; }
+  .switch:checked::before { background: HighlightText; }
+}

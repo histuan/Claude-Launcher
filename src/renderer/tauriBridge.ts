@@ -163,6 +163,14 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
       finish: () => invoke<void>('memories_finish'),
       cancel: () => invoke<void>('memories_cancel'),
     },
+    settings: {
+      set: (change) => invoke<LauncherState>('set_settings', { change }),
+      titleBar: (colours) => invoke<void>('set_title_bar', { colours }),
+      atLogin: () => invoke<boolean>('get_at_login'),
+      setAtLogin: (on) => invoke<void>('set_at_login', { on }),
+      copyEmail: (id) => invoke<boolean>('copy_email', { id }),
+      openLogFolder: () => invoke<void>('open_log_folder'),
+    },
     async cardsShown(): Promise<void> {
       // Tauri's listen() is async; wait for every registered listener so early Rust events are never missed.
       await Promise.allSettled([...readyListeners]);

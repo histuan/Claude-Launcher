@@ -14,6 +14,7 @@ import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
 import { pickGreeting, slotFor, splitGreeting, type GreetingSlot } from '../core/greeting.js';
 import { updateView } from '../core/updateView.js';
 import { h } from './dom.js';
+import { applyTheme, SettingsPage } from './settings.js';
 import { strings } from './strings.js';
 import { releaseList } from './whatsNew.js';
 
@@ -80,12 +81,23 @@ function updateGreetingForTime(now: Date = new Date()): void {
   if (nextSlot === greetingSlot && greetingTemplate !== null) return;
   const last = greetingTemplate ?? readLastGreeting();
   greetingSlot = nextSlot;
-  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, { last });
+  greetingTemplate = pickGreeting(strings.greetings[nextSlot], strings.rareGreetings, {
+    last, varied: state.settings?.greeting !== 'classic',
+  });
   saveLastGreeting(greetingTemplate);
   renderGreetingText();
 }
 
+/** Only the settings page changes the settings: an answer asked for before a change would bring the old ones back. */
+function useState(next: LauncherState): void {
+  state = { ...next, settings: state.settings };
+}
+
 function renderName(): void {
+  if (state.settings?.privacy) { // not editable: the field would show the name
+    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, strings.greetingNoName));
+    return;
+  }
   const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
@@ -108,7 +120,7 @@ function editName(): void {
   const finish = async (save: boolean): Promise<void> => {
     if (done) return;
     done = true;
-    if (save) state = await api.setGreetingName(input.value);
+    if (save) useState(await api.setGreetingName(input.value));
     renderName();
     byId('name-wrap').querySelector<HTMLElement>('.name')?.focus();
   };
@@ -125,13 +137,15 @@ function editName(): void {
 // ---------- Cards (SCOPE §2.2) ----------
 
 function renderCards(): void {
+  const hide = state.settings?.privacy === true;
+  byId('cards').classList.toggle('private', hide);
   const cards = state.accounts.map((account) => {
     const name = cardName(account);
     const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
       avatar(account, name),
       h('span', { class: 'label clip' }, name),
-      h('span', { class: 'email clip' }, account.email ?? ''),
-      h('span', { class: 'real-name clip' }, account.realName ?? ''),
+      h('span', { class: 'email clip' }, hide ? '' : account.email ?? ''),
+      h('span', { class: 'real-name clip' }, hide ? '' : account.realName ?? ''),
     );
     // 1.0.1: a click always opens the account (a signed-out one shows Claude's own sign-in); Sign in again is in ⋯.
     open.addEventListener('click', () => void openAccount(account, open));
@@ -153,7 +167,7 @@ function renderCards(): void {
 
 /** The chosen photo (shown as a circle) or the card name's initial. */
 function avatar(account: Account, name: string): HTMLElement {
-  const photo = state.photos[account.id];
+  const photo = state.settings?.privacy ? undefined : state.photos[account.id];
   return photo
     ? h('img', { class: 'avatar', src: photo, alt: '', 'aria-hidden': 'true' })
     : h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial(name));
@@ -193,7 +207,7 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   const availabilityChanged = fresh.signInAvailable !== state.signInAvailable;
   if (cardsSame && !nameChanged && !availabilityChanged) return;
   running = nextRunning;
-  state = fresh;
+  useState(fresh);
   if (!cardsSame) {
     closeMenu(); // its card is about to be replaced
     renderCards();
@@ -290,7 +304,7 @@ function memoriesItem(target: Account, owner: HTMLElement): HTMLButtonElement {
   }
   return menuItem(strings.menu.receiveMemories, () => {
     const items = sources.map((source) => menuItem(
-      source.email ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
+      source.email && !state.settings?.privacy ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
       () => void receiveMemories(source, target),
     ));
     showMenu(owner, items, strings.menu.memoriesFrom);
@@ -380,7 +394,7 @@ function ask(opts: {
 async function rename(account: Account): Promise<void> {
   const label = await ask({ title: strings.rename.title, value: cardName(account), confirm: strings.rename.save });
   if (label === null) return;
-  state = await api.renameAccount(account.id, label);
+  useState(await api.renameAccount(account.id, label));
   renderCards();
 }
 
@@ -445,7 +459,7 @@ async function editDetails(account: Account): Promise<void> {
     email: account.email ?? '', realName: account.realName ?? '',
   });
   if (!details) return;
-  state = await api.setDetails(account.id, details.email, details.realName ?? '');
+  useState(await api.setDetails(account.id, details.email, details.realName ?? ''));
   renderCards();
 }
 
@@ -491,7 +505,7 @@ async function usePhoto(account: Account, file: File): Promise<void> {
 }
 
 async function setPhoto(account: Account, dataUrl: string | null): Promise<void> {
-  state = await api.setPhoto(account.id, dataUrl);
+  useState(await api.setPhoto(account.id, dataUrl));
   renderCards();
 }
 
@@ -923,15 +937,20 @@ async function signIn(account: Account): Promise<void> {
   if (await explainSignInOff()) return;
   const ok = await ask({ title: strings.signIn.title(cardName(account)), body: strings.signIn.body, confirm: strings.signIn.start });
   if (ok === null) return;
-  await startSignIn({ accountId: account.id });
+  const copied = account.email && state.settings?.copyEmail
+    ? await api.settings?.copyEmail(account.id).catch(() => false) : false;
+  await startSignIn({ accountId: account.id }, copied);
 }
 
 /** True between the click and the reply: "starting" steps are shown only then (never a stale one later). */
 let starting = false;
+/** The e-mail of the account that is signing in is on the clipboard. */
+let emailCopied = false;
 
 /** The dialog shows at once with its steps; the main process moves them on while it works. */
-async function startSignIn(target: SignInTarget): Promise<void> {
+async function startSignIn(target: SignInTarget, copied = false): Promise<void> {
   starting = true;
+  emailCopied = copied;
   showSignIn({ phase: 'starting', step: 'closing' });
   let result: ActionResult;
   try {
@@ -1007,7 +1026,8 @@ function showSignIn(status: SignInStatus): void {
   if (status.phase === 'waiting' || status.phase === 'saving') {
     const text = strings.signIn[status.phase];
     byId('signin-title').textContent = text.title;
-    byId('signin-body').textContent = text.body;
+    byId('signin-body').textContent = text.body
+      + (status.phase === 'waiting' && emailCopied ? strings.signIn.waiting.emailCopied : '');
     const saving = status.phase === 'saving';
     signInConfirm.disabled = saving;
     signInCancel.disabled = saving;
@@ -1020,7 +1040,7 @@ function showSignIn(status: SignInStatus): void {
 }
 
 async function signInFinished(status: SignInStatus): Promise<void> {
-  state = await api.getState();
+  useState(await api.getState());
   renderCards();
   renderSignInAvailability();
   if (status.phase === 'done') {
@@ -1038,7 +1058,7 @@ api.onSignIn(showSignIn);
 
 /** Shows the new cards, or the error message in the dialog. */
 async function showResult(result: ActionResult): Promise<void> {
-  state = result.state;
+  useState(result.state);
   renderCards();
   renderSignInAvailability();
   if (result.error) {
@@ -1210,8 +1230,10 @@ add.addEventListener('click', () => void addNew());
 
 state = await api.getState();
 const version = byId('version');
+/** The path has the Windows user name in it. */
+const renderVersionTip = (): void => { version.title = state.settings?.privacy ? '' : strings.logs(state.timingsLog); };
+renderVersionTip();
 version.textContent = strings.version(state.version);
-version.title = strings.logs(state.timingsLog);
 version.addEventListener('click', () => void api.openVersionNotes());
 const whatsNewLink = byId('whatsnew-link');
 whatsNewLink.textContent = strings.whatsNew.link;
@@ -1226,6 +1248,47 @@ diagnostics.addEventListener('click', async () => {
   clearTimeout(diagnosticsTimer);
   diagnosticsTimer = setTimeout(() => { diagnostics.textContent = strings.diagnostics.link; }, 1_000);
 });
+// Settings (1.2.0): only in a shell that has them.
+const gear = byId<HTMLButtonElement>('settings-open');
+if (state.settings && api.settings) {
+  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear.parentElement!];
+  const settingsPage = new SettingsPage(api, state.settings, (next) => {
+    const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
+    state = next;
+    renderCards();
+    renderName();
+    renderVersionTip();
+    if (greetingChanged) {
+      greetingTemplate = null;
+      updateGreetingForTime();
+    }
+  }, () => {
+    for (const el of mainView) el.hidden = false;
+    (openedFrom?.isConnected ? openedFrom : gear).focus();
+  }, async () => await ask({
+    title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
+  }) !== null);
+  let openedFrom: HTMLElement | null = null;
+  const openSettings = (): void => {
+    closeMenu();
+    openedFrom = document.activeElement === document.body ? null : document.activeElement as HTMLElement | null;
+    for (const el of mainView) el.hidden = true;
+    settingsPage.open();
+  };
+  gear.parentElement!.hidden = false; // an empty landmark is not announced
+  gear.title = strings.settings.open;
+  gear.setAttribute('aria-label', strings.settings.title);
+  gear.addEventListener('click', openSettings);
+  document.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === ',' && e.ctrlKey && !e.altKey && !settingsPage.isOpen) {
+      e.preventDefault();
+      openSettings();
+    } else if (e.key === 'Escape' && settingsPage.isOpen) settingsPage.close();
+  });
+  // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
+  await applyTheme(api, state.settings).catch(() => undefined);
+}
 updateGreetingForTime();
 renderName();
 renderCards();

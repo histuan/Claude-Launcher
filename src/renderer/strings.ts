@@ -6,6 +6,7 @@ import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
 import type { DiagnosticsText } from '../core/diagnostics.js';
 import type { GreetingSlot } from '../core/greeting.js';
+import type { Settings, Theme } from '../core/settings.js';
 
 const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
 
@@ -90,6 +91,37 @@ export const strings = {
     memoriesSignedOut: 'Sign in to this account first',
     memoriesNoSource: 'No other signed-in account to copy from',
   },
+  /** Settings page (1.2.0). */
+  settings: {
+    title: 'Settings',
+    open: 'Settings (Ctrl+,)',
+    back: 'Back (Esc)',
+    notSaved: 'The setting could not be saved. Nothing was changed.',
+    logsFailed: 'The folder could not be opened.',
+    appearance: 'Appearance',
+    theme: 'Theme',
+    themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,
+    privacy: 'Privacy mode',
+    privacyHint: 'Hides e-mails, photos, real names and your name in the greeting',
+    greeting: 'Greeting',
+    greetings: { varied: 'Changes through the day', classic: 'Always the classic one' } satisfies Record<Settings['greeting'], string>,
+    opening: 'Opening an account',
+    afterOpen: 'After it opens',
+    afterOpens: { close: 'Close the launcher', stay: 'Keep the launcher open' } satisfies Record<Settings['afterOpen'], string>,
+    copyEmail: 'Copy the e-mail when signing in',
+    copyEmailHint: 'From a card, ready to paste on the sign-in screen',
+    launcher: 'The launcher',
+    atLogin: 'Open when Windows starts',
+    logs: 'Log',
+    logsHint: 'What the launcher did and how long it took',
+    openLogs: 'Open folder',
+    reset: 'Reset settings',
+    resetHint: 'Accounts, names and photos stay as they are',
+    resetButton: 'Reset…',
+    resetTitle: 'Reset settings?',
+    resetBody: 'Every setting goes back to how it was at first. Your accounts, names and photos stay as they are.',
+    resetConfirm: 'Reset',
+  },
   comingSoon: 'Available in a later version',
   rename: {
     title: 'Rename account',
@@ -119,6 +151,7 @@ export const strings = {
       title: 'Use the new Claude window to sign in',
       body: 'A blank Claude window opened. Sign in there with the account for this card (email or Google). '
         + 'The launcher notices it by itself.',
+      emailCopied: ' This account\'s e-mail is already copied: just paste it there.',
     },
     /** Shown at once after the click, until the sign-in window is up. */
     starting: {

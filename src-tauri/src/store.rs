@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::api::{Account, MarkerAccount};
 use crate::claude::win32_join;
+use crate::settings::Settings;
 
 /// Development data directory inside %APPDATA%.
 /// Step 10 of #83 switches this constant to "claude-launcher".
@@ -57,6 +58,8 @@ pub struct LauncherConfig {
     pub known_update: Option<String>,
     pub claude_check: Option<ClaudeCheck>,
     pub last_seen_version: Option<String>,
+    #[serde(skip_serializing_if = "Settings::is_default")]
+    pub settings: Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +148,7 @@ pub fn default_config() -> LauncherConfig {
         known_update: None,
         claude_check: None,
         last_seen_version: None,
+        settings: Settings::default(),
     }
 }
 
@@ -291,6 +295,7 @@ pub fn parse_config(raw: &Value) -> Result<LauncherConfig, StoreError> {
         known_update: text_non_empty(data.get("knownUpdate")),
         claude_check: parse_claude_check(data.get("claudeCheck")),
         last_seen_version,
+        settings: Settings::parse(data.get("settings")),
     })
 }
 
@@ -1047,6 +1052,17 @@ mod tests {
             let reparsed = parse_config_str(&written).expect("reparse serialized");
             assert_eq!(reparsed, parsed, "fixture {name} round-trip mismatch");
         }
+    }
+
+    #[test]
+    fn settings_survive_a_round_trip_and_stay_out_of_an_untouched_config() {
+        let mut cfg = default_config();
+        assert!(!serialize_config(&cfg).unwrap().contains("settings"));
+        cfg.settings.privacy = true;
+        let renamed = rename_account(&cfg, "main", "Home");
+        let back = parse_config_str(&serialize_config(&renamed).unwrap()).unwrap();
+        assert_eq!(back, renamed);
+        assert!(back.settings.privacy);
     }
 
     #[test]

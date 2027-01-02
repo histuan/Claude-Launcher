@@ -92,6 +92,12 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
   await api.setDetails('work', 'johndoe@email.com', 'John Doe');
   await api.setPhoto('work', 'data:image/png;base64,abc');
   await api.setPhoto('work', null);
+  await api.settings!.set({ theme: 'light' });
+  await api.settings!.titleBar({ dark: false, background: '#faf9f5', foreground: '#1f1e1d' });
+  await api.settings!.atLogin();
+  await api.settings!.setAtLogin(true);
+  await api.settings!.copyEmail('work');
+  await api.settings!.openLogFolder();
   await api.openAccount('main');
   await api.closeAccount('work');
   await api.startSignIn({ label: 'Work', email: 'johndoe@email.com', realName: 'John Doe' });
@@ -132,6 +138,12 @@ test('every LauncherApi method invokes the expected Tauri command with camelCase
     { cmd: 'set_details', args: { id: 'work', email: 'johndoe@email.com', realName: 'John Doe' } },
     { cmd: 'set_photo', args: { id: 'work', dataUrl: 'data:image/png;base64,abc' } },
     { cmd: 'set_photo', args: { id: 'work', dataUrl: null } },
+    { cmd: 'set_settings', args: { change: { theme: 'light' } } },
+    { cmd: 'set_title_bar', args: { colours: { dark: false, background: '#faf9f5', foreground: '#1f1e1d' } } },
+    { cmd: 'get_at_login', args: undefined },
+    { cmd: 'set_at_login', args: { on: true } },
+    { cmd: 'copy_email', args: { id: 'work' } },
+    { cmd: 'open_log_folder', args: undefined },
     { cmd: 'open_account', args: { id: 'main' } },
     { cmd: 'close_account', args: { id: 'work' } },
     { cmd: 'start_sign_in', args: { target: { label: 'Work', email: 'johndoe@email.com', realName: 'John Doe' } } },

@@ -1,8 +1,10 @@
 // Typed fake window.launcher implementing LauncherApi for Edge/Playwright UI tests.
 // Checked by `npm run typecheck` (`tsc -p ui-tests`) so missing or mismatched methods fail at compile time.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, UpdateStatus,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, TitleBarColours,
+  UpdateStatus,
 } from '../src/core/api.js';
+import type { Settings } from '../src/core/settings.js';
 
 export type NextErrorKey =
   | 'openAccount'
@@ -11,7 +13,8 @@ export type NextErrorKey =
   | 'show'
   | 'install'
   | 'memoriesBegin'
-  | 'memoriesOpenClaude';
+  | 'memoriesOpenClaude'
+  | 'settings';
 
 export interface FakeLauncherConfig {
   state: LauncherState;
@@ -36,6 +39,11 @@ export interface FakeLauncherCallLog {
   updateLater: number;
   updateOpenNotes: number;
   updateOpenReleases: number;
+  settings: Partial<Settings>[];
+  titleBar: TitleBarColours[];
+  atLogin: boolean[];
+  copyEmail: string[];
+  openLogFolder: number;
 }
 
 export interface FakeLauncherMock {
@@ -106,6 +114,11 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     updateLater: 0,
     updateOpenNotes: 0,
     updateOpenReleases: 0,
+    settings: [],
+    titleBar: [],
+    atLogin: [],
+    copyEmail: [],
+    openLogFolder: 0,
   };
 
   const takeError = (key: NextErrorKey): ActionError | null => {
@@ -196,6 +209,32 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       },
       cancel: () => {
         calls.memoriesCancel += 1;
+        return Promise.resolve();
+      },
+    },
+    settings: {
+      set: (change) => {
+        if (takeError('settings')) return Promise.reject(new Error('disk full'));
+        calls.settings.push(change);
+        if (state.settings) state = { ...state, settings: { ...state.settings, ...change } };
+        return Promise.resolve(snapshot());
+      },
+      titleBar: (colours) => {
+        calls.titleBar.push(colours);
+        return Promise.resolve();
+      },
+      atLogin: () => Promise.resolve(calls.atLogin.at(-1) ?? false),
+      setAtLogin: (on) => {
+        if (takeError('settings')) return Promise.reject(new Error('registry'));
+        calls.atLogin.push(on);
+        return Promise.resolve();
+      },
+      copyEmail: (id) => {
+        calls.copyEmail.push(id);
+        return Promise.resolve(true);
+      },
+      openLogFolder: () => {
+        calls.openLogFolder += 1;
         return Promise.resolve();
       },
     },
@@ -301,6 +340,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     getCalls: () => structuredClone(calls),
   };
 
+  if (!state.settings) delete launcher.settings; // like the Electron shell
   window.launcher = launcher;
   window.__mock = mock;
 }

@@ -2,12 +2,14 @@
 
 mod accounts;
 mod api;
+mod at_login;
 mod claude;
 mod clipboard;
 mod diagnostics;
 mod dwm;
 mod log;
 mod self_check;
+mod settings;
 mod sign_in;
 mod signed_in;
 mod store;
@@ -95,6 +97,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             accounts::get_state,
             accounts::set_greeting_name,
+            accounts::set_settings,
+            accounts::copy_email,
+            at_login::get_at_login,
+            at_login::set_at_login,
             accounts::rename_account,
             accounts::set_details,
             accounts::set_photo,
@@ -106,8 +112,10 @@ fn main() {
             diagnostics::write_diagnostics_clipboard,
             updates::get_changelog_context,
             updates::whats_new_seen,
+            window::set_title_bar,
             window::cards_shown,
             window::open_repo,
+            window::open_log_folder,
             window::open_version_notes,
             sign_in::start_sign_in,
             sign_in::confirm_sign_in,
