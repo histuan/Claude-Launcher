@@ -184,6 +184,14 @@ struct FlowState {
 }
 
 impl FlowState {
+    /// Something still runs, or the page was not told everything yet.
+    fn is_unsettled(&self) -> bool {
+        self.starting
+            || self.busy
+            || self.draining_thread.is_some()
+            || !self.pending_statuses.is_empty()
+    }
+
     fn reset_active(&mut self) {
         self.marker = None;
         self.session_id = self.session_id.wrapping_add(1);
@@ -1183,17 +1191,12 @@ impl<S: FlowSystem> SignInFlow<S> {
     /// `notSaved`), and returns only once nothing is in flight, every status was delivered and no
     /// active session remains. From the first moment, no other sign-in can begin.
     /// Returns the failure, if it ended in one: the window that shows it is about to go.
-    #[cfg_attr(not(test), allow(dead_code))] // Wired into the window-close handler in step 7B.
     pub fn cancel_and_wait_for_close(self: &Arc<Self>) -> Option<SignInStatus> {
         loop {
             let action = {
                 let mut g = self.lock();
                 g.closing = true;
-                while g.starting
-                    || g.busy
-                    || g.draining_thread.is_some()
-                    || !g.pending_statuses.is_empty()
-                {
+                while g.is_unsettled() {
                     g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
                 g.marker.as_ref().map(|_| g.session_id)
@@ -1207,6 +1210,19 @@ impl<S: FlowSystem> SignInFlow<S> {
                 }
             }
         }
+    }
+
+    /// The launcher is closing: from now on no sign-in begins. True when one is active, or just failed and nobody was
+    /// told yet, and has to be settled first.
+    pub fn begin_closing(&self) -> bool {
+        let mut g = self.lock();
+        g.closing = true;
+        g.marker.is_some() || g.is_unsettled()
+    }
+
+    /// The launcher goes on after all.
+    pub fn stay_open(&self) {
+        self.lock().closing = false;
     }
 
     fn stop_session(&self, session_id: u64) {

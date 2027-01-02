@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, State, Url, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, Url, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::accounts::{self, AccountsState};
 use crate::dwm;
 use crate::log::TimingsLog;
-use crate::sign_in::SignInManager;
+use crate::sign_in::{self, SignInManager};
 use crate::store::ConfigStore;
 use crate::text;
 
@@ -466,6 +466,16 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_navigation(is_allowed_navigation)
         .on_new_window(|_url, _features| NewWindowResponse::Deny)
         .build()?;
+
+    let handle = app.clone();
+    win.on_window_event(move |event| {
+        // The window stays, with what the sign-in is doing, until the Main profile is back.
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if sign_in::settle_before_leaving(&handle, 0) {
+                api.prevent_close();
+            }
+        }
+    });
 
     dwm::style_titlebar(&win, true, (0x26, 0x26, 0x24), (0xF5, 0xF4, 0xEE));
     app.state::<WindowState>().record_window_created();

@@ -542,6 +542,8 @@ async function describeStuckStart(
 }
 
 export interface LaunchOptions {
+  /** Called before the window exists, for a start that asks something first. */
+  onSpawn?: (pid: number) => void;
   args?: string[];
   username?: string;
   extraBrowserArgs?: string[];
@@ -645,6 +647,7 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
     clearPolicy();
     throw new Error('Failed to spawn Tauri process (no PID)');
   }
+  options.onSpawn?.(pid);
 
   let browser: Browser | null = null;
   try {
@@ -963,6 +966,15 @@ export function closeNativeDialog(hwnd: string): void {
     `[void][LauncherWin32]::PostMessageW($h, [LauncherWin32]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)`,
   ].join('\n');
   runPowerShellSync(script);
+}
+
+/** Presses a button of a native dialog by its id, like a click. */
+export function clickNativeDialogButton(hwnd: string, id: number): void {
+  const WM_COMMAND = 0x0111;
+  runPowerShellSync([
+    WIN32_WINDOW_HELPER,
+    `[void][LauncherWin32]::PostMessageW([IntPtr][Int64]${hwnd}, ${WM_COMMAND}, [IntPtr]${id}, [IntPtr]::Zero)`,
+  ].join('\n'));
 }
 
 export async function waitForNativeDialog(

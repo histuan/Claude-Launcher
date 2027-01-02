@@ -65,6 +65,10 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
         started,
     );
 
+    if sign_in_manager.is_active() {
+        // The person chose to go on with a sign-in: it is followed in the window.
+        open_request::want_window(app.handle());
+    }
     app.manage(accounts_state);
     app.manage(sign_in_manager);
 
@@ -158,12 +162,13 @@ fn main() {
         Ok(app) => {
             app.run(|app_handle, event| {
                 if let RunEvent::ExitRequested { code, api, .. } = &event {
-                    let stays = match code {
-                        Some(0) => open_request::keep_running(app_handle),
-                        // The last window closed.
-                        None => open_request::quits_soon_with_work(app_handle),
-                        Some(_) => false,
-                    };
+                    let stays = sign_in::settle_before_leaving(app_handle, code.unwrap_or(0))
+                        || match code {
+                            Some(0) => open_request::keep_running(app_handle),
+                            // The last window closed.
+                            None => open_request::quits_soon_with_work(app_handle),
+                            Some(_) => false,
+                        };
                     if stays {
                         api.prevent_exit();
                     }

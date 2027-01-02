@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::ActionError;
-use crate::sign_in::Notice;
+use crate::sign_in::{self, Notice};
 use crate::{accounts, window};
 
 /// An account for the page to open, or one that did not open and why.
@@ -133,6 +133,11 @@ pub fn from_args(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.next().filter(|id| !id.trim().is_empty())
 }
 
+/// Opens with the window even when it was started to open an account without it.
+pub fn want_window(app: &AppHandle) {
+    app.state::<OpenRequests>().with(|r| r.add(None));
+}
+
 /// The last step of starting: the window, or the account with no window. `notice` is what the person must read first.
 pub fn start(app: &AppHandle, id: Option<String>, notice: Option<Notice>) -> tauri::Result<()> {
     if app.state::<OpenRequests>().with(|r| r.start(id)) == Stage::Window {
@@ -184,6 +189,7 @@ pub fn keep_running(app: &AppHandle) -> bool {
     match app.state::<OpenRequests>().with(Requests::resume) {
         None => false,
         Some(Stage::Window) => {
+            sign_in::stay_open(app);
             app.state::<accounts::AccountsState>().allow_actions();
             if app.get_webview_window("main").is_some() {
                 show_page(app);
@@ -195,6 +201,7 @@ pub fn keep_running(app: &AppHandle) -> bool {
             true
         }
         Some(_) => {
+            sign_in::stay_open(app);
             work_apart(app);
             true
         }

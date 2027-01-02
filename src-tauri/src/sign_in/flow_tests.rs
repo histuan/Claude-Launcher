@@ -14,9 +14,8 @@ use super::marker::{self, Marker, MarkerRead, Paths, State};
 use super::{
     blocks_update, can_continue, ensure_poller_with, moved_by_1_0_x, on_window_ready_with,
     recover_at_startup_with, recover_pending, refuses, refuses_now, refuses_with_live,
-    resume_continued_with, run_start_sign_in_with, set_aside_folders, sign_in_enabled, Action,
-    LiveSignInSlot, RecoveryChoice, StartupOutcome, WindowGate, ACTIVE_LIVE_SIGN_IN,
-    SIGN_IN_ENABLED,
+    resume_continued_with, run_start_sign_in_with, set_aside_folders, Action, LiveSignInSlot,
+    RecoveryChoice, StartupOutcome, WindowGate, ACTIVE_LIVE_SIGN_IN,
 };
 use crate::accounts::{
     execute_close_account, execute_open_account, execute_remove_account, AccountsState, OpenOutcome,
@@ -599,18 +598,6 @@ fn disconnect(dir: &Path) -> PathBuf {
 fn reconnect(dir: &Path, away: &Path) {
     fs::remove_dir(dir).unwrap();
     fs::rename(away, dir).unwrap();
-}
-
-// ---------- Gate check for step 7A ----------
-
-#[test]
-fn sign_in_command_stays_disabled_in_step_7a() {
-    const {
-        assert!(
-            !SIGN_IN_ENABLED,
-            "sign-in stays disabled for users during step 7A (enabled in 7B)"
-        );
-    }
 }
 
 // ---------- Visibility and reopen of Main Claude ----------
@@ -1894,6 +1881,35 @@ fn f15_t7_transient_process_query_error_during_finish_retries_and_preserves_sess
         .any(|l| l.contains("process query failed, retrying")));
 }
 
+/// The page may be gone before it hears of it, and with it the only word about where the main profile is.
+#[test]
+fn closing_while_a_failure_is_being_told_waits_to_say_it() {
+    let flow = make_flow("close-during-failed", WorldOpts::default());
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+    let settles = Arc::new(Mutex::new(None));
+    let (seen, closer) = (Arc::clone(&settles), Arc::downgrade(&flow));
+    {
+        let mut g = flow.sys.state.lock().unwrap();
+        g.fail_list_pids = Some("Win32 snapshot error".into());
+        g.status_hook = Some(Arc::new(move |status| {
+            if matches!(status, SignInStatus::Failed { .. }) {
+                *seen.lock().unwrap() = Some(closer.upgrade().unwrap().begin_closing());
+            }
+        }));
+    }
+    flow.cancel();
+    assert_eq!(*settles.lock().unwrap(), Some(true));
+    assert!(matches!(
+        flow.cancel_and_wait_for_close(),
+        Some(SignInStatus::Failed {
+            stash_path: Some(_)
+        })
+    ));
+}
+
 #[test]
 fn persistent_process_query_error_during_finish_or_cancel_keeps_marker_and_stash() {
     for how in ["finish", "cancel", "close"] {
@@ -3010,7 +3026,6 @@ fn alto_1_start_sign_in_mutual_exclusion_with_concurrent_start_and_account_actio
         let store = ConfigStore::load(f1.sys.root.join("Config")).unwrap();
         let slot_path = f1.sys.slot_str();
         run_start_sign_in_with(
-            true,
             &store,
             &acc1,
             Some(&f1),
@@ -3039,7 +3054,6 @@ fn alto_1_start_sign_in_mutual_exclusion_with_concurrent_start_and_account_actio
     // 1. A second start_sign_in is immediately refused with Pending without running lookups.
     let second_lookups = AtomicUsize::new(0);
     let second_err = run_start_sign_in_with(
-        true,
         &flow.sys.config,
         &accounts,
         Some(&flow),
@@ -3163,7 +3177,6 @@ fn alto_1_start_sign_in_mutual_exclusion_with_concurrent_start_and_account_actio
 
     // Part B: early failure in run_start_sign_in_with drops RAII guards cleanly.
     let fail_err = run_start_sign_in_with(
-        true,
         &flow.sys.config,
         &accounts,
         Some(&flow),
@@ -3202,7 +3215,6 @@ fn alto_1_start_sign_in_mutual_exclusion_with_concurrent_start_and_account_actio
     in_close.wait();
 
     let blocked_by_close = run_start_sign_in_with(
-        true,
         &flow.sys.config,
         &accounts,
         Some(&flow),
@@ -3241,7 +3253,6 @@ fn alto_1_start_sign_in_mutual_exclusion_with_concurrent_start_and_account_actio
         }
     );
     let blocked_by_exit = run_start_sign_in_with(
-        true,
         &flow.sys.config,
         &accounts,
         Some(&flow),
@@ -3898,7 +3909,6 @@ fn f15_t2_window_close_during_the_lookups_stops_the_start_before_it_touches_anyt
     let (closed_tx, closed_rx) = std::sync::mpsc::channel();
 
     let error = run_start_sign_in_with(
-        true,
         &flow.sys.config,
         &accounts,
         Some(&flow),
@@ -3943,6 +3953,30 @@ fn f15_t2_window_close_during_the_lookups_stops_the_start_before_it_touches_anyt
         flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
         Err(ActionError::Pending)
     );
+}
+
+#[test]
+fn nothing_begins_or_finishes_once_the_launcher_is_closing_unless_it_stays() {
+    let flow = make_flow("closing-blocks", WorldOpts::default());
+    assert!(!flow.begin_closing(), "nothing to settle");
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Err(ActionError::Pending)
+    );
+    flow.stay_open();
+    assert_eq!(
+        flow.start(&flow.sys.slot_str(), flow.sys.account(true)),
+        Ok(())
+    );
+
+    assert!(flow.begin_closing(), "a sign-in is active");
+    flow.sys.blank_claude();
+    fs::write(flow.sys.cookie_file(), "claude.ai sessionKey new").unwrap();
+    flow.sys.write_keys();
+    flow.poll();
+    assert!(!flow.sys.card.exists(), "closing settles it, not this");
+    assert_eq!(flow.cancel_and_wait_for_close(), None);
+    assert_eq!(flow.sys.last_status(), Some(SignInStatus::Cancelled));
 }
 
 #[test]
@@ -4152,7 +4186,6 @@ fn medio_6_startup_recovery_reopens_main_only_on_clean_restore_or_adopted_when_m
         world.flow(|ops| {
             recover_at_startup_with(
                 ops,
-                true,
                 |_, _, _| false, // Restore
                 || {
                     reopened.fetch_add(1, Ordering::SeqCst);
@@ -4181,7 +4214,6 @@ fn medio_6_startup_recovery_reopens_main_only_on_clean_restore_or_adopted_when_m
     clean.flow(|ops| {
         recover_at_startup_with(
             ops,
-            true,
             |_, _, _| false,
             || {
                 reopened.fetch_add(1, Ordering::SeqCst);
@@ -4214,7 +4246,6 @@ fn medio_6_run_start_sign_in_writes_sign_in_check_log() {
 
     // 1. No default profile found -> still writes sign-in-check.log explaining what was checked.
     let err = run_start_sign_in_with(
-        true,
         &flow.sys.config,
         &accounts,
         Some(&flow),
@@ -4242,7 +4273,6 @@ fn medio_6_run_start_sign_in_writes_sign_in_check_log() {
     let slot_s = flow.sys.slot_str();
     let slot_c = slot_s.clone();
     let ok = run_start_sign_in_with(
-        true,
         &flow.sys.config,
         &accounts,
         Some(&flow),
@@ -4431,97 +4461,6 @@ fn medio_9_abort_main_in_slot_protects_reappeared_stash_and_checks_card_free_for
         super::test_world::owner(&world2.slot).as_deref(),
         Some("MAIN")
     );
-}
-
-// Médio 10: prove run_start_sign_in and recover_at_startup refuse when SIGN_IN_ENABLED is false.
-#[test]
-fn medio_10_disabled_switch_refuses_run_start_sign_in_and_recover_at_startup() {
-    use super::test_world::{profile, World};
-
-    assert!(!sign_in_enabled());
-
-    // 1. run_start_sign_in with sign_in_enabled() returns NoProfile before touching lookups or locks.
-    let flow = make_flow(
-        "medio10-switch-start",
-        WorldOpts {
-            main_running: false,
-            ..WorldOpts::default()
-        },
-    );
-    let accounts = AccountsState::new(
-        &flow.sys.config.current(),
-        flow.sys.config.photos_dir(),
-        Instant::now(),
-    );
-    let live_slot = LiveSignInSlot::new();
-    let log = TimingsLog::new(flow.sys.root.join("timings.log"));
-    let err = run_start_sign_in_with(
-        sign_in_enabled(),
-        &flow.sys.config,
-        &accounts,
-        Some(&flow),
-        &live_slot,
-        &log,
-        SignInTarget::New {
-            label: "Work".into(),
-            email: "johndoe@email.com".into(),
-            real_name: "".into(),
-        },
-        || panic!("find_claude must not run when SIGN_IN_ENABLED is false"),
-        |_, _, _| panic!("resolve_profile must not run when SIGN_IN_ENABLED is false"),
-        |_, _| panic!("is_card_running must not run when SIGN_IN_ENABLED is false"),
-        |_| panic!("must not reach flow.start when SIGN_IN_ENABLED is false"),
-        || panic!("must not start poller when SIGN_IN_ENABLED is false"),
-    );
-    assert_eq!(err, Some(ActionError::NoProfile));
-    assert!(!live_slot.is_active());
-    assert!(!flow.is_active());
-
-    // 2. recover_at_startup with sign_in_enabled() refuses Continue even when stash is proven real
-    // and the ask callback tries to return true.
-    let world = World::new("medio10-switch-recover");
-    let marker = world.marker(true, true);
-    world.save_marker(&marker, State::SigningIn);
-    fs::create_dir_all(Path::new(&marker.stash).parent().unwrap()).unwrap();
-    fs::rename(&world.slot, &marker.stash).unwrap();
-    profile(&world.slot, "NEW");
-    assert!(can_continue(&marker), "precondition: marker is continuable");
-
-    let offered_continue = AtomicBool::new(true);
-    let saw_restore_only_text = AtomicBool::new(false);
-    let resumed = AtomicUsize::new(0);
-    world.flow(|ops| {
-        recover_at_startup_with(
-            ops,
-            sign_in_enabled(),
-            |_, body, offer| {
-                offered_continue.store(offer, Ordering::SeqCst);
-                saw_restore_only_text.store(
-                    body.contains("Press OK to restore it now."),
-                    Ordering::SeqCst,
-                );
-                true // even if dialog tried to return Continue, disabled switch forces Restore!
-            },
-            || {},
-            |_| {
-                resumed.fetch_add(1, Ordering::SeqCst);
-                None
-            },
-            |n| panic!("unexpected failure notice: {n:?}"),
-        );
-    });
-    assert!(
-        !offered_continue.load(Ordering::SeqCst),
-        "Continue must not be offered when SIGN_IN_ENABLED is false"
-    );
-    assert!(saw_restore_only_text.load(Ordering::SeqCst));
-    assert_eq!(resumed.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        super::test_world::owner(&world.slot).as_deref(),
-        Some("MAIN"),
-        "Main profile must be restored instead of continued"
-    );
-    assert!(!world.paths.marker_file().exists());
 }
 
 // Detail: moved_by_1_0_x read error must NEVER allow Continue.
