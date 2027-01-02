@@ -220,6 +220,9 @@ fn import_checked(
 ) -> io::Result<Imported> {
     let failed = RefCell::new(None);
     let imported = import(cfg, backup, user_profile, &|dir| {
+        if failed.borrow().is_some() {
+            return false; // a network drive can take seconds to say no, once per card
+        }
         exists(dir).unwrap_or_else(|err| {
             *failed.borrow_mut() = Some(err);
             false
