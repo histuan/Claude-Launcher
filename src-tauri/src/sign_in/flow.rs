@@ -116,8 +116,9 @@ pub trait FlowSystem: Send + Sync + 'static {
     fn disk(&self) -> &Disk;
     fn list_default_pids(&self) -> Result<Vec<u32>, String>;
     fn list_default_windows(&self) -> Result<DefaultWindows, String>;
-    /// Asks Claude to close. Returns what it had started, which may outlive it.
-    fn close_gracefully(&self, pids: &[u32]) -> Vec<SelectedProcess>;
+    fn close_gracefully(&self, pids: &[u32]);
+    /// What these Claude processes started, which may outlive them. Read while they still run.
+    fn helpers(&self, pids: &[u32]) -> Vec<SelectedProcess>;
     /// Ends what a Claude that closed left running. Returns how many had to be ended.
     fn end_helpers(&self, helpers: &[SelectedProcess]) -> usize;
     /// Force-ends default-profile processes. When `only_main_pids` is `Some`, only those main PIDs
@@ -508,6 +509,7 @@ impl<S: FlowSystem> SignInFlow<S> {
             return None;
         }
         g.starting = true;
+        g.last_outcome = None;
         Some(StartingGuard::new(self))
     }
 
@@ -531,6 +533,11 @@ impl<S: FlowSystem> SignInFlow<S> {
 
         // 1. Validate paths and pre-check everything BEFORE closing Main Claude (1.0.6 lessons 1 & 2).
         let candidate = self.precheck_before_close(slot, &account)?;
+
+        // Closed during the checks: still nothing touched.
+        if self.lock().closing {
+            return Err(ActionError::Pending);
+        }
 
         // 2. Close Main Claude (graceful request, then force-end only initial default PIDs).
         self.step(StartStep::Closing);
@@ -952,7 +959,8 @@ impl<S: FlowSystem> SignInFlow<S> {
     ) {
         let (marker, mut cookie_base) = {
             let mut g = self.lock();
-            if g.starting || g.session_id != session_id || g.marker.is_none() || g.busy {
+            if g.closing || g.starting || g.session_id != session_id || g.marker.is_none() || g.busy
+            {
                 return;
             }
             match origin {
@@ -1168,8 +1176,9 @@ impl<S: FlowSystem> SignInFlow<S> {
     /// or `finish()` in flight to settle, cancels if the sign-in is still active (e.g. waiting or
     /// `notSaved`), and returns only once nothing is in flight, every status was delivered and no
     /// active session remains. From the first moment, no other sign-in can begin.
+    /// Returns the failure, if it ended in one: the window that shows it is about to go.
     #[cfg_attr(not(test), allow(dead_code))] // Wired into the window-close handler in step 7B.
-    pub fn cancel_and_wait_for_close(self: &Arc<Self>) {
+    pub fn cancel_and_wait_for_close(self: &Arc<Self>) -> Option<SignInStatus> {
         loop {
             let action = {
                 let mut g = self.lock();
@@ -1185,7 +1194,11 @@ impl<S: FlowSystem> SignInFlow<S> {
             };
             match action {
                 Some(session_id) => self.stop_session(session_id),
-                None => return,
+                None => {
+                    return self
+                        .last_outcome()
+                        .filter(|s| matches!(s, SignInStatus::Failed { .. }))
+                }
             }
         }
     }
@@ -1378,9 +1391,9 @@ impl<S: FlowSystem> SignInFlow<S> {
         let is_reopened =
             |now: &[u32]| -> bool { opts.stop_on_new && now.iter().any(|pid| !pids.contains(pid)) };
 
-        let mut helpers = Vec::new();
+        let helpers = self.sys.helpers(&pids);
         if !opts.graceful.is_zero() {
-            helpers = self.sys.close_gracefully(&pids);
+            self.sys.close_gracefully(&pids);
             let exit_poll = self.timings.exit_poll.max(Duration::from_millis(1));
             let tries = div_ceil_duration(opts.graceful, exit_poll);
             for _ in 0..tries {

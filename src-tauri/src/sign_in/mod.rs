@@ -1017,11 +1017,12 @@ impl FlowSystem for LiveFlowSystem {
         })
     }
 
-    fn close_gracefully(&self, pids: &[u32]) -> Vec<claude::SelectedProcess> {
-        let exe = self.known_exe();
-        let helpers = claude::profile_helpers(None, exe.as_deref(), pids);
-        claude::request_close_profile_pids(None, exe.as_deref(), pids);
-        helpers
+    fn close_gracefully(&self, pids: &[u32]) {
+        claude::request_close_profile_pids(None, self.known_exe().as_deref(), pids);
+    }
+
+    fn helpers(&self, pids: &[u32]) -> Vec<claude::SelectedProcess> {
+        claude::profile_helpers(None, self.known_exe().as_deref(), pids)
     }
 
     fn end_helpers(&self, helpers: &[claude::SelectedProcess]) -> usize {

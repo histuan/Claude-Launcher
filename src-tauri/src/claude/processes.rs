@@ -462,7 +462,8 @@ pub fn select_processes_to_close_matching(
 }
 
 /// What Claude started and may leave running when it closes by itself (extension servers, for example). Not a Claude
-/// Code session with what it started: that one is the person's work, and a sign-in stops instead of ending it.
+/// Code session with what it started: one that outlives Claude is the person's work, and a sign-in stops instead of
+/// ending it. (A forced close ends the sessions open in Claude with it, as quitting Claude does.)
 #[cfg(any(target_os = "windows", test))]
 fn helpers_in(plan: ClosePlan, known_exe: Option<&str>) -> Vec<SelectedProcess> {
     let mut code: HashSet<u32> = HashSet::new();
@@ -1303,20 +1304,25 @@ mod win {
         grace: Duration,
     ) -> usize {
         let self_pid = std::process::id();
-        let handles: Vec<OwnedHandle> = helpers
+        let (pids, handles): (Vec<u32>, Vec<OwnedHandle>) = helpers
             .iter()
             .filter_map(|helper| {
                 match open_and_verify_for_terminate(helper, profile_dir, known_exe, self_pid) {
-                    OpenTerminateOutcome::Verified(handle) => Some(handle),
+                    OpenTerminateOutcome::Verified(handle) => Some((helper.pid, handle)),
                     _ => None,
                 }
             })
-            .collect();
+            .unzip();
         if handles.is_empty() || wait_for_handles(&handles, Instant::now() + grace) {
             return 0;
         }
+        // A browser that Claude had just started may have its window only now.
+        let windowed = pids_with_visible_window();
         let mut ended = 0;
-        for handle in handles.iter().filter(|h| !is_process_exited(h.0)) {
+        for (pid, handle) in pids.iter().zip(&handles) {
+            if is_process_exited(handle.0) || windowed.contains(pid) {
+                continue;
+            }
             if unsafe { TerminateProcess(handle.0, 1) } != 0 {
                 ended += 1;
             }
