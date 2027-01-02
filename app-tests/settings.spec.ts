@@ -47,7 +47,7 @@ test.describe('Tauri app: settings', () => {
       await expect.poll(() => listProcessesInDir(env.root).filter(isFakeClaudeMain).length).toBe(2);
 
       // A link goes to the right account, open or not, and only once.
-      const links = (dir: string): string[] => readFileSync(path.join(dir, 'fake-claude.log'), 'utf8')
+      const links = (dir: string): string[] => readFileSync(path.join(dir, 'fake-claude-launches.log'), 'utf8')
         .split(/\r?\n/).filter((line) => line.includes('link ')).map((line) => line.slice(line.indexOf('claude://')));
       expect(links(workDir)).toEqual([]);
       await expect(app.page.locator('.card .card-open').nth(2)).toBeEnabled();
