@@ -105,7 +105,7 @@ Read: `docs/ideas/settings-and-theme.md`.
 
 Read: `docs/ideas/security-review.md`.
 
-- Checklist with the `vibe-security` skill; report `docs/security-review-1.3.md`; small fixes in the PR, issues
+- Checklist with the `vibe-security` skill; report [`security-review.md`](./security-review.md); small fixes in the PR, issues
   for the rest.
 - `SECURITY.md`, issue templates, `CONTRIBUTING.md`, code of conduct, Discussions; Dependabot and CodeQL.
 - "Report a problem" button (pre-filled issue with the anonymised diagnostics).
@@ -126,7 +126,8 @@ Read: `docs/ideas/shortcuts.md`, the Phase 7 research answers (`docs/perf/README
 
 Read: `docs/ideas/onboarding.md`.
 
-- Offer on a fresh install only; "Not now" points to Settings → Help; the tour can start again from there.
+- Offered once to everyone, new installs and updates, as a line in the corner; "Not now" points to Settings → Help, and the
+  tour can start again from there.
 - Spotlight + coach-mark tour over every part of the app, keyboard and screen-reader friendly, reduced motion
   respected; nothing that changes accounts runs during it.
 

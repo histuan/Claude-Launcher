@@ -102,9 +102,10 @@ pub fn run_self_check(deps: &mut impl SelfCheckDeps, previous: &[String]) -> Vec
 }
 
 /// Run on this start: never checked, Claude's version changed since the last check, or last check failed.
+/// Without Claude there is nothing to check yet: it is not installed, and no update of it changed anything.
 pub fn should_self_check(saved: Option<&ClaudeCheck>, version: Option<&str>) -> bool {
     match saved {
-        None => true,
+        None => version.is_some(),
         Some(check) => check.version.as_deref() != version || !check.failed.is_empty(),
     }
 }
@@ -250,6 +251,7 @@ mod tests {
     #[test]
     fn guard_9_when_it_runs_and_when_it_shows_the_notice() {
         assert!(should_self_check(None, Some("4.23118.0.0")));
+        assert!(!should_self_check(None, None), "first start without Claude");
         let clean = ClaudeCheck {
             version: Some("4.23118.0.0".to_string()),
             failed: Vec::new(),

@@ -1,5 +1,4 @@
 // Native Windows clipboard access via windows-sys (no external crate, no browser clipboard permission).
-// Step 4 uses write_text for Copy diagnostics; Step 8 will extend this module with read_text and clear_if_matches.
 use std::io;
 
 /// Encodes text as NUL-terminated UTF-16 for Win32 CF_UNICODETEXT, stripping any embedded NULs.
@@ -17,91 +16,144 @@ pub fn encode_utf16_nul(text: &str) -> Vec<u16> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn write_text(text: &str) -> io::Result<()> {
-    use std::mem::size_of;
-    use std::ptr;
-    use std::thread;
-    use std::time::Duration;
+const CF_UNICODETEXT: u32 = 13;
 
-    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
-    use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+/// The clipboard, open until this is dropped: no other program changes it in between.
+#[cfg(target_os = "windows")]
+struct ClipboardGuard;
+
+#[cfg(target_os = "windows")]
+impl Drop for ClipboardGuard {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::System::DataExchange::CloseClipboard() };
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl ClipboardGuard {
+    /// Another program may hold it for a moment.
+    fn open() -> io::Result<Self> {
+        for attempt in 0..10 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            let window = std::ptr::null_mut();
+            if unsafe { windows_sys::Win32::System::DataExchange::OpenClipboard(window) } != 0 {
+                return Ok(Self);
+            }
+        }
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Empties the clipboard when `ours` recognises the text on it. Anything else is left alone.
+#[cfg(target_os = "windows")]
+pub fn clear_if(ours: &dyn Fn(&str) -> bool) -> io::Result<()> {
+    use windows_sys::Win32::System::DataExchange::{EmptyClipboard, GetClipboardData};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
+    let _clip = ClipboardGuard::open()?;
+    let data = unsafe { GetClipboardData(CF_UNICODETEXT) };
+    if data.is_null() {
+        return Ok(());
+    }
+    let locked = unsafe { GlobalLock(data) } as *const u16;
+    if locked.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the block is locked and owned by the clipboard, open above; the size comes from Windows.
+    let text = unsafe {
+        let units = std::slice::from_raw_parts(locked, GlobalSize(data) / size_of::<u16>());
+        let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+        let text = String::from_utf16_lossy(&units[..end]);
+        GlobalUnlock(data);
+        text
     };
+    if ours(&text) && unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// What tells Windows to keep a copied text out of the clipboard history (Win+V) and of other devices.
+#[cfg(target_os = "windows")]
+const PRIVATE_FORMATS: [windows_sys::core::PCWSTR; 3] = [
+    windows_sys::w!("ExcludeClipboardContentFromMonitorProcessing"),
+    windows_sys::w!("CanIncludeInClipboardHistory"),
+    windows_sys::w!("CanUploadToCloudClipboard"),
+];
+
+pub fn write_text(text: &str) -> io::Result<()> {
+    write(text, false)
+}
+
+/// For text that must leave no copy behind once it is taken off the clipboard.
+pub fn write_private_text(text: &str) -> io::Result<()> {
+    write(text, true)
+}
+
+#[cfg(target_os = "windows")]
+fn write(text: &str, private: bool) -> io::Result<()> {
+    use windows_sys::Win32::System::DataExchange::{EmptyClipboard, RegisterClipboardFormatW};
+
+    let wide = encode_utf16_nul(text);
+    let _clip = ClipboardGuard::open()?;
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Before the text: if one of them fails, there is no text on the clipboard without it.
+    if private {
+        for name in PRIVATE_FORMATS {
+            let format = unsafe { RegisterClipboardFormatW(name) };
+            if format == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            put(format, &[0u16; 2])?; // a zero DWORD: no
+        }
+    }
+    put(CF_UNICODETEXT, &wide)
+}
+
+/// Adds one format to the clipboard, which the caller has open.
+#[cfg(target_os = "windows")]
+fn put(format: u32, units: &[u16]) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows_sys::Win32::System::DataExchange::SetClipboardData;
     use windows_sys::Win32::System::Memory::{
         GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
     };
 
-    const CF_UNICODETEXT: u32 = 13;
-    const OPEN_RETRIES: usize = 10;
-    const OPEN_RETRY_DELAY: Duration = Duration::from_millis(15);
-
-    struct ClipboardGuard;
-    impl Drop for ClipboardGuard {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = CloseClipboard();
-            }
-        }
-    }
-
-    let wide = encode_utf16_nul(text);
-    let byte_len = wide.len().checked_mul(size_of::<u16>()).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "Clipboard text is too large")
-    })?;
-
-    let mut opened = false;
-    for attempt in 0..OPEN_RETRIES {
-        if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
-            opened = true;
-            break;
-        }
-        if attempt + 1 < OPEN_RETRIES {
-            thread::sleep(OPEN_RETRY_DELAY);
-        }
-    }
-    if !opened {
-        return Err(io::Error::last_os_error());
-    }
-    let _clip = ClipboardGuard;
-
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    let hmem: HGLOBAL = unsafe { GlobalAlloc(GMEM_MOVEABLE, byte_len) };
+    let hmem: HGLOBAL = unsafe { GlobalAlloc(GMEM_MOVEABLE, size_of_val(units)) };
     if hmem.is_null() {
         return Err(io::Error::last_os_error());
     }
-
+    let free_with_last_error = || {
+        let err = io::Error::last_os_error();
+        unsafe { GlobalFree(hmem) };
+        Err(err)
+    };
     let locked = unsafe { GlobalLock(hmem) } as *mut u16;
     if locked.is_null() {
-        let err = io::Error::last_os_error();
-        unsafe {
-            GlobalFree(hmem);
-        }
-        return Err(err);
+        return free_with_last_error();
     }
-
     unsafe {
-        ptr::copy_nonoverlapping(wide.as_ptr(), locked, wide.len());
+        std::ptr::copy_nonoverlapping(units.as_ptr(), locked, units.len());
         GlobalUnlock(hmem);
     }
-
     // On success, the system owns `hmem` and must not be freed by us.
-    let set_res = unsafe { SetClipboardData(CF_UNICODETEXT, hmem as HANDLE) };
-    if set_res.is_null() {
-        let err = io::Error::last_os_error();
-        unsafe {
-            GlobalFree(hmem);
-        }
-        return Err(err);
+    if unsafe { SetClipboardData(format, hmem as HANDLE) }.is_null() {
+        return free_with_last_error();
     }
-
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn write_text(_text: &str) -> io::Result<()> {
+pub fn clear_if(_ours: &dyn Fn(&str) -> bool) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn write(_text: &str, _private: bool) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "Clipboard write is only supported on Windows",

@@ -1,8 +1,10 @@
 // Typed fake window.launcher implementing LauncherApi for Edge/Playwright UI tests.
 // Checked by `npm run typecheck` (`tsc -p ui-tests`) so missing or mismatched methods fail at compile time.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, UpdateStatus,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, OpenRequest, SignInStatus, SignInTarget, TitleBarColours,
+  UpdateStatus,
 } from '../src/core/api.js';
+import type { Settings } from '../src/core/settings.js';
 
 export type NextErrorKey =
   | 'openAccount'
@@ -11,15 +13,22 @@ export type NextErrorKey =
   | 'show'
   | 'install'
   | 'memoriesBegin'
-  | 'memoriesOpenClaude';
+  | 'memoriesOpenClaude'
+  | 'settings'
+  | 'shortcut'
+  | 'addGoogle';
 
 export interface FakeLauncherConfig {
   state: LauncherState;
   running: string[];
+  /** Of those running, the ones without a window. */
+  hidden?: string[];
   history: ChangelogEntry[];
   whatsNew: ChangelogEntry[];
   holdWhatsNew?: boolean;
   randomValue?: number;
+  /** Waiting since before the page opened. */
+  openRequest?: OpenRequest;
 }
 
 export interface FakeLauncherCallLog {
@@ -36,6 +45,16 @@ export interface FakeLauncherCallLog {
   updateLater: number;
   updateOpenNotes: number;
   updateOpenReleases: number;
+  settings: Partial<Settings>[];
+  titleBar: TitleBarColours[];
+  atLogin: boolean[];
+  copyEmail: string[];
+  openLogFolder: number;
+  openBugForm: number;
+  openAccount: [id: string, at?: OpenAt][];
+  move: [id: string, to: number][];
+  shortcuts: string[];
+  addGoogle: string[][];
 }
 
 export interface FakeLauncherMock {
@@ -43,6 +62,7 @@ export interface FakeLauncherMock {
   update(status: UpdateStatus): void;
   setState(patch: Partial<LauncherState>): void;
   setRunning(ids: string[]): void;
+  openRequest(request: OpenRequest): void;
   nextError(key: NextErrorKey, error: ActionError | null): void;
   nextCopyDiagnostics(ok: boolean): void;
   resolveStart(error?: ActionError | null): void;
@@ -75,6 +95,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
 
   let state: LauncherState = structuredClone(config.state);
   let running: string[] = [...config.running];
+  const hidden: string[] = config.hidden ?? [];
   let history: ChangelogEntry[] = structuredClone(config.history);
   const initialWhatsNew: ChangelogEntry[] = structuredClone(config.whatsNew);
   const holdWhatsNew = config.holdWhatsNew === true;
@@ -91,6 +112,8 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
 
   const nextErrors: Partial<Record<NextErrorKey, ActionError | null>> = {};
   let nextDiagnosticsResult: boolean | undefined;
+  const openRequests = config.openRequest ? [config.openRequest] : [];
+  let openRequestListener: (() => void) | undefined;
 
   const calls: FakeLauncherCallLog = {
     whatsNewSeen: 0,
@@ -106,6 +129,16 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     updateLater: 0,
     updateOpenNotes: 0,
     updateOpenReleases: 0,
+    settings: [],
+    titleBar: [],
+    atLogin: [],
+    copyEmail: [],
+    openLogFolder: 0,
+    openBugForm: 0,
+    openAccount: [],
+    move: [],
+    shortcuts: [],
+    addGoogle: [],
   };
 
   const takeError = (key: NextErrorKey): ActionError | null => {
@@ -149,7 +182,10 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       state = { ...state, photos };
       return Promise.resolve(snapshot());
     },
-    openAccount: (_id: string) => resultWith('openAccount'),
+    openAccount: (id: string, at?: OpenAt) => {
+      calls.openAccount.push(at ? [id, at] : [id]);
+      return resultWith('openAccount');
+    },
     closeAccount: (_id: string) => resultWith('closeAccount'),
     startSignIn: (_target: SignInTarget) => new Promise<ActionResult>((resolve) => {
       pendingStart = resolve;
@@ -197,6 +233,83 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
       cancel: () => {
         calls.memoriesCancel += 1;
         return Promise.resolve();
+      },
+    },
+    settings: {
+      set: (change) => {
+        if (takeError('settings')) return Promise.reject(new Error('disk full'));
+        calls.settings.push(change);
+        if (state.settings) state = { ...state, settings: { ...state.settings, ...change } };
+        if (change.language) state.language = change.language === 'pt' ? 'pt' : 'en';
+        return Promise.resolve(snapshot());
+      },
+      titleBar: (colours) => {
+        calls.titleBar.push(colours);
+        return Promise.resolve();
+      },
+      atLogin: () => Promise.resolve(calls.atLogin.at(-1) ?? false),
+      setAtLogin: (on) => {
+        if (takeError('settings')) return Promise.reject(new Error('registry'));
+        calls.atLogin.push(on);
+        return Promise.resolve();
+      },
+      copyEmail: (id) => {
+        calls.copyEmail.push(id);
+        return Promise.resolve(true);
+      },
+      exportCards: () => Promise.resolve('launcher-accounts-2027-01-02.json'),
+      importCards: (text) => {
+        if (!text.includes('launcherBackup')) return Promise.resolve(null);
+        const account = { ...state.accounts.at(-1)!, id: 'imported', label: 'Imported', photo: null, signedIn: false };
+        state = { ...state, accounts: [...state.accounts, account], signedOut: [...state.signedOut, 'imported'] };
+        if (state.settings) state.settings = { ...state.settings, theme: 'light' };
+        return Promise.resolve({ state: snapshot(), added: 1 });
+      },
+      openBugForm: () => {
+        calls.openBugForm += 1;
+        return Promise.resolve();
+      },
+      openLogFolder: () => {
+        calls.openLogFolder += 1;
+        return Promise.resolve();
+      },
+    },
+    shortcuts: {
+      takeRequest: () => {
+        const request = openRequests.shift() ?? null;
+        return Promise.resolve(request);
+      },
+      onRequest: (listener) => {
+        openRequestListener = listener;
+        return Promise.resolve();
+      },
+      create: (id) => {
+        calls.shortcuts.push(id);
+        return takeError('shortcut') ? Promise.reject(new Error('refused')) : Promise.resolve();
+      },
+    },
+    cards: {
+      setColor: (id, color) => {
+        state = { ...state, accounts: state.accounts.map((a) => (a.id === id ? { ...a, color: color ?? undefined } : a)) };
+        return Promise.resolve(snapshot());
+      },
+      hidden: () => Promise.resolve(hidden.filter((id) => running.includes(id))),
+      move: (id, to) => {
+        calls.move.push([id, to]);
+        const list = state.antigravity?.some((a) => a.id === id) ? 'antigravity' : 'accounts';
+        const accounts = state[list]!.filter((a) => a.id !== id);
+        accounts.splice(to, 0, state[list]!.find((a) => a.id === id)!);
+        state = { ...state, [list]: accounts };
+        return Promise.resolve(snapshot());
+      },
+    },
+    antigravity: {
+      add: (label, email, realName) => {
+        if (takeError('addGoogle')) return Promise.reject(new Error('disk full'));
+        calls.addGoogle.push([label, email, realName]);
+        const account = { id: 'new-google', label, email, realName: realName || null, photo: null, profileDir: 'g9', signedIn: null };
+        state = { ...state, antigravity: [...state.antigravity!, account] };
+        return Promise.resolve({ state: snapshot(), id: account.id });
       },
     },
     cardsShown: () => {
@@ -267,6 +380,10 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     setRunning: (ids) => {
       running = [...ids];
     },
+    openRequest: (request) => {
+      openRequests.push(request);
+      openRequestListener?.();
+    },
     nextError: (key, error) => {
       nextErrors[key] = error;
     },
@@ -301,6 +418,12 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
     getCalls: () => structuredClone(calls),
   };
 
+  if (!state.settings) { // like the Electron shell
+    delete launcher.settings;
+    delete launcher.cards;
+    delete launcher.shortcuts;
+    delete launcher.antigravity;
+  }
   window.launcher = launcher;
   window.__mock = mock;
 }

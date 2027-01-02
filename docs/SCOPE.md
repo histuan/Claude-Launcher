@@ -1,5 +1,9 @@
 # Scope — Multi-Account Launcher for Claude (v1, Windows)
 
+This is the scope of 1.0. Section 2.3 also describes what 1.1 added; the light themes, Portuguese and the Tauri updater
+came with 1.1 too, so where sections 3, 5 and 6 say otherwise they are the history of v1. The look of today is in
+`DESIGN.md`.
+
 ## 1. What it is
 
 A single-screen app that **adds** and **opens** Claude Desktop accounts. Each account runs in a separate
@@ -26,7 +30,8 @@ instance of the official app and stays signed in. Nothing more.
 └──────────────────────────────────────────────────────┘
 ```
 
-All interface texts live in `src/renderer/strings.ts` (English in v1), so other languages can be added later.
+All interface texts live in `src/renderer/strings.ts` (English) and `src/renderer/strings.pt.ts` (Portuguese, Brazil), with the
+same keys. The messages Windows draws before the page exists are in `src-tauri/src/text.rs`, in both languages.
 
 ### 2.1 Greeting
 
@@ -50,7 +55,7 @@ All interface texts live in `src/renderer/strings.ts` (English in v1), so other 
 - The **first card is always the "Main" account**: the default Claude profile (no `--user-data-dir`). It cannot be removed.
   It shows a small fixed **"Main"** badge that stays even if the card is renamed (0.4.3).
 - "● Running" means the account's **Claude process is open**, not that the account is signed in.
-- The launcher's version (e.g. `v0.4.3`) is shown as small muted text in the bottom-left corner of the window.
+- The launcher's version (e.g. `v0.4.3`) is shown as small muted text in a bottom corner of the window.
 - Single row of cards. Horizontal scrolling only when they do not fit in the window.
 
 ### 2.3 Card ⋯ menu
@@ -62,6 +67,9 @@ All interface texts live in `src/renderer/strings.ts` (English in v1), so other 
 - **Remove** — with confirmation. Deletes that account's profile folder. Not available on the Main card.
 - **Receive memories from…** — guided copy and paste of the memories of another signed-in account into this one
   (`docs/phases-v1.md`, Phase 5.1). The text stays only in the launcher's memory and is cleared on Done or Cancel.
+  1.1.0: **Open Claude** goes to the memory page, and while step 1 waits, a `claude-memory*.zip` that reaches
+  Downloads is read by itself. One that was already there is never read: it can be of another account. **Instructions
+  instead…**, at the end of the list of accounts, does the same two steps for the account's instructions, as pasted text.
 - **Close this account** — ends that account's Claude. The launcher **stays open** afterwards (intended: the person
   usually closes one account to do something else in the launcher).
 
@@ -70,6 +78,19 @@ keys, and the cookie database is locked while Claude runs, so a signed-out accou
 closed ("Not signed in" then appears on the card). The launcher does not try to detect it while the account runs.
 Confirmed again in the 0.4.5 test: every copy of the cookie database fails with `EBUSY` while Claude runs, and for a
 few seconds after "Close this account"; the card says "Checking…" meanwhile (up to ~10 s), then updates.
+
+A session can also end with the cookie and the account keys still there. Claude then writes `windowSizeWasSignedIn: false` in
+`config.json`, and that alone makes the card say "Not signed in" (#59, Tauri version), once the launcher has opened the account
+since its last sign-in: a new sign-in is ended by force, and the file can still be the one of its sign-in screen. Clicking the card of a closed account
+that is signed out offers **Sign in again**, because Claude's own sign-in screen cannot finish on an extra account
+(`docs/WINDOWS.md` §4). **Open anyway** is there in case the card is wrong. A shortcut to such an account shows the launcher
+with the same question.
+
+**Export and import (Settings, Tauri version):** one `.json` in Downloads with card names, e-mails, account names, colors, photos
+and the settings. No folders, ids, sign-ins or anything from a Claude profile. Importing only adds: a card with the same e-mail
+(or, without one, the same name) stays as it is, a new one starts signed out with a folder of its own on that PC, and the first
+card is filled only while nobody wrote on it. The settings of the file replace the ones here, and what it does not say stays.
+Refused while an account is busy or a sign-in is unfinished.
 
 ## 3. Look
 

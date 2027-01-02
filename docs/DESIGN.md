@@ -1,5 +1,5 @@
 ---
-name: Multi-Account Launcher for Claude
+name: Multi-Account Launcher for AI
 description: A small dark Windows window that opens Claude in one profile per account.
 colors:
   ink-bg: "#262624"
@@ -97,7 +97,7 @@ components:
     width: "340px"
 ---
 
-# Design System: Multi-Account Launcher for Claude
+# Design System: Multi-Account Launcher for AI
 
 The source of truth is `src/renderer/styles.css`: every colour, font and size lives in the `:root` variables at its
 top. This file explains how to use them. When the two disagree, the CSS wins and this file gets fixed.
@@ -112,10 +112,10 @@ a serif greeting, a row of account cards, one primary button, and a discreet cor
 dialog over that screen.
 
 **Key Characteristics:**
-- Dark warm greys, one clay accent, no gradients.
+- Dark warm greys by default, one clay accent, no gradients. Light and Graphite are the same roles in other values.
 - Serif for names and titles, sans for everything you read or click.
 - Flat surfaces with 1px borders; the only shadow is the floating card menu.
-- Short plain English; every text lives in `src/renderer/strings.ts`.
+- Short plain English; every text lives in `src/renderer/strings.ts`, and in Portuguese in `src/renderer/strings.pt.ts`.
 
 ## Colors
 
@@ -141,6 +141,11 @@ Warm charcoal neutrals with a single clay accent.
 
 **The One Accent Rule.** Clay is the only saturated colour on screen besides the running dot and danger red. A new
 element gets a neutral first; clay only if it is the main action or a link.
+
+### Palettes (1.2.0)
+`[data-theme]` on `<html>` picks Warm dark (the default), Graphite or Light. A palette only gives other values to the
+variables above, so never write a colour in a component. Text on a clay or red fill uses `--on-accent` / `--on-danger`,
+not `--bg`. `test/themes.test.ts` checks the contrast of every pair; add new pairs there.
 
 ## Typography
 
@@ -190,16 +195,33 @@ Reuse these before writing new CSS.
 - Button rows are right-aligned with 8px gaps; the primary is last (rightmost).
 - **Text link** (`.text-link`): no background, clay text, underline on hover.
 
+### The switch between apps (`.app-switch`, 2.0.0)
+One dark pill (`--pill`) in the top right corner, beside the gear, with no border and no gap: the lit half (`--pill-lit`)
+fills its whole side. The lit half is a second copy of the pill in full color, seen through a clip that slides, so name
+and mark change from grey to color exactly where the light passes. It can be clicked, dragged or moved with the arrows.
+Antigravity has one look (`google`: blue-black greys, one pale blue accent, the sans font in headings) whatever the theme
+is. The colors fade only on this change.
+
+### Settings page (`.settings`)
+A second view in the same window, not a dialog: one centred column of 600px with section titles, and rows (`.setting`)
+with the name on the left and one control on the right. A change applies and is saved at once. Controls: `.switch`
+(a checkbox), a plain `select`, a secondary button for actions, and `.theme` pictures (radio buttons). Resetting asks
+first in a danger dialog.
+
 ### Cards (`.card`)
 160 x 216, surface with border, clay border on hover. "Running" top-left, ⋯ menu top-right, Main badge at the
-bottom.
+bottom. The content starts 40px from the top, so the pictures of a row line up whatever each card has under the name.
+
+A card can have one of six colors (`[data-color]`, the same in every palette, dark text on top): it fills the initial,
+or rings the photo. The color never carries a meaning of its own.
 
 ### Pills (`.badge`, `.tag`)
 1px `--border` outline, 999px radius, 10-11px text in muted grey. A pill that marks the current item uses
 clay text and a clay outline instead of a fill.
 
 ### Inputs
-`--bg` fill, 1px border, 8px radius, clay border on focus (no outline).
+`--bg` fill, 1px `--field-border`, 8px radius, clay border on focus (no outline). `--field-border` is 3:1 on `--bg` and
+`--surface` in every palette (`test/themes.test.ts`); `--border` is only for edges that are decoration.
 
 ### Dialogs (`<dialog>`)
 Native modal dialog, opened with `openModal()` in `app.ts` so the focus goes back to the opener on close. Esc

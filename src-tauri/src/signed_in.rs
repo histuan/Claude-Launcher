@@ -24,6 +24,10 @@ pub struct CardChecks {
 pub trait SignedInDeps: Send + Sync + 'static {
     fn session_cookie(&self, profile_dir: &str) -> CookieCheck;
     fn account_keys(&self, profile_dir: &str) -> Option<Vec<String>>;
+    /// Claude itself says the session ended, whatever the cookie and the account keys look like.
+    fn session_ended(&self, _profile_dir: &str) -> bool {
+        false
+    }
     fn claude_changed(&self) -> bool {
         false
     }
@@ -382,6 +386,10 @@ fn run_account_worker<D: SignedInDeps>(
                 };
                 label.push_str(&format!(", account keys {reason} -> unknown"));
             }
+            if next != CardState::SignedOut && deps.session_ended(&profile_dir) {
+                next = CardState::SignedOut;
+                label.push_str(", session ended inside Claude");
+            }
             if next == CardState::SignedOut && deps.check_failed() {
                 next = CardState::Unknown;
                 label.push_str(" -> unknown (the last self-check failed)");
@@ -508,6 +516,8 @@ mod tests {
             photo: None,
             profile_dir: Some(format!(r"C:\Users\u\ClaudeProfiles\{id}")),
             signed_in,
+            color: None,
+            last_opened: None,
         }
     }
 
@@ -520,6 +530,8 @@ mod tests {
             photo: None,
             profile_dir: None,
             signed_in: None,
+            color: None,
+            last_opened: None,
         }
     }
 
@@ -603,6 +615,8 @@ mod tests {
     struct TestDeps {
         cookie_fn: Mutex<CookieFn>,
         keys_fn: Mutex<KeysFn>,
+        /// The account whose session ended inside Claude.
+        ended: Mutex<Option<String>>,
         claude_changed: AtomicBool,
         check_failed_fn: Mutex<CheckFailedFn>,
         lines: Mutex<Vec<String>>,
@@ -619,6 +633,7 @@ mod tests {
             Self {
                 cookie_fn: Mutex::new(Arc::new(cookie_fn)),
                 keys_fn: Mutex::new(Arc::new(|_| Some(Vec::new()))),
+                ended: Mutex::new(None),
                 claude_changed: AtomicBool::new(false),
                 check_failed_fn: Mutex::new(Arc::new(|| false)),
                 lines: Mutex::new(Vec::new()),
@@ -666,6 +681,11 @@ mod tests {
         fn account_keys(&self, profile_dir: &str) -> Option<Vec<String>> {
             let f = Arc::clone(&self.0.keys_fn.lock().unwrap());
             f(profile_dir)
+        }
+
+        fn session_ended(&self, profile_dir: &str) -> bool {
+            let ended = self.0.ended.lock().unwrap();
+            ended.as_deref().is_some_and(|id| profile_dir.ends_with(id))
         }
 
         fn claude_changed(&self) -> bool {
@@ -1032,6 +1052,25 @@ mod tests {
         assert!(lines.contains(
             &"card check locked: cookie not found, account keys unreadable -> unknown".to_string()
         ));
+    }
+
+    #[test]
+    fn a_session_that_ended_inside_claude_shows_even_with_the_cookie_and_the_keys_there() {
+        for cookie in [CookieCheck::Found, CookieCheck::Missing] {
+            let deps = Arc::new(TestDeps::new(move |_| cookie.clone()));
+            *deps.keys_fn.lock().unwrap() =
+                Arc::new(|_| Some(vec!["lastKnownAccountUuid".to_string()]));
+            *deps.ended.lock().unwrap() = Some("ended".to_string());
+            let t = SignedInTracker::new(SharedDeps(Arc::clone(&deps)));
+            let accounts = vec![account("ended", Some(true)), account("other", Some(true))];
+            t.seed(&accounts);
+            check_all(&t, &accounts, &[]);
+            assert_eq!(t.cards(&accounts, &[]).signed_out, vec!["ended"]);
+            assert!(deps
+                .lines()
+                .iter()
+                .any(|l| l.ends_with(", session ended inside Claude")));
+        }
     }
 
     // 10. guard 2, round 1 after Claude update: all signed-in flip -> all unknown & unsure=true

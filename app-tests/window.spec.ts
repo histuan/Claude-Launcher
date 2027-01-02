@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import {
-  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv,
+  assertNothingChangedOutside, captureOutsideSnapshots, closeNativeDialog, createIsolatedEnv, dataDirName,
   findNativeDialogs, getMainWindowInfo, launchTauriApp, listWebView2ProcessesForDir, lockFileExclusively,
   postKeyToWebView, readClipboardText, restoreClipboard, seedFakeCookies, sendMainWindowAction,
   snapshotClipboard, spawnRawTauriApp, spawnSecondInstance, waitForNativeDialog, writeFakeClaudeConfig,
@@ -119,7 +119,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
     const errors = trackPageErrors(app.page);
     try {
       const initialUrl = app.page.url();
-      expect(initialUrl).toBe('http://tauri.localhost/renderer/index.html');
+      expect(initialUrl).toBe('http://tauri.localhost/renderer/index.html?lang=en');
 
       // Plant a sentinel on window so any reload or navigation is caught immediately.
       await app.page.evaluate(() => {
@@ -479,7 +479,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
 
       const report = readClipboardText();
       const expectedWindows = `${os.version()} ${os.release()}`;
-      expect(report).toContain('Multi-Account Launcher for Claude');
+      expect(report).toContain('Multi-Account Launcher for AI');
       expect(report).toContain('Launcher: 1.0.5');
       expect(report).toContain('Claude: 9.9.9.0');
       expect(report).toContain(`Windows: ${expectedWindows}`);
@@ -489,7 +489,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
       expect(report).toContain('- Side: not signed in');
       expect(report).toContain('Main profile: %LOCALAPPDATA%\\Claude-Data\\claude_fake123');
       expect(report).toContain('Other profiles: %USERPROFILE%\\ClaudeProfiles');
-      expect(report).toContain('Log: %APPDATA%\\claude-launcher-tauri-dev\\sign-in-timings.log');
+      expect(report).toContain(`Log: %APPDATA%\\${dataDirName()}\\sign-in-timings.log`);
       expect(report).toContain('startup: cards shown:');
 
       for (const secret of [

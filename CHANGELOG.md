@@ -10,6 +10,32 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 
 ### Added
 
+- **Settings** (the gear in the top-right corner, or Ctrl+,): theme, privacy mode, greeting, whether the launcher closes
+  after opening an account, opening it when Windows starts, the log folder, and a reset.
+- **Antigravity accounts**: with Google Antigravity installed, a switch in the top right corner changes between your Claude
+  and your Antigravity accounts. Each Antigravity card opens in its own window, with its own Google account, and several
+  can be open at once.
+- **Sign in again** copies the account's e-mail, ready to paste. It can be turned off in Settings.
+- **Open at…** in the card menu opens the account on a new chat, a new Code session, a new Cowork task or the usage page.
+- Keys **1** to **9** open the first nine cards.
+- **Create desktop shortcut** in the card menu, and the accounts in the list of the launcher's taskbar button: both open
+  the account without showing the launcher.
+- Each card can have its own **color**, and the cards can be **put in another order**: drag them, or press Alt + arrows.
+- Three new looks: **Light**, **Graphite** and **System**, which follows Windows. Today's look stays the default.
+- **Privacy mode** hides e-mails, photos and real names, for screenshots and shared screens.
+- A closed card says **how long ago** the account was opened.
+- Clicking the card of a signed-out account offers **Sign in again**, because signing in on Claude's own screen does not work
+  there.
+- **Running (hidden)** on the card of an account whose Claude is open without a window. Clicking the card shows it.
+- The launcher points out an email that another card already uses.
+- The launcher speaks **Portuguese (Brazil)**: it follows the language of Windows, or the one picked in Settings.
+- **Export accounts** and **Import accounts** in Settings: the same cards, photos and settings on another PC, in one file. Sign-ins
+  never go in it: each account is signed in there once.
+- **Receive memories** opens Claude on its memory page, and the exported `.zip` comes in by itself from Downloads. The same
+  menu can bring the **instructions** of another account.
+- **Report a problem** in Settings → Help opens the form on GitHub with the diagnostics copied, ready to paste. Nothing is
+  sent until you send the form.
+- A one-minute **tour** of every part of the window, offered once and always in Settings → Help.
 - More greetings for each part of the day, some for Mondays, Fridays and weekends, and a few that fit any time.
 
 ### Fixed
@@ -18,11 +44,18 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
   main profile now waits in the launcher's own folder, where Claude does not look (#91).
 - The Claude window to sign in sometimes did not open. The launcher now opens Claude once more when no window shows after
   about 3 seconds.
+- An error message that arrived while **Remove** was asking took the place of the question, and its **OK** removed the
+  account. The message now waits for the answer.
 - If the record of an unfinished sign-in is lost, the launcher shows where the main profile is and where to put it back.
+- A card kept looking signed in after the session ended inside Claude. It now says **Not signed in** (#59).
 
 ### Changed
 
+- The pictures and names of the cards line up, whatever each card has below the name.
+- The edges of text fields are easier to see, **Home** and **End** work in the menus, and the links in the corner are easier to
+  click.
 - **Copy diagnostics** shows **Copied** for 1 second instead of 2.
+- **Receive memories** keeps the memory text out of the Windows clipboard history (Win+V) and of your other devices.
 
 ## [1.0.5] - 2026-12-21
 

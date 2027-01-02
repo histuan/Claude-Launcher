@@ -24,7 +24,7 @@ import { claudeChangedSince, runSelfCheck, shouldNotify, shouldSelfCheck } from 
 import { accountKeyNames, claudeVersion, containsSessionKey, type Marker, type MarkerAccount } from '../core/signIn.js';
 import { installerRunning, mayBeInstalling } from '../core/updateInstall.js';
 import { releasePageUrl } from '../core/version.js';
-import { strings } from '../renderer/strings.js';
+import { diagnosticsReport, strings } from '../renderer/strings.js';
 import { closeProfile, removeProfile, type AccountProcessDeps } from './accountActions.js';
 import { ConfigStore } from './configStore.js';
 import { MemoryTransfer } from './memoryTransfer.js';
@@ -664,7 +664,7 @@ async function copyDiagnostics(): Promise<boolean> {
     claudeCheck: lastCheck,
     detectionUnsure: signedInTracker.unsure,
     simulated: simulate,
-  }, strings.diagnostics.report);
+  }, diagnosticsReport);
   clipboard.writeText(report);
   logTiming('diagnostics: copied to the clipboard');
   return true;

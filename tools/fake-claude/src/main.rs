@@ -176,11 +176,12 @@ fn parse_behavior(content: &str) -> Behavior {
     }
 }
 
+/// A profile that does not exist yet (a sign-in starts on a blank one) follows the file beside its folder.
 fn read_behavior(profile_dir: &Path) -> Behavior {
-    match fs::read_to_string(profile_dir.join(BEHAVIOR_FILE)) {
-        Ok(text) => parse_behavior(&text),
-        Err(_) => Behavior::Normal,
-    }
+    fs::read_to_string(profile_dir.join(BEHAVIOR_FILE))
+        .or_else(|_| fs::read_to_string(profile_dir.with_file_name(BEHAVIOR_FILE)))
+        .map(|text| parse_behavior(&text))
+        .unwrap_or(Behavior::Normal)
 }
 
 /// Program this stand-in opens at start (`open=<exe>` in the behavior file), like Claude opening a link in the browser.
@@ -583,6 +584,10 @@ fn main() {
             &format!("exit_error pid={}", std::process::id()),
         );
         std::process::exit(1);
+    }
+
+    if let Some(link) = args.iter().skip(1).find(|a| a.starts_with("claude://")) {
+        append_log(&profile_dir, &format!("link {link}"));
     }
 
     #[cfg(target_os = "windows")]

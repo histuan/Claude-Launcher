@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDiagnostics, DIAGNOSTICS_LOG_LINES, redact, type DiagnosticsInput } from '../src/core/diagnostics.js';
-import { strings } from '../src/renderer/strings.js';
+import { diagnosticsReport, strings } from '../src/renderer/strings.js';
 
 const env = {
   USERPROFILE: 'C:\\Users\\johnd',
@@ -51,7 +51,7 @@ const personalLog = [
 ].join('\r\n');
 
 test('the report has the versions, the accounts by card label and their states', () => {
-  const report = buildDiagnostics(input(''), strings.diagnostics.report);
+  const report = buildDiagnostics(input(''), diagnosticsReport);
   assert.match(report, /Launcher: 0\.7\.0/);
   assert.match(report, /Claude: 3\.6556\.2\.0/);
   assert.match(report, /Windows: Windows 10 Pro 10\.0\.26100/);
@@ -61,7 +61,7 @@ test('the report has the versions, the accounts by card label and their states',
 });
 
 test('paths are written with environment variables, never the real user folder', () => {
-  const report = buildDiagnostics(input(''), strings.diagnostics.report);
+  const report = buildDiagnostics(input(''), diagnosticsReport);
   assert.match(report, /Main profile: %LOCALAPPDATA%\\Claude-Data\\claude_abc/);
   assert.match(report, /Other profiles: %USERPROFILE%\\ClaudeProfiles/);
   assert.match(report, /Log: %APPDATA%\\claude-launcher\\sign-in-timings\.log/);
@@ -70,7 +70,7 @@ test('paths are written with environment variables, never the real user folder',
 });
 
 test('nothing personal from the log reaches the report: e-mails, names, user folder, tokens', () => {
-  const report = buildDiagnostics(input(personalLog), strings.diagnostics.report);
+  const report = buildDiagnostics(input(personalLog), diagnosticsReport);
   for (const secret of [EMAIL, 'someone@else.org', 'John Doe', 'Johnny', 'Jo)', 'johnd', TOKEN, 'A1b2C3d4E5']) {
     assert.ok(!report.toLowerCase().includes(secret.toLowerCase()), `report contains ${secret}`);
   }
@@ -81,7 +81,7 @@ test('nothing personal from the log reaches the report: e-mails, names, user fol
 
 test('only the last 50 lines of the log', () => {
   const log = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join('\n');
-  const report = buildDiagnostics(input(log), strings.diagnostics.report);
+  const report = buildDiagnostics(input(log), diagnosticsReport);
   assert.match(report, new RegExp(`Last ${DIAGNOSTICS_LOG_LINES} lines`));
   assert.ok(report.includes('line 31\n') && report.includes('line 80\n'));
   assert.ok(!report.includes('line 30\n'));
@@ -92,7 +92,7 @@ test('an e-mail typed as a card label is removed; unknown Claude and uncached pa
     claudeVersion: null,
     accounts: [{ label: EMAIL, state: 'signedIn', running: false }],
     paths: { claudeExe: null, mainProfile: null, extraProfiles: 'C:\\Users\\johnd\\ClaudeProfiles', log: 'x.log' },
-  }), strings.diagnostics.report);
+  }), diagnosticsReport);
   assert.ok(!report.includes(EMAIL));
   assert.match(report, /- <e-mail>: signed in/);
   assert.match(report, /Claude: not found/);
@@ -102,10 +102,19 @@ test('an e-mail typed as a card label is removed; unknown Claude and uncached pa
 test('redact: a name inside a longer word stays (no false matches), a bare drive is never a folder', () => {
   assert.equal(redact('Johndsomething johnd', { USERNAME: 'johnd' }, ['John Doe']), 'Johndsomething <name>');
   assert.equal(redact('C:\\Windows', { USERPROFILE: 'C:\\' }, []), 'C:\\Windows');
+  assert.equal(redact('folder of Doe, de novo', {}, ['John de Doe']), 'folder of <name>, de novo');
+  assert.equal(redact('Claude: 1.2, Claude Doe, Doe', {}, ['Claude Doe']), 'Claude: 1.2, <name>, <name>');
+  assert.equal(redact('open joao-work, João, Joa\u0303o, joana', {}, ['João Doe']), 'open <name>-work, <name>, <name>, joana');
+  assert.equal(redact('João, Conceiçao', { USERNAME: 'joao' }, ['Conceição']), '<name>, <name>');
+  assert.equal(redact('Windows 11 Home, Claude.exe', { USERNAME: 'Home' }, ['Cláude']), 'Windows 11 Home, Claude.exe');
+  assert.equal(redact('<John> @johndoe', {}, ['<John>', '@johndoe', 'jd@email.com']), '<name> <name>');
+  assert.equal(redact('Doe, Jean, Johnny', {}, ['Doe, Jean-Luc (Johnny)']), '<name>, <name>, <name>');
+  assert.equal(redact('name <john> %john% johndoe@email.com %APPDATA%', {}, ['John Name Mail', 'AppData']),
+    '<name> <<name>> %<name>% <e-mail> %APPDATA%');
 });
 
 test('(1.0.1) the Claude check, an unsure detection and the simulated mode each get a line; unknown cards say so', () => {
-  const plain = buildDiagnostics(input(''), strings.diagnostics.report);
+  const plain = buildDiagnostics(input(''), diagnosticsReport);
   assert.match(plain, /^Claude check: not run yet$/m);
   assert.doesNotMatch(plain, /Simulated|unsure/);
   const report = buildDiagnostics(input('', {
@@ -113,11 +122,11 @@ test('(1.0.1) the Claude check, an unsure detection and the simulated mode each 
     detectionUnsure: true,
     simulated: true,
     accounts: [{ label: 'Work', state: 'unknown', running: false }],
-  }), strings.diagnostics.report);
+  }), diagnosticsReport);
   assert.match(report, /^Claude check: failed: accountKeys, cookieColumns \(Claude 5\.1231\.0\.0\)$/m);
   assert.match(report, /^Sign-in detection: unsure /m);
   assert.match(report, /^Simulated Claude change: yes$/m);
   assert.match(report, /^- Work: unknown$/m);
-  const ok = buildDiagnostics(input('', { claudeCheck: { version: '5.1231.0.0', failed: [] } }), strings.diagnostics.report);
+  const ok = buildDiagnostics(input('', { claudeCheck: { version: '5.1231.0.0', failed: [] } }), diagnosticsReport);
   assert.match(ok, /^Claude check: ok \(Claude 5\.1231\.0\.0\)$/m);
 });

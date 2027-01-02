@@ -1,8 +1,8 @@
 import {
-  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type SignInStatus, type SignInTarget, type StartStep,
-  type UpdateStatus, type ChangelogEntry,
+  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type OpenRequest, type SignInStatus, type SignInTarget, type StartStep,
+  type UpdateStatus, type ChangelogEntry, type OpenAt,
 } from '../core/api.js';
-import { cardBadge, cardStatus } from '../core/card.js';
+import { ago, CARD_COLORS, cardBadge, cardStatus, type CardColor } from '../core/card.js';
 import type { Account } from '../core/config.js';
 import { checkDetails, type Details } from '../core/details.js';
 import {
@@ -13,8 +13,12 @@ import { MAX_ZIP_FILE_BYTES, readMemoryZip } from '../core/memoryZip.js';
 import { PHOTO_SIZE, squareCrop } from '../core/photo.js';
 import { greetingLines, pickGreeting, slotFor, splitGreeting } from '../core/greeting.js';
 import { updateView } from '../core/updateView.js';
+import type { Provider } from '../core/settings.js';
+import { AppSwitch } from './appSwitch.js';
 import { h } from './dom.js';
-import { strings } from './strings.js';
+import { applyTheme, SettingsPage } from './settings.js';
+import { LOCALE, strings } from './strings.js';
+import { Tour, type TourStep } from './tour.js';
 import { releaseList } from './whatsNew.js';
 
 declare global {
@@ -24,6 +28,8 @@ declare global {
 const api = window.launcher;
 let state: LauncherState;
 let running = new Set<string>();
+/** Running without a window for a few seconds already: a Claude that is still starting has none either. */
+let hidden = new Set<string>();
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -33,6 +39,17 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 
 const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
   + 'stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
+
+/** Antigravity's side of the switch (2.0.0). */
+let appSwitch: AppSwitch | null = null;
+/** Set at the start, in a shell that has settings. */
+let settingsView: SettingsPage | null = null;
+const inAntigravity = (): boolean => appSwitch?.side === 'antigravity' && state.antigravity !== undefined;
+const shownAccounts = (): Account[] => (inAntigravity() ? state.antigravity! : state.accounts);
+/** The same message about the app whose cards are on screen. */
+const aboutApp = (text: string, antigravity = inAntigravity()): string => (antigravity ? text.replaceAll(strings.apps.claude, strings.apps.antigravity) : text);
+
+const ofAntigravity = (id: string): boolean => state.antigravity?.some((a) => a.id === id) ?? false;
 
 const cardName = (a: Account): string => a.label ?? strings.mainAccount;
 const isMain = (a: Account): boolean => a.profileDir === null;
@@ -68,10 +85,13 @@ function saveLastGreeting(template: string): void {
   }
 }
 
+/** The name in the greeting. A language without a word for "no name" leaves it out, with the comma before it. */
+const greetedName = (): string => (state.settings?.privacy ? '' : state.greetingName ?? state.defaultName) || strings.greetingNoName;
+
 function renderGreetingText(): void {
   if (!greetingTemplate) return;
   const { prefix, suffix } = splitGreeting(greetingTemplate);
-  byId('greeting-text').textContent = prefix;
+  byId('greeting-text').textContent = greetedName() ? prefix : prefix.replace(/[,:]? $/, '');
   byId('greeting-suffix').textContent = suffix;
 }
 
@@ -81,13 +101,31 @@ function updateGreetingForTime(now: Date = new Date()): void {
   if (moment === greetingMoment && greetingTemplate !== null) return;
   const last = greetingTemplate ?? readLastGreeting();
   greetingMoment = moment;
-  greetingTemplate = pickGreeting(greetingLines(strings, now), strings.rareGreetings, { last });
+  greetingTemplate = pickGreeting(greetingLines(strings, now), strings.rareGreetings, {
+    last, varied: state.settings?.greeting !== 'classic',
+  });
   saveLastGreeting(greetingTemplate);
   renderGreetingText();
 }
 
+/** Only the settings page changes the settings: an answer asked for before a change would bring the old ones back. */
+function useState(next: LauncherState): void {
+  state = { ...next, settings: state.settings };
+  if (!appSwitch || state.antigravity) return;
+  // The last card of an app that is not installed was removed: there is no other side anymore.
+  appSwitch.element.remove();
+  appSwitch = null;
+  settingsView?.setProvider('claude');
+  renderSignInAvailability();
+}
+
 function renderName(): void {
-  const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
+  renderGreetingText();
+  const name = greetedName();
+  if (state.settings?.privacy) { // not editable: the field would show the name
+    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, name));
+    return;
+  }
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
   }, name);
@@ -96,7 +134,7 @@ function renderName(): void {
   label.addEventListener('click', editName);
   label.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editName(); } });
   pencil.addEventListener('click', editName);
-  byId('name-wrap').replaceChildren(label, pencil);
+  byId('name-wrap').replaceChildren(...(name ? [label] : []), pencil);
 }
 
 /** Enter or leaving the field saves, Esc cancels, an empty field restores the Windows name. */
@@ -109,9 +147,9 @@ function editName(): void {
   const finish = async (save: boolean): Promise<void> => {
     if (done) return;
     done = true;
-    if (save) state = await api.setGreetingName(input.value);
+    if (save) useState(await api.setGreetingName(input.value));
     renderName();
-    byId('name-wrap').querySelector<HTMLElement>('.name')?.focus();
+    byId('name-wrap').querySelector<HTMLElement>('.name, .pencil')?.focus();
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void finish(true);
@@ -126,20 +164,37 @@ function editName(): void {
 // ---------- Cards (SCOPE §2.2) ----------
 
 function renderCards(): void {
-  const cards = state.accounts.map((account) => {
+  if (dragged) return; // drawn when it is dropped
+  const hide = state.settings?.privacy === true;
+  byId('cards').classList.toggle('private', hide);
+  const cards = shownAccounts().map((account, i) => {
     const name = cardName(account);
-    const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
+    const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name), 'data-focus-key': `open:${account.id}` },
       avatar(account, name),
       h('span', { class: 'label clip' }, name),
-      h('span', { class: 'email clip' }, account.email ?? ''),
-      h('span', { class: 'real-name clip' }, account.realName ?? ''),
+      h('span', { class: 'email clip' }, hide ? '' : account.email ?? ''),
+      h('span', { class: 'real-name clip' }, hide ? '' : account.realName ?? ''),
     );
+    if (state.settings && i < 9) {
+      open.title = strings.openKey(i + 1);
+      open.setAttribute('aria-keyshortcuts', String(i + 1));
+    }
+    const movable = api.cards !== undefined && !isMain(account);
+    if (movable) open.title = [open.title, strings.moveCard].filter(Boolean).join('\n');
     // 1.0.1: a click always opens the account (a signed-out one shows Claude's own sign-in); Sign in again is in ⋯.
     open.addEventListener('click', () => void openAccount(account, open));
-    const shown = cardStatus(running.has(account.id), isSignedOut(account), state.checking.includes(account.id));
-    const kind = shown === 'checking' ? ' checking' : shown === 'signedOut' ? ' signed-out' : '';
-    const status = h('span', { class: `running${kind}` }, shown ? strings.status[shown] : '');
-    status.hidden = shown === null;
+    const shown = cardStatus(running.has(account.id), isSignedOut(account), state.checking.includes(account.id), hidden.has(account.id));
+    const kinds = { checking: ' checking', signedOut: ' signed-out', hidden: ' no-window', running: '', runningSignedOut: '' };
+    const status = h('span', { class: `running${shown ? kinds[shown] : ''}` }, shown ? strings.status[shown] : '');
+    if (shown === 'hidden') open.title = [aboutApp(strings.showHidden), open.title].filter(Boolean).join('\n');
+    const opened = shown === null ? account.lastOpened : undefined;
+    if (opened !== undefined) {
+      status.classList.add('opened');
+      status.dataset.at = String(opened);
+      status.textContent = strings.openedAgo(ago(opened, Date.now()));
+      open.title = [open.title, strings.lastOpened(new Date(opened))].filter(Boolean).join('\n');
+    }
+    status.hidden = shown === null && opened === undefined;
     const badge = cardBadge(account);
     const extra = badge ? [h('span', { class: 'badge' }, strings.badges[badge])] : [];
     const more = h('button', {
@@ -147,28 +202,157 @@ function renderCards(): void {
       'aria-label': strings.accountOptions(name), title: strings.accountOptions(name), 'data-focus-key': `menu:${account.id}`,
     }, '⋯');
     more.addEventListener('click', () => openMenu(account, more));
-    return h('div', { class: 'card' }, open, status, ...extra, more);
+    const card = h('div', { class: 'card', 'data-id': account.id }, open, status, ...extra, more);
+    if (account.color) card.dataset.color = account.color;
+    card.draggable = movable;
+    return card;
   });
   byId('cards').replaceChildren(...cards);
 }
 
+// ---------- From one app to the other (2.0.0) ----------
+
+const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/** The new cards come in from the side of the switch they belong to. */
+function slideCards(from: 1 | -1): void {
+  if (stillness.matches) return;
+  const cards = [...byId('cards').children];
+  cards.forEach((card, i) => card.animate(
+    [{ opacity: 0, transform: `translateX(${from * 28}px)` }, { opacity: 1, transform: 'none' }],
+    { duration: 380, delay: 25 * Math.min(from > 0 ? i : cards.length - 1 - i, 8), easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' },
+  ));
+}
+
+let fading: ReturnType<typeof setTimeout> | undefined;
+/** The colors change slowly only here: a theme picked in the settings shows at once. */
+function fadeLook(): void {
+  document.documentElement.classList.add('fading');
+  clearTimeout(fading);
+  fading = setTimeout(() => document.documentElement.classList.remove('fading'), 400);
+}
+
+// ---------- Card order (1.4.0): drag, or Alt + arrows on a card. Main stays first. ----------
+
+let dragged: HTMLElement | null = null;
+let dropped = false;
+let moving = false;
+
+/** Puts a card before another one; the cards that gave way slide to their new place. */
+function slideBefore(card: HTMLElement, next: Node | null): void {
+  const others = [...byId('cards').children].filter((c): c is HTMLElement => c !== card && c instanceof HTMLElement);
+  const before = others.map((c) => c.offsetLeft);
+  byId('cards').insertBefore(card, next);
+  if (stillness.matches) return;
+  others.forEach((c, i) => {
+    const moved = before[i]! - c.offsetLeft;
+    if (moved !== 0) c.animate([{ transform: `translateX(${moved}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  });
+}
+
+async function moveCard(id: string, to: number): Promise<void> {
+  useState(await api.cards!.move(id, to));
+  renderCards();
+}
+
+byId('cards').addEventListener('dragstart', (e) => {
+  const card = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"]');
+  if (!card || !e.dataTransfer) return e.preventDefault();
+  closeMenu();
+  e.dataTransfer.effectAllowed = 'move';
+  dragged = card;
+  dropped = false;
+  setTimeout(() => card.classList.add('dragged'), 0); // after Windows took the picture that follows the mouse
+});
+byId('cards').addEventListener('dragover', (e) => {
+  if (!dragged) return;
+  e.preventDefault();
+  const over = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"]');
+  if (!over || over === dragged) return;
+  const box = over.getBoundingClientRect();
+  const next = e.clientX > box.left + box.width / 2 ? over.nextSibling : over;
+  if (next !== dragged && next !== dragged.nextSibling) slideBefore(dragged, next);
+});
+byId('cards').addEventListener('drop', (e) => {
+  if (!dragged) return;
+  e.preventDefault();
+  dropped = true;
+});
+byId('cards').addEventListener('dragend', () => {
+  if (!dragged) return;
+  const id = dragged.dataset.id!;
+  const to = [...byId('cards').children].indexOf(dragged);
+  dragged = null;
+  // Esc, or dropped outside the cards: they go back to where they were.
+  if (!dropped || shownAccounts()[to]?.id === id) return renderCards();
+  void moveCard(id, to).catch(renderCards);
+});
+byId('cards').addEventListener('keydown', (e) => {
+  const open = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"] .card-open');
+  if (!open || !e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  if (moving || e.repeat) return;
+  const id = open.parentElement!.dataset.id!;
+  const to = shownAccounts().findIndex((a) => a.id === id) + (e.key === 'ArrowLeft' ? -1 : 1);
+  if (to < 1 || to >= shownAccounts().length) return;
+  moving = true;
+  void moveCard(id, to).then(() => {
+    focusCard(id, '.card-open');
+    const place = shownAccounts().findIndex((a) => a.id === id);
+    if (place >= 0) toast(strings.cardMoved(cardName(shownAccounts()[place]!), place + 1, shownAccounts().length));
+  }, () => undefined).finally(() => { moving = false; });
+});
+
+/** The cards are drawn again after a change: the keyboard stays on the same one. */
+function focusCard(id: string, part: string): void {
+  byId('cards').querySelector<HTMLElement>(`.card[data-id="${CSS.escape(id)}"] ${part}`)?.focus();
+}
+
 /** The chosen photo (shown as a circle) or the card name's initial. */
 function avatar(account: Account, name: string): HTMLElement {
-  const photo = state.photos[account.id];
+  const photo = state.settings?.privacy ? undefined : state.photos[account.id];
   return photo
     ? h('img', { class: 'avatar', src: photo, alt: '', 'aria-hidden': 'true' })
     : h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial(name));
 }
 
-async function openAccount(account: Account, button: HTMLButtonElement): Promise<void> {
+/** The account being opened now, if any: one from a shortcut waits for it. */
+let opening: Promise<ActionResult> | null = null;
+
+async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
+  // Claude would open on a sign-in screen that never finishes on an extra account (docs/WINDOWS.md §4).
+  if (isSignedOut(account) && !running.has(account.id) && !signInOff()) {
+    // Another account is opening, or this was clicked twice: no question on top of that.
+    if (opening || document.querySelector('dialog[open]:not(#tour)') || !await signIn(account, true)) return;
+  }
   button.disabled = true; // no double launch while Claude starts
+  await openNow(account.id, at).finally(() => { button.disabled = false; });
+}
+
+async function openNow(id: string, at?: OpenAt): Promise<void> {
+  const antigravity = ofAntigravity(id); // the switch can change sides while this waits
+  const mine = api.openAccount(id, at);
+  opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
-    await showResult(await api.openAccount(account.id)); // on success the launcher closes by itself
+    const result = await mine;
+    // Its window is back: no need to wait for the next look. A second click is ignored, so it brings nothing back.
+    if (!result.error && opening === mine) {
+      hidden.delete(id);
+      windowless.delete(id);
+    }
+    await showResult(result, antigravity); // on success the launcher closes by itself
   } finally {
-    button.disabled = false;
+    if (opening === mine) opening = null;
   }
 }
+
+/** Keys 1 to 9 open the first nine cards (1.4.0), only on the main screen and never while typing. */
+document.addEventListener('keydown', (e) => {
+  if (!state?.settings || dragged || !/^[1-9]$/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  if (menuOwner || !byId('cards').offsetParent || document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement) return;
+  byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[Number(e.key) - 1]?.click();
+});
 
 // ---------- "Running" indicator: every ~3 s while the window is visible ----------
 // When an account starts or stops running, the cards are drawn again with a fresh "Not signed in" check. A running
@@ -194,20 +378,37 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   const availabilityChanged = fresh.signInAvailable !== state.signInAvailable;
   if (cardsSame && !nameChanged && !availabilityChanged) return;
   running = nextRunning;
-  state = fresh;
+  useState(fresh);
   if (!cardsSame) {
     closeMenu(); // its card is about to be replaced
     renderCards();
+    tour.refresh();
   }
   // Not while the person is typing a name (the field would vanish).
   if (nameChanged && !byId('name-wrap').querySelector('input')) renderName();
   if (availabilityChanged) renderSignInAvailability();
 }
 
+/** How many looks in a row found each account without a window. */
+let windowless = new Map<string, number>();
+async function lookForHidden(): Promise<void> {
+  const ids = running.size > 0 ? await api.cards?.hidden() ?? [] : [];
+  windowless = new Map(ids.map((id) => [id, (windowless.get(id) ?? 0) + 1]));
+  const next = new Set(ids.filter((id) => windowless.get(id)! >= 3));
+  if (sameIds(next, hidden) || menuOwner) return; // an open menu stays: its card is replaced at a later look
+  hidden = next;
+  const focused = document.activeElement?.closest<HTMLElement>('#cards button');
+  const id = focused?.closest<HTMLElement>('.card')?.dataset.id;
+  renderCards();
+  if (id) focusCard(id, focused!.classList.contains('card-menu') ? '.card-menu' : '.card-open');
+  tour.refresh();
+}
+
 async function refreshRunning(): Promise<void> {
   try {
     const next = new Set(await api.runningAccounts());
     if (!sameIds(next, running)) await refreshCards(next);
+    await lookForHidden();
   } catch {
     // keep the last known state; the next poll tries again
   }
@@ -248,24 +449,50 @@ function openMenu(account: Account, owner: HTMLElement): void {
   if (menuOwner === owner) return closeMenu();
   closeMenu();
   const item = menuItem;
-  const items = isMain(account) ? []
+  const google = inAntigravity();
+  const items: HTMLElement[] = isMain(account) ? [] : google ? []
     : [signInOff() ? item(strings.menu.signIn, null, { title: signInOffText() }) : item(strings.menu.signIn, () => void signIn(account))];
+  if (state.settings && !google && !isSignedOut(account)) items.unshift(openAtItem(account, owner));
   items.push(
     item(strings.menu.rename, () => void rename(account)),
     item(strings.menu.editDetails, () => void editDetails(account)),
     state.simulated ? simulatedItem(strings.menu.changePhoto) : item(strings.menu.changePhoto, () => pickPhoto(account)),
     ...(!state.photos[account.id] ? [] : state.simulated ? [simulatedItem(strings.menu.removePhoto)]
       : [item(strings.menu.removePhoto, () => void setPhoto(account, null))]),
-    memoriesItem(account, owner),
+    ...(google ? [] : [memoriesItem(account, owner)]),
     running.has(account.id)
       ? item(strings.menu.close, () => void closeAccount(account))
       : item(strings.menu.close, null, { title: strings.menu.closeOff }),
   );
+  // Before "Close this account", which goes with Remove.
+  if (api.shortcuts) items.splice(items.length - 1, 0, item(strings.menu.createShortcut, () => void createShortcut(account)));
+  if (api.cards) items.splice(items.length - 1, 0, colorRow(account));
   if (!isMain(account)) {
     items.push(state.simulated ? simulatedItem(strings.menu.remove, { class: 'danger' })
       : item(strings.menu.remove, () => void remove(account), { class: 'danger' }));
   }
   showMenu(owner, items);
+}
+
+/** The colors of a card, in one line. The first one is the launcher's own. */
+function colorRow(account: Account): HTMLElement {
+  const choices: (CardColor | null)[] = [null, ...CARD_COLORS];
+  return h('div', { class: 'colors', role: 'group', 'aria-label': strings.menu.color }, ...choices.map((color) => {
+    const name = strings.menu.colors[color ?? 'clay'];
+    const dot = h('button', {
+      type: 'button', role: 'menuitemradio', 'aria-checked': String((account.color ?? null) === color), 'aria-label': name, title: name,
+    });
+    if (color) dot.dataset.color = color;
+    dot.addEventListener('click', () => {
+      closeMenu(true);
+      void api.cards!.setColor(account.id, color).then((next) => {
+        useState(next);
+        renderCards();
+        focusCard(account.id, '.card-menu');
+      }).catch(() => undefined);
+    });
+    return dot;
+  }));
 }
 
 /** Puts the items in the menu under the card's ⋯ button. */
@@ -276,10 +503,37 @@ function showMenu(owner: HTMLElement, items: HTMLElement[], title?: string): voi
   const box = owner.getBoundingClientRect();
   const left = Math.min(box.left, window.innerWidth - menu.offsetWidth - 8);
   menu.style.left = `${Math.max(8, left)}px`;
-  menu.style.top = `${box.bottom + 4}px`;
+  // A long menu goes up, over its button, instead of off the smallest window.
+  menu.style.top = `${Math.max(8, Math.min(box.bottom + 4, window.innerHeight - menu.offsetHeight - 8))}px`;
   menuOwner = owner;
   owner.setAttribute('aria-expanded', 'true');
   items[0]?.focus();
+}
+
+async function createShortcut(account: Account): Promise<void> {
+  const created = await api.shortcuts!.create(account.id).then(() => true, () => false);
+  toast(created ? strings.shortcutCreated(cardName(account)) : strings.shortcutFailed);
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(text: string): void {
+  clearTimeout(toastTimer);
+  // Empty for a moment: a screen reader does not speak the same words twice in a row.
+  byId('toast').textContent = '';
+  toastTimer = setTimeout(() => {
+    byId('toast').textContent = text;
+    toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3_000);
+  }, 50);
+}
+
+/** "Open at…": the menu turns into the screens of Claude that have a link (1.4.0). */
+function openAtItem(account: Account, owner: HTMLElement): HTMLButtonElement {
+  return menuItem(strings.menu.openAt, () => {
+    const card = owner.parentElement?.querySelector<HTMLButtonElement>('.card-open');
+    const places = Object.entries(strings.menu.openAtPlaces) as [OpenAt, string][];
+    showMenu(owner, places.map(([at, text]) => menuItem(text, () => { if (card) void openAccount(account, card, at); })),
+      strings.menu.openAtTitle);
+  });
 }
 
 /** "Receive memories from…": the menu turns into the list of the other signed-in accounts (Phase 5.1). */
@@ -289,12 +543,15 @@ function memoriesItem(target: Account, owner: HTMLElement): HTMLButtonElement {
     const why = isSignedOut(target) ? strings.menu.memoriesSignedOut : strings.menu.memoriesNoSource;
     return menuItem(strings.menu.receiveMemories, null, { title: why });
   }
+  const pick = (of: 'memories' | 'instructions'): HTMLButtonElement[] => sources.map((source) => menuItem(
+    source.email && !state.settings?.privacy ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
+    () => void receiveMemories(source, target, of),
+  ));
   return menuItem(strings.menu.receiveMemories, () => {
-    const items = sources.map((source) => menuItem(
-      source.email ? [cardName(source), h('span', { class: 'menu-email' }, source.email)] : cardName(source),
-      () => void receiveMemories(source, target),
-    ));
-    showMenu(owner, items, strings.menu.memoriesFrom);
+    // Only the Tauri version opens Claude on the page that has the instructions.
+    const more = api.memories.exported ? [menuItem(strings.menu.instructionsInstead,
+      () => showMenu(owner, pick('instructions'), strings.menu.instructionsFrom), { class: 'menu-last' })] : [];
+    showMenu(owner, [...pick('memories'), ...more], strings.menu.memoriesFrom);
   });
 }
 
@@ -307,19 +564,23 @@ function closeMenu(focusOwner = false): void {
 }
 
 menu.addEventListener('keydown', (e) => {
-  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
   const index = items.indexOf(document.activeElement as HTMLElement);
   if (e.key === 'Escape') closeMenu(true);
-  if (e.key === 'ArrowDown') items[(index + 1) % items.length]?.focus();
-  if (e.key === 'ArrowUp') items[(index - 1 + items.length) % items.length]?.focus();
+  const sideways = document.activeElement?.closest('.colors') != null;
+  if (e.key === 'ArrowDown' || (sideways && e.key === 'ArrowRight')) items[(index + 1) % items.length]?.focus();
+  if (e.key === 'ArrowUp' || (sideways && e.key === 'ArrowLeft')) items[(index - 1 + items.length) % items.length]?.focus();
+  if (e.key === 'Home') items[0]?.focus();
+  if (e.key === 'End') items.at(-1)?.focus();
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {
-  const target = e.target as Node;
-  if (menuOwner && !menu.contains(target) && !menuOwner.contains(target)) closeMenu();
+  const target = e.target as Element;
+  // The tour shows the menu and closes it by itself.
+  if (menuOwner && !menu.contains(target) && !menuOwner.contains(target) && !target.closest('#tour')) closeMenu();
 });
-window.addEventListener('resize', () => closeMenu());
-byId('cards').addEventListener('scroll', () => closeMenu());
+window.addEventListener('resize', () => { closeMenu(); tour.refresh(); });
+byId('cards').addEventListener('scroll', () => { closeMenu(); tour.refresh(); });
 
 // ---------- Focus back to what opened a dialog (0.7.0) ----------
 // Cards are drawn again after most actions, so the opener is also found again by its data-focus-key (the card's ⋯
@@ -353,12 +614,30 @@ const dialogInput = byId<HTMLInputElement>('dialog-input');
 const dialogConfirm = byId<HTMLButtonElement>('dialog-confirm');
 byId('dialog-cancel').textContent = strings.cancel;
 byId('dialog-cancel').addEventListener('click', () => dialog.close());
+byId('dialog-other').addEventListener('click', () => dialog.close('other'));
 
-/** Resolves with the typed text (or '' without a field) on confirm, null on cancel. */
-function ask(opts: {
+/** The question on screen and the ones waiting for it, if any. */
+let asked: Promise<void> | null = null;
+
+/**
+ * One question at a time. An error can arrive while Remove still asks: drawn over it, its OK would also confirm the
+ * removal. Resolves with the typed text (or '' without a field) on confirm, null on cancel.
+ */
+function ask(opts: Parameters<typeof askNow>[0]): Promise<string | null> {
+  const answer = asked ? asked.then(() => askNow(opts)) : askNow(opts);
+  // A turn after the answer: who asked still reads `dialog.returnValue` before the next question clears it.
+  const over = (): void => { if (asked === mine) asked = null; };
+  const mine: Promise<void> = answer.then(over, over);
+  asked = mine;
+  return answer;
+}
+
+function askNow(opts: {
   title: string; body?: string; value?: string; confirm: string; danger?: boolean; cancel?: boolean;
   /** Cancel in red (Receive memories warning). */
   cancelDanger?: boolean;
+  /** A third button. It closes the dialog like Cancel, with `dialog.returnValue` "other". */
+  other?: string;
 }): Promise<string | null> {
   byId('dialog-title').textContent = opts.title;
   byId('dialog-body').textContent = opts.body ?? '';
@@ -366,6 +645,8 @@ function ask(opts: {
   dialogInput.value = opts.value ?? '';
   dialogConfirm.textContent = opts.confirm;
   dialogConfirm.classList.toggle('danger', opts.danger === true);
+  byId('dialog-other').textContent = opts.other ?? '';
+  byId('dialog-other').hidden = !opts.other;
   byId('dialog-cancel').hidden = opts.cancel === false;
   byId('dialog-cancel').classList.toggle('danger', opts.cancelDanger === true);
   dialog.returnValue = '';
@@ -381,7 +662,7 @@ function ask(opts: {
 async function rename(account: Account): Promise<void> {
   const label = await ask({ title: strings.rename.title, value: cardName(account), confirm: strings.rename.save });
   if (label === null) return;
-  state = await api.renameAccount(account.id, label);
+  useState(await api.renameAccount(account.id, label));
   renderCards();
 }
 
@@ -398,12 +679,21 @@ byId('details-real-name-label').textContent = strings.details.realName;
 byId('details-cancel').textContent = strings.cancel;
 byId('details-cancel').addEventListener('click', () => detailsDialog.close());
 
+/** Another card with the same e-mail is fine, but usually a mistake. */
+function warnSameEmail(self?: string): void {
+  const email = detailsEmail.value.trim().toLowerCase();
+  const other = email ? shownAccounts().find((a) => a.id !== self && a.email?.toLowerCase() === email) : undefined;
+  byId('details-note').textContent = other ? strings.details.emailUsed(cardName(other)) : '';
+}
+
 /**
  * Card name (only when adding), e-mail (required) and real name (optional). Enter or the button checks the fields:
  * a missing or invalid one keeps the dialog open with a message. Resolves null on Cancel / Esc.
  */
 function askDetails(opts: {
   title: string; body: string; confirm: string; name?: string; email: string; realName: string;
+  /** The account whose details these are. */
+  id?: string;
 }): Promise<{ name: string } & Details | null> {
   byId('details-title').textContent = opts.title;
   byId('details-body').textContent = opts.body;
@@ -412,6 +702,8 @@ function askDetails(opts: {
   detailsEmail.value = opts.email;
   detailsRealName.value = opts.realName;
   detailsError.textContent = '';
+  warnSameEmail(opts.id);
+  detailsEmail.oninput = () => warnSameEmail(opts.id);
   byId('details-confirm').textContent = opts.confirm;
   detailsDialog.returnValue = '';
   openModal(detailsDialog);
@@ -423,7 +715,7 @@ function askDetails(opts: {
       const name = detailsName.value.trim();
       const checked = checkDetails(detailsEmail.value, detailsRealName.value);
       const error = opts.name !== undefined && !name ? strings.details.nameMissing
-        : 'error' in checked ? strings.details.errors[checked.error] : null;
+        : 'error' in checked ? aboutApp(strings.details.errors[checked.error]) : null;
       if (error) {
         e.preventDefault();
         detailsError.textContent = error;
@@ -442,11 +734,12 @@ function askDetails(opts: {
 
 async function editDetails(account: Account): Promise<void> {
   const details = await askDetails({
-    title: strings.details.editTitle(cardName(account)), body: strings.details.editBody, confirm: strings.details.save,
-    email: account.email ?? '', realName: account.realName ?? '',
+    title: strings.details.editTitle(cardName(account)),
+    body: inAntigravity() ? strings.antigravity.editBody : strings.details.editBody, confirm: strings.details.save,
+    email: account.email ?? '', realName: account.realName ?? '', id: account.id,
   });
   if (!details) return;
-  state = await api.setDetails(account.id, details.email, details.realName ?? '');
+  useState(await api.setDetails(account.id, details.email, details.realName ?? ''));
   renderCards();
 }
 
@@ -492,20 +785,21 @@ async function usePhoto(account: Account, file: File): Promise<void> {
 }
 
 async function setPhoto(account: Account, dataUrl: string | null): Promise<void> {
-  state = await api.setPhoto(account.id, dataUrl);
+  useState(await api.setPhoto(account.id, dataUrl));
   renderCards();
 }
 
 async function remove(account: Account): Promise<void> {
   const name = cardName(account);
+  const antigravity = ofAntigravity(account.id);
   /** A running account gets "Cancel" / "Close and remove" (its folder is locked while Claude runs). */
   const askRunning = (): Promise<string | null> => ask({
-    title: strings.remove.title, body: strings.remove.runningBody(name), confirm: strings.remove.closeAndRemove, danger: true,
+    title: strings.remove.title, body: aboutApp(strings.remove.runningBody(name), antigravity), confirm: strings.remove.closeAndRemove, danger: true,
   });
   const isRunning = running.has(account.id);
   const ok = isRunning
     ? await askRunning()
-    : await ask({ title: strings.remove.title, body: strings.remove.body(name), confirm: strings.remove.confirm, danger: true });
+    : await ask({ title: strings.remove.title, body: aboutApp(strings.remove.body(name), antigravity), confirm: strings.remove.confirm, danger: true });
   if (ok === null) return;
   let result = await api.removeAccount(account.id, isRunning);
   // The "Running" indicator is refreshed every ~3 s: the account may have started in between.
@@ -513,12 +807,13 @@ async function remove(account: Account): Promise<void> {
     if ((await askRunning()) === null) return;
     result = await api.removeAccount(account.id, true);
   }
-  await showResult(result);
+  await showResult(result, antigravity);
   await refreshRunning();
 }
 
 async function closeAccount(account: Account): Promise<void> {
-  await showResult(await api.closeAccount(account.id));
+  const antigravity = ofAntigravity(account.id);
+  await showResult(await api.closeAccount(account.id), antigravity);
   await refreshRunning();
 }
 
@@ -538,7 +833,6 @@ const memoriesFiles = byId('memories-files');
 const memoriesTotal = byId('memories-total');
 const memoriesPart = byId('memories-part');
 const memoriesTip = byId('memories-tip');
-memoriesText.placeholder = strings.memories.copy.placeholder;
 byId('memories-cancel').textContent = strings.cancel;
 memoriesOpen.textContent = strings.memories.openClaude;
 memoriesSplit.textContent = strings.memories.import.splitSmaller;
@@ -547,6 +841,10 @@ const memoriesFileInput = byId<HTMLInputElement>('memories-file-input');
 memoriesFile.textContent = strings.memories.copy.chooseFile;
 /** Set while a transfer runs: what Next / Done / Cancel do. */
 let memoriesStep: 'copy' | 'import' | null = null;
+/** What goes from one account to the other. Instructions are pasted text: no .zip, no list of files. */
+let receiving: 'memories' | 'instructions' = 'memories';
+/** Grows with each step 1 and when it ends: what was still being read for an earlier one is dropped. */
+let copyRun = 0;
 /** The files of the exported .zip while step 1 shows their checklist (null = pasted text or a .txt / .md file). */
 let zipFiles: MemoryFile[] | null = null;
 const checkedPaths = new Set<string>();
@@ -557,25 +855,27 @@ let importFiles: MemoryFile[] | null = null;
 let importLimit = MAX_MEMORY_CHARS;
 let importTarget: Account | null = null;
 
-const characters = (n: number): string => n.toLocaleString('en');
+const characters = (n: number): string => n.toLocaleString(LOCALE);
 
 function copyTip(): string {
+  if (receiving === 'instructions') return '';
   return zipFiles
     ? strings.memories.copy.fromZip(zipFiles.length, zipFiles.some((f) => !checkedByDefault(f.path)))
     : strings.memories.copy.tip;
 }
 
-async function receiveMemories(source: Account, target: Account): Promise<void> {
+async function receiveMemories(source: Account, target: Account, of: typeof receiving): Promise<void> {
   const refused = await api.memories.begin(source.id, target.id);
   if (refused) return showResult({ state, error: refused });
   const ok = await ask({
-    title: strings.memories.warning.title,
-    body: strings.memories.warning.body(cardName(source), cardName(target)),
+    title: strings[of].warning.title,
+    body: strings[of].warning.body(cardName(source), cardName(target)),
     confirm: strings.memories.warning.proceed,
     cancelDanger: true,
   });
   if (ok === null) return api.memories.cancel();
   await api.memories.proceed();
+  receiving = of;
   showCopyStep(source, target);
 }
 
@@ -589,26 +889,42 @@ function showSteps(title: string, body: string, steps: readonly string[]): void 
 function showCopyStep(source: Account, target: Account): void {
   memoriesStep = 'copy';
   const text = strings.memories.copy;
-  showSteps(text.title(cardName(source)), text.body(cardName(source)), text.steps);
+  showSteps(text.title(cardName(source)), text.body(cardName(source)), strings[receiving].copy.steps);
   memoriesText.hidden = false;
-  memoriesFile.hidden = false;
+  memoriesText.placeholder = strings[receiving].copy.placeholder;
+  memoriesFile.hidden = receiving === 'instructions';
   memoriesOpen.hidden = false;
   memoriesCopy.hidden = true;
   memoriesSplit.hidden = true;
   memoriesPart.textContent = '';
-  memoriesTip.textContent = text.tip;
+  memoriesTip.textContent = copyTip();
   memoriesNext.textContent = text.next;
   memoriesNext.onclick = () => void useMemories(target);
   if (!memoriesDialog.open) openModal(memoriesDialog);
   memoriesOpen.focus();
+  copyRun += 1;
+  if (api.memories.exported && receiving === 'memories') void takeExport(copyRun);
+}
+
+/** The export that reaches Downloads comes in by itself, unless there is already something in the box. */
+async function takeExport(run: number): Promise<void> {
+  const free = (): boolean => run === copyRun && !zipFiles && memoriesText.value === '';
+  if (free()) {
+    const bytes = await api.memories.exported!().catch(() => null); // Downloads can be on a drive that is off
+    const result = bytes?.byteLength ? await readMemoryZip(new Uint8Array(bytes)) : null;
+    if (result && 'files' in result && free()) useZip(result.files);
+  }
+  if (run === copyRun) setTimeout(() => void takeExport(run), 1500);
 }
 
 function showImportStep(target: Account): void {
   memoriesStep = 'import';
+  copyRun += 1;
   const text = strings.memories.import;
   const name = cardName(target);
   const many = partCount > 1;
-  showSteps(text.title(name), many ? text.partsBody(name, partCount, characters(importLimit)) : text.body(name), text.steps);
+  const own = strings[receiving].import;
+  showSteps(own.title(name), many ? text.partsBody(name, partCount, characters(importLimit)) : own.body(name), own.steps);
   memoriesText.hidden = true;
   memoriesFile.hidden = true;
   memoriesFiles.hidden = true;
@@ -706,7 +1022,7 @@ memoriesCopy.addEventListener('click', () => {
   void api.memories.copyPart(partIndex).then(() => {
     memoriesTip.textContent = partCount > 1
       ? strings.memories.import.partCopied(partIndex + 1, partCount)
-      : strings.memories.import.copied;
+      : strings[receiving].import.copied;
   });
 });
 
@@ -773,6 +1089,11 @@ function renderChecklist(): void {
   memoriesError.textContent = 'error' in split && split.error === 'fileTooLong' ? tooLongFile(split.path) : '';
 }
 
+function tooLongText(text: string): string {
+  const chars = characters(text.trim().length);
+  return receiving === 'instructions' ? strings.instructions.tooLong(chars) : strings.memories.pastedTooLong(chars);
+}
+
 function tooLongFile(path: string): string {
   const file = zipFiles?.find((f) => f.path === path);
   return strings.memories.fileTooLong(path, characters(file ? memorySection(file).length : 0));
@@ -798,8 +1119,8 @@ async function useMemories(target: Account): Promise<void> {
     const checked = checkMemoryText(memoriesText.value);
     if ('error' in checked) {
       memoriesError.textContent = checked.error === 'tooLong'
-        ? strings.memories.pastedTooLong(characters(memoriesText.value.trim().length))
-        : strings.memories.errors.empty;
+        ? tooLongText(memoriesText.value)
+        : receiving === 'instructions' ? strings.instructions.empty : strings.memories.errors.empty;
       memoriesText.focus();
       return;
     }
@@ -826,6 +1147,7 @@ async function useMemories(target: Account): Promise<void> {
 async function closeMemories(done = false): Promise<void> {
   if (memoriesStep === null) return;
   memoriesStep = null;
+  copyRun += 1;
   memoriesText.value = '';
   leaveZip();
   importFiles = null;
@@ -845,6 +1167,7 @@ memoriesDialog.addEventListener('close', () => void closeMemories()); // Esc
 // extracted to disk and nothing is logged. A drop anywhere else does nothing (Electron would otherwise open the
 // file in the window).
 async function loadMemoryFile(file: File): Promise<void> {
+  const run = copyRun;
   memoriesError.textContent = '';
   if (/\.zip$/i.test(file.name)) {
     if (file.size > MAX_ZIP_FILE_BYTES) {
@@ -853,7 +1176,7 @@ async function loadMemoryFile(file: File): Promise<void> {
     }
     memoriesTip.textContent = strings.memories.copy.reading;
     const result = await readMemoryZip(new Uint8Array(await file.arrayBuffer()));
-    if (memoriesStep !== 'copy') return; // cancelled meanwhile
+    if (run !== copyRun) return; // cancelled meanwhile, maybe already receiving from another account
     if ('error' in result) {
       memoriesTip.textContent = zipFiles ? memoriesTip.textContent : strings.memories.copy.tip;
       memoriesError.textContent = strings.memories.zipErrors[result.error];
@@ -863,11 +1186,13 @@ async function loadMemoryFile(file: File): Promise<void> {
   } else if (/\.(txt|md)$/i.test(file.name)) {
     // A UTF-8 character is at most 4 bytes: a bigger file cannot fit the limit.
     if (file.size > MAX_MEMORY_CHARS * 4) {
-      memoriesError.textContent = strings.memories.pastedTooLong(`more than ${characters(MAX_MEMORY_CHARS)}`);
+      memoriesError.textContent = strings.memories.pastedTooLong(strings.memories.moreThan(characters(MAX_MEMORY_CHARS)));
       return;
     }
+    const text = await file.text();
+    if (run !== copyRun) return;
     leaveZip();
-    memoriesText.value = await file.text();
+    memoriesText.value = text;
     memoriesTip.textContent = strings.memories.copy.tip;
     const length = memoriesText.value.trim().length;
     if (length > MAX_MEMORY_CHARS) memoriesError.textContent = strings.memories.pastedTooLong(characters(length));
@@ -882,15 +1207,18 @@ memoriesFileInput.addEventListener('change', () => {
   memoriesFileInput.value = ''; // the same file can be chosen again
   if (file) void loadMemoryFile(file);
 });
-document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (dragged && e.dataTransfer && !byId('cards').contains(e.target as Node)) e.dataTransfer.dropEffect = 'none';
+});
 document.addEventListener('drop', (e) => e.preventDefault());
-memoriesText.addEventListener('dragenter', () => memoriesText.classList.add('drop'));
+memoriesText.addEventListener('dragenter', () => { if (receiving === 'memories') memoriesText.classList.add('drop'); });
 memoriesText.addEventListener('dragleave', () => memoriesText.classList.remove('drop'));
 memoriesText.addEventListener('drop', (e) => {
   e.preventDefault();
   memoriesText.classList.remove('drop');
   const file = e.dataTransfer?.files[0];
-  if (file) void loadMemoryFile(file);
+  if (file && receiving === 'memories') void loadMemoryFile(file);
 });
 
 // ---------- Sign-in (WINDOWS.md §4): the main process runs the flow, the window shows its progress ----------
@@ -903,7 +1231,8 @@ async function explainSignInOff(): Promise<boolean> {
 }
 
 function renderSignInAvailability(): void {
-  const off = signInOff();
+  add.textContent = `+ ${inAntigravity() ? strings.antigravity.addAccount : strings.addAccount}`;
+  const off = !inAntigravity() && signInOff();
   add.setAttribute('aria-disabled', String(off));
   add.title = off ? signInOffText() : '';
   const note = byId('signin-note');
@@ -911,7 +1240,31 @@ function renderSignInAvailability(): void {
   note.hidden = !off;
 }
 
+/** The card is there first; opening it shows Antigravity's own sign-in. */
+async function addGoogle(): Promise<void> {
+  const text = strings.antigravity;
+  const details = await askDetails({
+    title: text.addTitle, body: text.addBody, confirm: text.addConfirm, name: '', email: '', realName: '',
+  });
+  if (!details) return;
+  let id: string;
+  try {
+    const added = await api.antigravity!.add(details.name, details.email, details.realName ?? '');
+    useState(added.state);
+    id = added.id;
+  } catch {
+    await ask({ ...text.addFailed, confirm: strings.ok, cancel: false });
+    return;
+  }
+  renderCards();
+  if (state.settings?.copyEmail) await api.settings?.copyEmail(id).catch(() => false);
+  const card = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(id)}"] .card-open`);
+  const account = shownAccounts().find((a) => a.id === id);
+  if (card && account) await openAccount(account, card);
+}
+
 async function addNew(): Promise<void> {
+  if (inAntigravity()) return addGoogle();
   if (await explainSignInOff()) return;
   const details = await askDetails({
     title: strings.add.title, body: strings.add.body, confirm: strings.add.confirm, name: '', email: '', realName: '',
@@ -920,19 +1273,30 @@ async function addNew(): Promise<void> {
   await startSignIn({ label: details.name, email: details.email, realName: details.realName ?? '' });
 }
 
-async function signIn(account: Account): Promise<void> {
-  if (await explainSignInOff()) return;
-  const ok = await ask({ title: strings.signIn.title(cardName(account)), body: strings.signIn.body, confirm: strings.signIn.start });
-  if (ok === null) return;
-  await startSignIn({ accountId: account.id });
+/** `opening`: the card of a signed-out account was clicked. True when it must open anyway. */
+async function signIn(account: Account, opening = false): Promise<boolean> {
+  // Not awaited when it is on: the question must be on screen before the next click counts.
+  if (signInOff()) { await explainSignInOff(); return false; }
+  const text = strings.signIn;
+  const ok = await ask(opening
+    ? { title: text.ended.title(cardName(account)), body: `${text.ended.body}\n\n${text.body}`, confirm: strings.menu.signIn, other: text.ended.open }
+    : { title: text.title(cardName(account)), body: text.body, confirm: text.start });
+  if (ok === null) return dialog.returnValue === 'other';
+  const copied = account.email && state.settings?.copyEmail
+    ? await api.settings?.copyEmail(account.id).catch(() => false) : false;
+  await startSignIn({ accountId: account.id }, copied);
+  return false;
 }
 
 /** True between the click and the reply: "starting" steps are shown only then (never a stale one later). */
 let starting = false;
+/** The e-mail of the account that is signing in is on the clipboard. */
+let emailCopied = false;
 
 /** The dialog shows at once with its steps; the main process moves them on while it works. */
-async function startSignIn(target: SignInTarget): Promise<void> {
+async function startSignIn(target: SignInTarget, copied = false): Promise<void> {
   starting = true;
+  emailCopied = copied;
   showSignIn({ phase: 'starting', step: 'closing' });
   let result: ActionResult;
   try {
@@ -1008,7 +1372,8 @@ function showSignIn(status: SignInStatus): void {
   if (status.phase === 'waiting' || status.phase === 'saving') {
     const text = strings.signIn[status.phase];
     byId('signin-title').textContent = text.title;
-    byId('signin-body').textContent = text.body;
+    byId('signin-body').textContent = text.body
+      + (status.phase === 'waiting' && emailCopied ? strings.signIn.waiting.emailCopied : '');
     const saving = status.phase === 'saving';
     signInConfirm.disabled = saving;
     signInCancel.disabled = saving;
@@ -1021,13 +1386,13 @@ function showSignIn(status: SignInStatus): void {
 }
 
 async function signInFinished(status: SignInStatus): Promise<void> {
-  state = await api.getState();
+  useState(await api.getState());
   renderCards();
   renderSignInAvailability();
   if (status.phase === 'done') {
     // The main Claude was already put back (and reopened if it was open); now open the new account so the person
     // lands in it. The launcher closes once its window is visible.
-    await showResult(await api.openAccount(status.account.id));
+    await openNow(status.account.id);
   } else if (status.phase === 'failed') {
     await ask({
       title: strings.signIn.failed.title, body: strings.signIn.failed.body(status.stashPath), confirm: strings.ok, cancel: false,
@@ -1038,14 +1403,54 @@ async function signInFinished(status: SignInStatus): Promise<void> {
 api.onSignIn(showSignIn);
 
 /** Shows the new cards, or the error message in the dialog. */
-async function showResult(result: ActionResult): Promise<void> {
-  state = result.state;
+async function showResult(result: ActionResult, antigravity = inAntigravity()): Promise<void> {
+  useState(result.state);
   renderCards();
   renderSignInAvailability();
   if (result.error) {
     const text = strings.errors[result.error];
-    const body = result.error === 'noProfile' ? `${text.body}\n\n${state.signInLog}` : text.body;
-    await ask({ title: text.title, body, confirm: strings.ok, cancel: false });
+    // The path has the Windows user name in it.
+    const body = result.error === 'noProfile' && !state.settings?.privacy ? `${text.body}\n\n${state.signInLog}` : text.body;
+    await ask({
+      title: aboutApp(text.title, antigravity), body: aboutApp(body, antigravity), confirm: strings.ok, cancel: false,
+    });
+  }
+}
+
+/** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
+async function openRequest(request: OpenRequest): Promise<void> {
+  const side: Provider = ofAntigravity(request.id) ? 'antigravity' : 'claude';
+  appSwitch?.set(side);
+  const account = shownAccounts().find((a) => a.id === request.id);
+  const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
+  const error = request.error ?? (account && button ? null : 'gone');
+  // Its first card is gone from the page when the app itself was uninstalled.
+  if (error) return showResult({ state, error }, side === 'antigravity' || request.id === 'antigravity-main');
+  await openAccount(account!, button!);
+}
+
+let serving = false;
+let askedAgain = false;
+/** One at a time. The launcher does not close while there is another one to take. */
+async function openRequested(): Promise<void> {
+  askedAgain = true;
+  if (serving || !api.shortcuts) return;
+  serving = true;
+  try {
+    while (askedAgain) {
+      askedAgain = false;
+      await opening?.catch(() => undefined);
+      const request = await api.shortcuts.takeRequest();
+      if (!request) continue;
+      askedAgain = true;
+      // Something is being asked or done here: the launcher came to the front and that goes first.
+      if (document.querySelector('dialog[open]:not(#tour)')) continue;
+      tour.stop(); // it only shows
+      await settingsView?.close();
+      await openRequest(request);
+    }
+  } finally {
+    serving = false;
   }
 }
 
@@ -1068,6 +1473,8 @@ let updateRunning = false;
 let updateOffer: string | null = null;
 /** Later was chosen: a re-sent notice only updates the corner link, it does not open the dialog again. */
 let updateDeferred = false;
+/** The notice waiting for another dialog to close. */
+let updateRetry: ReturnType<typeof setTimeout> | undefined;
 
 updateNotes.addEventListener('click', () => void api.updates.openNotes());
 updateReleases.addEventListener('click', () => void api.updates.openReleases());
@@ -1103,12 +1510,14 @@ async function installUpdate(): Promise<void> {
 /** The corner link: the same dialog again; during a sign-in or the memory assistant, the busy message. */
 async function reopenUpdate(): Promise<void> {
   if (!updateOffer) return;
+  clearTimeout(updateRetry);
   const error = await api.updates.show().catch(() => null);
   renderUpdate({ phase: 'available', version: updateOffer });
   if (error) updateError.textContent = strings.update.busy;
 }
 
 function showUpdate(status: UpdateStatus): void {
+  clearTimeout(updateRetry); // newer news take its place
   if (status.phase === 'none') {
     updateOffer = null;
     if (updateDialog.open && !updateRunning) updateDialog.close();
@@ -1117,11 +1526,12 @@ function showUpdate(status: UpdateStatus): void {
   }
   if (status.phase === 'available') {
     updateOffer = status.version;
+    updateDeferred ||= status.deferred === true;
     // After Later the corner link is enough. Never on top of another dialog: it waits until that one is closed.
     if (updateDeferred && !updateDialog.open) return renderUpdateLink();
     if (!updateDialog.open && document.querySelector('dialog[open]')) {
       renderUpdateLink();
-      setTimeout(() => showUpdate(status), 1_000);
+      updateRetry = setTimeout(() => showUpdate(status), 1_000);
       return;
     }
   }
@@ -1184,15 +1594,16 @@ function openWhatsNew(title: string, entries: ChangelogEntry[], newVersions: str
   whatsNewClose.focus();
 }
 
-/** Once after an update: the whole history, the versions new since the last one seen tagged "New" (1.0.4).
+/** True when it opened. Once after an update: the whole history, the versions new since the last one seen tagged "New" (1.0.4).
  *  Never on top of another dialog; the version counts as seen only when the dialog opens. */
-async function showWhatsNew(): Promise<void> {
+async function showWhatsNew(): Promise<boolean> {
   const fresh = await api.whatsNew().catch(() => []);
-  if (fresh.length === 0) return;
+  if (fresh.length === 0) return false;
   const history = await api.history().catch(() => []);
   while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 1_000));
   openWhatsNew(strings.whatsNew.title(state.version), history.length > 0 ? history : fresh, fresh.map((e) => e.version));
   void api.whatsNewSeen();
+  return true;
 }
 
 /** The "What's new" corner link (1.0.4): the whole history (an empty list shows one line and the two links). */
@@ -1200,19 +1611,84 @@ async function showHistory(): Promise<void> {
   openWhatsNew(strings.whatsNew.historyTitle, await api.history().catch(() => []));
 }
 
+// ---------- First-run tour (1.5.0) ----------
+
+const tourOffer = byId('tour-offer');
+tourOffer.setAttribute('aria-label', strings.tour.offerLabel);
+byId('tour-start').textContent = strings.tour.start;
+byId('tour-refuse').textContent = strings.tour.refuse;
+byId('tour-start').addEventListener('click', () => startTour());
+byId('tour-refuse').addEventListener('click', () => {
+  gear.focus();
+  tourAnswered();
+  toast(strings.tour.later);
+});
+const tour = new Tour(byId<HTMLDialogElement>('tour'), () => closeMenu(), (finished) => { if (!finished) toast(strings.tour.later); });
+const aroundTour = new ResizeObserver(() => tour.refresh()); // the name or the update link may come late
+for (const part of document.querySelectorAll('.greeting, .corner')) aroundTour.observe(part);
+
+/** Offered until it is taken or refused, then never again. Not when it cannot be saved either: only until it closes. */
+function tourAnswered(): void {
+  tourOffer.hidden = true;
+  if (!state.settings || state.settings.tourOffered) return;
+  state.settings.tourOffered = true;
+  void api.settings?.set({ tourOffered: true }).catch(() => undefined);
+}
+
+function startTour(): void {
+  gear.focus(); // where the focus goes back to, and where the tour is found again
+  tourAnswered();
+  const named = (name: string) => () => [document.querySelector(`[data-tour="${name}"]`)];
+  const text = strings.tour.steps;
+  const step = ({ title, text: body }: { title: string; text: string }, parts: TourStep['parts'], enter?: () => void): TourStep => (
+    { title, text: aboutApp(body), parts, enter });
+  // An added account shows more in its menu than Main.
+  const owner = (): HTMLElement | null => {
+    const all = byId('cards').querySelectorAll<HTMLElement>('.card-menu');
+    return all[1] ?? all[0] ?? null;
+  };
+  tour.start([
+    step(text.greeting, () => [...document.querySelectorAll('[data-tour="greeting"] > *')]),
+    // One card: a whole row leaves no room beside it in a small window.
+    step(text.cards, () => [document.querySelector('[data-tour="cards"] .card')], () => byId('cards').scrollTo({ left: 0 })),
+    { ...text.switch, parts: named('switch') },
+    step(text.menu, () => [owner(), menu], () => {
+      const button = owner();
+      const account = shownAccounts().find((a) => a.id === button?.parentElement?.dataset.id);
+      if (!button || !account || menuOwner) return;
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      openMenu(account, button);
+    }),
+    step(inAntigravity() ? text.addAntigravity : text.add, named('add')),
+    step(text.settings, named('settings')),
+    step(text.corner, named('corner')),
+  ], openModal);
+}
+
+/** A line in the corner, so it is never in the way of opening an account. */
+async function offerTour(updated: boolean): Promise<void> {
+  if (!state.settings || state.settings.tourOffered) return;
+  while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 500));
+  if (state.settings.tourOffered) return;
+  byId('tour-offer-text').textContent = updated ? strings.tour.offerUpdated : strings.tour.offerNew;
+  tourOffer.hidden = false;
+}
+
 // ---------- Start ----------
 
+document.documentElement.lang = LOCALE;
 document.title = strings.appName;
 byId('app-name').textContent = strings.appName;
 byId('cards').setAttribute('aria-label', strings.accounts);
 const add = byId('add-account');
-add.textContent = `+ ${strings.addAccount}`;
 add.addEventListener('click', () => void addNew());
 
 state = await api.getState();
 const version = byId('version');
+/** The path has the Windows user name in it. */
+const renderVersionTip = (): void => { version.title = state.settings?.privacy ? '' : strings.logs(state.timingsLog); };
+renderVersionTip();
 version.textContent = strings.version(state.version);
-version.title = strings.logs(state.timingsLog);
 version.addEventListener('click', () => void api.openVersionNotes());
 const whatsNewLink = byId('whatsnew-link');
 whatsNewLink.textContent = strings.whatsNew.link;
@@ -1227,6 +1703,67 @@ diagnostics.addEventListener('click', async () => {
   clearTimeout(diagnosticsTimer);
   diagnosticsTimer = setTimeout(() => { diagnostics.textContent = strings.diagnostics.link; }, 1_000);
 });
+// Settings (1.2.0): only in a shell that has them.
+const gear = byId<HTMLButtonElement>('settings-open');
+if (state.settings && api.settings) {
+  const mainView = [document.querySelector<HTMLElement>('main')!, document.querySelector<HTMLElement>('.corner')!, gear.parentElement!];
+  const settingsPage = new SettingsPage(api, state.settings, (next) => {
+    const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
+    state = next;
+    addSwitch(); // imported Antigravity accounts can be the first ones here
+    renderCards();
+    renderName();
+    renderVersionTip();
+    if (greetingChanged) {
+      greetingTemplate = null;
+      updateGreetingForTime();
+    }
+  }, () => {
+    for (const el of mainView) el.hidden = false;
+    (openedFrom?.isConnected ? openedFrom : gear).focus();
+  }, async () => await ask({
+    title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
+  }) !== null, startTour, toast);
+  settingsView = settingsPage;
+  const addSwitch = (): void => {
+    if (!state.antigravity || appSwitch) return;
+    appSwitch = new AppSwitch(state.settings!.provider, (provider) => {
+      closeMenu();
+      fadeLook();
+      settingsPage.setProvider(provider);
+      renderCards();
+      renderSignInAvailability();
+      slideCards(provider === 'antigravity' ? 1 : -1);
+    });
+    byId('top').prepend(appSwitch.element);
+    appSwitch.ready();
+  };
+  addSwitch();
+  let openedFrom: HTMLElement | null = null;
+  const openSettings = (): void => {
+    closeMenu();
+    openedFrom = document.activeElement === document.body ? null : document.activeElement as HTMLElement | null;
+    for (const el of mainView) el.hidden = true;
+    settingsPage.open();
+  };
+  gear.parentElement!.hidden = false; // an empty landmark is not announced
+  gear.title = strings.settings.open;
+  gear.setAttribute('aria-label', strings.settings.title);
+  gear.addEventListener('click', openSettings);
+  document.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === ',' && e.ctrlKey && !e.altKey && !settingsPage.isOpen) {
+      e.preventDefault();
+      openSettings();
+    } else if (e.key === 'Escape') void settingsPage.close();
+  });
+  // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
+  await applyTheme(api, state.settings).catch(() => undefined);
+  if (new URLSearchParams(location.search).has('settings')) { // drawn again in another language, from the settings
+    openSettings();
+    byId('setting-language').focus();
+  }
+}
 updateGreetingForTime();
 renderName();
 renderCards();
@@ -1234,7 +1771,11 @@ renderSignInAvailability();
 // Right after the cards are in the page: the startup time is logged and the cookie checks start (background).
 // Not requestAnimationFrame: the window is still hidden until ready-to-show, where frames may not run.
 setTimeout(() => void api.cardsShown(), 0);
-setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot boundaries
+setInterval(() => {
+  updateGreetingForTime(); // follows time-of-day slot boundaries
+  for (const el of byId('cards').querySelectorAll<HTMLElement>('.opened')) el.textContent = strings.openedAgo(ago(Number(el.dataset.at), Date.now()));
+}, 30_000);
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
-void showWhatsNew();
+void Promise.resolve(api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined))).catch(() => undefined)
+  .then(openRequested).catch(() => undefined).then(showWhatsNew).then(offerTour).catch(() => undefined);

@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping improve Multi-Account Launcher for Claude. For architecture notes, testing conventions, and release workflow details, also read [`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md), [`docs/SCOPE.md`](./docs/SCOPE.md), and [`docs/WINDOWS.md`](./docs/WINDOWS.md).
+Thank you for helping improve Multi-Account Launcher for AI. For architecture notes, testing conventions, and release workflow details, also read [`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md), [`docs/SCOPE.md`](./docs/SCOPE.md), and [`docs/WINDOWS.md`](./docs/WINDOWS.md).
 
 All contributors follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
 

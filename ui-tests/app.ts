@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import type { ActionError, ChangelogEntry, LauncherState, SignInStatus, UpdateStatus } from '../src/core/api.js';
+import type { ActionError, ChangelogEntry, LauncherState, OpenRequest, SignInStatus, UpdateStatus } from '../src/core/api.js';
 import {
   installFakeLauncher, type FakeLauncherCallLog, type FakeLauncherConfig, type NextErrorKey,
 } from './fakeLauncher.js';
@@ -23,10 +23,18 @@ const MIME_TYPES: Record<string, string> = {
 export interface MountOptions {
   state?: Partial<LauncherState>;
   running?: string[];
+  hidden?: string[];
   history?: ChangelogEntry[];
   whatsNew?: ChangelogEntry[];
   holdWhatsNew?: boolean;
+  /** What Math.random answers: it picks the greeting. */
+  randomValue?: number;
+  /** An account a shortcut asked for before the page opened. */
+  openRequest?: OpenRequest;
   viewport?: { width: number; height: number };
+  language?: 'en' | 'pt';
+  /** The tour was neither taken nor refused yet, so its offer is in the corner. */
+  offerTour?: boolean;
 }
 
 export async function mountLauncher(page: Page, options: MountOptions = {}): Promise<void> {
@@ -46,11 +54,15 @@ export async function mountLauncher(page: Page, options: MountOptions = {}): Pro
   const config: FakeLauncherConfig = {
     state: createSampleState(options.state),
     running: options.running ?? ['work'],
+    hidden: options.hidden,
     history: options.history ?? SAMPLE_CHANGELOG,
     whatsNew: options.whatsNew ?? [],
     holdWhatsNew: options.holdWhatsNew ?? false,
-    randomValue: FIXED_RANDOM,
+    randomValue: options.randomValue ?? FIXED_RANDOM,
+    openRequest: options.openRequest,
   };
+
+  if (config.state.settings && !options.offerTour) config.state.settings = { ...config.state.settings, tourOffered: true };
 
   await page.addInitScript(installFakeLauncher, config);
 
@@ -74,7 +86,7 @@ export async function mountLauncher(page: Page, options: MountOptions = {}): Pro
     });
   });
 
-  await page.goto(`${ORIGIN}/renderer/index.html`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${ORIGIN}/renderer/index.html?lang=${options.language ?? 'en'}`, { waitUntil: 'domcontentloaded' });
   await page.locator('.card').first().waitFor({ state: 'visible' });
   if (config.running.length > 0) {
     await page.locator('.card .running:not([hidden])').first().waitFor({ state: 'visible' });
@@ -95,6 +107,8 @@ export const mock = {
     page.evaluate((p) => window.__mock!.setState(p), patch),
   setRunning: (page: Page, ids: string[]): Promise<void> =>
     page.evaluate((r) => window.__mock!.setRunning(r), ids),
+  openRequest: (page: Page, request: OpenRequest): Promise<void> =>
+    page.evaluate((r) => window.__mock!.openRequest(r), request),
   nextError: (page: Page, key: NextErrorKey, error: ActionError | null): Promise<void> =>
     page.evaluate(([k, e]) => window.__mock!.nextError(k, e), [key, error] as const),
   nextCopyDiagnostics: (page: Page, ok: boolean): Promise<void> =>
@@ -126,11 +140,15 @@ export async function expectShot(page: Page, name: string): Promise<void> {
 }
 
 export async function openCardMenu(page: Page, cardIndex: number): Promise<void> {
-  await page.locator('.card-menu').nth(cardIndex).click();
+  const button = page.locator('.card-menu').nth(cardIndex);
+  await button.scrollIntoViewIfNeeded();
+  await waitFontsAndFrame(page); // a menu closes when the cards scroll
+  await button.click();
   await expect(page.locator('#menu')).toBeVisible();
 }
 
 export async function dropMemoryZip(page: Page, base64: string, fileName = 'claude-memory.zip'): Promise<void> {
+  await page.locator('#memories').waitFor(); // a file for a dialog still opening is left out
   await page.evaluate(([b64, name]) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const dt = new DataTransfer();

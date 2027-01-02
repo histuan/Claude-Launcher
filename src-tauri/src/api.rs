@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::settings::Settings;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
@@ -12,6 +14,23 @@ pub struct Account {
     pub photo: Option<String>,
     pub profile_dir: Option<String>,
     pub signed_in: Option<bool>,
+    /// 1.4.0. Left out of config.json while nobody picked one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<CardColor>,
+    /// When the launcher last opened it, in milliseconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opened: Option<u64>,
+}
+
+/// Names only: the page knows how each one looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CardColor {
+    Blue,
+    Green,
+    Yellow,
+    Purple,
+    Teal,
 }
 
 #[allow(dead_code)]
@@ -68,6 +87,9 @@ pub struct LauncherState {
     pub default_name: String,
     pub greeting_name: Option<String>,
     pub accounts: Vec<Account>,
+    /// 2.0.0. Left out when Antigravity is not installed and has no cards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub antigravity: Option<Vec<Account>>,
     pub photos: HashMap<String, String>,
     pub signed_out: Vec<String>,
     pub checking: Vec<String>,
@@ -77,6 +99,9 @@ pub struct LauncherState {
     pub timings_log: String,
     pub sign_in: Option<SignInStatus>,
     pub version: String,
+    /// 1.8.0: "en" or "pt", with the "system" setting already looked up.
+    pub language: &'static str,
+    pub settings: Settings,
 }
 
 #[allow(dead_code)]
@@ -97,6 +122,7 @@ pub enum ActionError {
     ProfileInUse,
     Disk,
     NotSignedIn,
+    Gone,
     Simulated,
 }
 
@@ -151,6 +177,8 @@ mod tests {
                     photo: None,
                     profile_dir: None,
                     signed_in: Some(true),
+                    color: None,
+                    last_opened: None,
                 },
                 Account {
                     id: "work".to_string(),
@@ -160,8 +188,11 @@ mod tests {
                     photo: None,
                     profile_dir: Some("C:\\Users\\JohnDoe\\ClaudeProfiles\\work".to_string()),
                     signed_in: Some(true),
+                    color: None,
+                    last_opened: None,
                 },
             ],
+            antigravity: None,
             photos: HashMap::new(),
             signed_out: Vec::new(),
             checking: Vec::new(),
@@ -171,6 +202,8 @@ mod tests {
             timings_log: "sign-in-timings.log".to_string(),
             sign_in: None,
             version: "1.0.5".to_string(),
+            language: "en",
+            settings: Settings::default(),
         }
     }
 
@@ -196,6 +229,8 @@ mod tests {
             "timingsLog",
             "signIn",
             "version",
+            "language",
+            "settings",
         ]);
         assert_eq!(actual_state_keys, expected_state_keys);
 

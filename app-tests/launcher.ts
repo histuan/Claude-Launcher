@@ -7,7 +7,11 @@ import path from 'node:path';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { strings } from '../src/renderer/strings.js';
 
-export const DEV_DATA_DIR_NAME = 'claude-launcher-tauri-dev';
+const DEBUG_DIR_NAME = 'claude-launcher-tauri-dev';
+/** A debug build has folders of its own; a release build uses the real ones (`store.rs`, `marker.rs`). */
+export const isDebugBuild = (): boolean => /[\\/]debug[\\/]/i.test(resolveAppExe());
+export const dataDirName = (): string => (isDebugBuild() ? DEBUG_DIR_NAME : 'claude-launcher');
+export const localDirName = (): string => (isDebugBuild() ? DEBUG_DIR_NAME : 'ClaudeLauncher');
 export const FAKE_CLAUDE_PACKAGE = 'Claude_9.9.9.0_x64__teste';
 export const FAKE_CLAUDE_FAMILY = 'Claude_teste';
 
@@ -145,13 +149,13 @@ function snapshotPath(target: string): PathStamp | null {
 export function captureOutsideSnapshots(): OutsideSnapshot {
   const watched: string[] = [process.cwd()];
   if (process.env.APPDATA) {
-    watched.push(path.join(process.env.APPDATA, DEV_DATA_DIR_NAME));
+    watched.push(path.join(process.env.APPDATA, DEBUG_DIR_NAME));
     watched.push(path.join(process.env.APPDATA, 'claude-launcher'));
     watched.push(path.join(process.env.APPDATA, 'claude-launcher', 'config.json'));
   }
   if (process.env.LOCALAPPDATA) {
     watched.push(path.join(process.env.LOCALAPPDATA, 'ClaudeLauncher'));
-    watched.push(path.join(process.env.LOCALAPPDATA, DEV_DATA_DIR_NAME));
+    watched.push(path.join(process.env.LOCALAPPDATA, DEBUG_DIR_NAME));
   }
   if (process.env.USERPROFILE) {
     watched.push(path.join(process.env.USERPROFILE, 'ClaudeProfiles'));
@@ -168,11 +172,10 @@ export function captureOutsideSnapshots(): OutsideSnapshot {
 }
 
 export function assertNothingChangedOutside(before: OutsideSnapshot, env?: IsolatedEnv): void {
-  if (env) {
-    // Development builds must never write to the production folder name even inside the temp APPDATA.
-    const prodDirInTemp = path.join(env.appdata, 'claude-launcher');
-    if (existsSync(prodDirInTemp)) {
-      throw new Error(`Tauri dev build created production folder name inside temp APPDATA: ${prodDirInTemp}`);
+  if (env && isDebugBuild()) {
+    // Development builds must never write to the real launcher's folders, here inside the temporary profile.
+    for (const dir of [path.join(env.appdata, 'claude-launcher'), path.join(env.localAppData, 'ClaudeLauncher')]) {
+      if (existsSync(dir)) throw new Error(`A development build used the real launcher's folder name: ${dir}`);
     }
   }
   for (const [target, prev] of before.paths) {
@@ -307,7 +310,7 @@ export function createIsolatedEnv(prefix = 'launcher-app-'): IsolatedEnv {
   copyFileSync(resolveFakeClaudeSourceExe(), fakeClaudeExe);
   copyFileSync(resolveFakeMcpSourceExe(), path.join(fakeAppDir, 'fake-mcp-server.exe'));
 
-  const dataDir = path.join(appdata, DEV_DATA_DIR_NAME);
+  const dataDir = path.join(appdata, dataDirName());
   return {
     root,
     appdata,
@@ -469,7 +472,7 @@ async function waitForCdpReady(
   port: number,
   child: ChildProcess,
   getStderr: () => string,
-  timeoutMs = 20_000,
+  timeoutMs = 40_000, // the first WebView2 of a CI runner took more than 20 s once
 ): Promise<string> {
   const endpoint = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + timeoutMs;
@@ -542,6 +545,8 @@ async function describeStuckStart(
 }
 
 export interface LaunchOptions {
+  /** Called before the window exists, for a start that asks something first. */
+  onSpawn?: (pid: number) => void;
   args?: string[];
   username?: string;
   extraBrowserArgs?: string[];
@@ -645,6 +650,7 @@ export async function launchTauriApp(env: IsolatedEnv, options: LaunchOptions = 
     clearPolicy();
     throw new Error('Failed to spawn Tauri process (no PID)');
   }
+  options.onSpawn?.(pid);
 
   let browser: Browser | null = null;
   try {
@@ -965,6 +971,15 @@ export function closeNativeDialog(hwnd: string): void {
   runPowerShellSync(script);
 }
 
+/** Presses a button of a native dialog by its id, like a click. */
+export function clickNativeDialogButton(hwnd: string, id: number): void {
+  const WM_COMMAND = 0x0111;
+  runPowerShellSync([
+    WIN32_WINDOW_HELPER,
+    `[void][LauncherWin32]::PostMessageW([IntPtr][Int64]${hwnd}, ${WM_COMMAND}, [IntPtr]${id}, [IntPtr]::Zero)`,
+  ].join('\n'));
+}
+
 export async function waitForNativeDialog(
   pid: number,
   timeoutMs = 10_000,
@@ -1158,6 +1173,19 @@ export function snapshotClipboard(): ClipboardSnapshot {
     return { kind: 'text', text: Buffer.from(parsed.b64, 'base64').toString('utf8') };
   }
   return parsed;
+}
+
+/** Names of the formats on the clipboard, without reading what they hold. */
+export function clipboardFormats(): string[] {
+  const script = [
+    WIN32_CLIPBOARD_HELPER,
+    'if (-not [LauncherClip]::OpenRetry()) { throw "Could not open clipboard" }',
+    'try {',
+    '  $f = [LauncherClip]::EnumClipboardFormats(0);',
+    '  while ($f -ne 0) { [LauncherClip]::FormatLabel($f); $f = [LauncherClip]::EnumClipboardFormats($f) }',
+    '} finally { [void][LauncherClip]::CloseClipboard() }',
+  ].join('\n');
+  return runPowerShellSync(script).trim().split(/\r?\n/).filter(Boolean);
 }
 
 export function readClipboardText(): string {

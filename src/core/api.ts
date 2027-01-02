@@ -1,6 +1,8 @@
 // Shape of the API the preload exposes as window.launcher (types, plus the list of start steps).
 import type { ChangelogEntry, ChangelogGroup } from './changelog.js';
+import type { CardColor } from './card.js';
 import type { Account } from './config.js';
+import type { Settings } from './settings.js';
 import type { MarkerAccount } from './signIn.js';
 
 export type { ChangelogEntry, ChangelogGroup };
@@ -27,7 +29,7 @@ export type SignInStatus =
 /** Self-update (Phase 5.2), sent from the main process to the window. */
 export type UpdateStatus =
   /** A newer release: "Version X is available. Install now?" (What's new / Later / Install). */
-  | { phase: 'available'; version: string }
+  | { phase: 'available'; version: string; /** Later was chosen before the page was drawn again. */ deferred?: boolean }
   | { phase: 'downloading'; version: string; percent: number }
   /** Downloaded: the launcher closes, installs silently and opens again. */
   | { phase: 'installing'; version: string }
@@ -42,6 +44,8 @@ export interface LauncherState {
   /** Name typed by the person; null = use defaultName. */
   greetingName: string | null;
   accounts: Account[];
+  /** 2.0.0: Google Antigravity accounts. Absent when it is not installed and has no cards: no switch is shown. */
+  antigravity?: Account[];
   /** Card photos as data URLs, by account id (accounts without a photo show their initial). */
   photos: Record<string, string>;
   /** Ids of the extra accounts whose profile is not signed in yet (they get a "Sign in" action). */
@@ -60,6 +64,10 @@ export interface LauncherState {
   signIn: SignInStatus | null;
   /** The launcher's own version (app.getVersion()), shown in the bottom-right corner. */
   version: string;
+  /** 1.2.0. Absent in a shell without settings: the gear button is not shown. */
+  settings?: Settings;
+  /** 1.8.0: what the "system" language comes to. Absent in a shell with English only. */
+  language?: 'en' | 'pt';
 }
 
 /** Add account (new card, created when the sign-in succeeds) or Sign in on an existing card. */
@@ -74,13 +82,23 @@ export type ActionError =
   | 'noProfile' | 'pending' | 'defaultRunning' | 'reopened' | 'profileInUse' | 'disk'
   // Receive memories from… (Phase 5.1): the source is no longer signed in
   | 'notSignedIn'
+  // 1.4.0: a shortcut to a card that was removed
+  | 'gone'
   // 1.0.1: --simulate-claude-change keeps the config read-only, so nothing that changes folders or photos runs
   | 'simulated';
+
+/** Where in Claude an account opens. */
+export type OpenAt = 'chat' | 'code' | 'cowork' | 'usage';
+
+export interface OpenRequest { id: string; error: ActionError | null }
 
 export interface ActionResult {
   state: LauncherState;
   error: ActionError | null;
 }
+
+/** Colours of the page ("#rrggbb") for the title bar that Windows draws. */
+export interface TitleBarColours { dark: boolean; background: string; foreground: string }
 
 export interface LauncherApi {
   getState(): Promise<LauncherState>;
@@ -90,8 +108,11 @@ export interface LauncherApi {
   setDetails(id: string, email: string, realName: string): Promise<LauncherState>;
   /** "Change photo": a square PNG data URL (cropped by the window); null = back to the initial. */
   setPhoto(id: string, dataUrl: string | null): Promise<LauncherState>;
-  /** Closes the launcher once the account's Claude window is visible; error noWindow keeps it open. */
-  openAccount(id: string): Promise<ActionResult>;
+  /**
+   * Closes the launcher once the account's Claude window is visible; error noWindow keeps it open.
+   * `at` (1.4.0) works only in a shell with settings.
+   */
+  openAccount(id: string, at?: OpenAt): Promise<ActionResult>;
   /** Ends only this account's Claude processes ("Close this account"). */
   closeAccount(id: string): Promise<ActionResult>;
   /** Closes the main Claude, stashes its profile and opens a blank Claude to sign in (WINDOWS.md §4). */
@@ -118,6 +139,8 @@ export interface LauncherApi {
     proceed(): Promise<void>;
     /** Opens the Claude account for the current step (source in step 1, target in step 2). */
     openClaude(): Promise<ActionError | null>;
+    /** Step 1: the .zip exported since the last call, from Downloads. Empty = not there yet. */
+    exported?(): Promise<ArrayBuffer>;
     /** The text in parts of whole files, each under the limit: part 1 goes on the clipboard, enters step 2. */
     useParts(parts: string[]): Promise<void>;
     /** Replaces the parts during step 2 (e.g. split smaller) and puts the new part 1 on the clipboard. */
@@ -127,6 +150,48 @@ export interface LauncherApi {
     /** Done or Cancel: the text is forgotten (and taken off the clipboard if it is still there). */
     finish(): Promise<void>;
     cancel(): Promise<void>;
+  };
+  /** 1.2.0: the settings page. Absent in a shell without settings. */
+  settings?: {
+    /** Saves the given settings and keeps the others. */
+    set(change: Partial<Settings>): Promise<LauncherState>;
+    titleBar(colours: TitleBarColours): Promise<void>;
+    /** "Open when Windows starts": kept by Windows, not in the launcher config. */
+    atLogin(): Promise<boolean>;
+    setAtLogin(on: boolean): Promise<void>;
+    /** Puts the account's e-mail on the clipboard. false = no e-mail, or the clipboard is busy. */
+    copyEmail(accountId: string): Promise<boolean>;
+    /** Opens the folder with the launcher's log file. */
+    openLogFolder(): Promise<void>;
+    /** The bug form on GitHub, in the browser, with the version filled in. Nothing else goes with it. */
+    openBugForm(): Promise<void>;
+    /** Saves the cards and the settings in Downloads and shows the file there. Its name. */
+    exportCards(): Promise<string>;
+    /** The text of that file. `added`: how many cards came in. null = it is another kind of file. */
+    importCards(text: string): Promise<{ state: LauncherState; added: number } | null>;
+  };
+  /** 1.4.0. Absent in a shell without settings. */
+  shortcuts?: {
+    /** An account that a shortcut asked for: to open here, or that did not open (`error`). null = none. */
+    takeRequest(): Promise<OpenRequest | null>;
+    /** Ready when the promise is: a request from before it has to be taken by hand. */
+    onRequest(listener: () => void): Promise<void>;
+    /** Puts a shortcut to this account on the desktop. Rejects when Windows refuses it. */
+    create(accountId: string): Promise<void>;
+  };
+  /** 1.4.0. Absent in a shell without settings. */
+  cards?: {
+    /** null = back to the launcher's own color. */
+    setColor(id: string, color: CardColor | null): Promise<LauncherState>;
+    /** Puts an extra account at this place in the list. Main is always the first one (0). */
+    move(id: string, to: number): Promise<LauncherState>;
+    /** Running accounts with no window on the screen. */
+    hidden(): Promise<string[]>;
+  };
+  /** 2.0.0. Absent in a shell without Antigravity. */
+  antigravity?: {
+    /** A card for another Google account. Opening it for the first time shows Antigravity's own sign-in. */
+    add(label: string, email: string, realName: string): Promise<{ state: LauncherState; id: string }>;
   };
   /** The first cards are on screen: logs the startup time and starts the cookie checks (background). */
   cardsShown(): Promise<void>;

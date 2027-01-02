@@ -11,24 +11,36 @@
 </head>
 <body>
   <header class="titlebar"><span id="app-name"></span></header>
+  <nav id="top" hidden><button id="settings-open" class="gear" type="button" data-tour="settings">
+    <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="2.3"/><path d="M7.6 3.9L7.8 1.9L10.2 1.9L10.4 3.9L11.6 4.4L13.2 3.1L14.9 4.8L13.6 6.4L14.1 7.6L16.1 7.8L16.1 10.2L14.1 10.4L13.6 11.6L14.9 13.2L13.2 14.9L11.6 13.6L10.4 14.1L10.2 16.1L7.8 16.1L7.6 14.1L6.4 13.6L4.8 14.9L3.1 13.2L4.4 11.6L3.9 10.4L1.9 10.2L1.9 7.8L3.9 7.6L4.4 6.4L3.1 4.8L4.8 3.1L6.4 4.4Z"/></svg>
+  </button></nav>
   <main>
-    <h1 class="greeting">
+    <h1 class="greeting" data-tour="greeting">
       <img class="logo" src="icon.svg" alt="">
       <span id="greeting-text"></span>
       <span id="name-wrap" class="name-wrap"></span>
       <span id="greeting-suffix"></span>
     </h1>
-    <section id="cards" class="cards"></section>
-    <button id="add-account" class="add" type="button"></button>
+    <section id="cards" class="cards" data-tour="cards"></section>
+    <button id="add-account" class="add" type="button" data-tour="add"></button>
     <p id="signin-note" class="note" hidden></p>
   </main>
 
-  <footer class="corner">
+  <footer class="corner" data-tour="corner">
     <button id="update-link" class="text-link" type="button" hidden></button>
     <button id="whatsnew-link" class="text-link version" type="button"></button>
     <button id="diagnostics" class="text-link version" type="button" aria-live="polite"></button>
     <button id="version" class="text-link version" type="button"></button>
   </footer>
+
+  <aside id="tour-offer" class="tour-offer" hidden>
+    <span id="tour-offer-text"></span>
+    <div class="dialog-buttons">
+      <button id="tour-start" class="primary" type="button"></button>
+      <button id="tour-refuse" type="button"></button>
+    </div>
+  </aside>
+  <p id="toast" class="toast" role="status"></p>
 
   <div id="menu" class="menu" role="menu" hidden></div>
 
@@ -52,6 +64,7 @@
         <input id="details-email" type="text" maxlength="254" autocomplete="off" spellcheck="false" inputmode="email"></label>
       <label class="field"><span id="details-real-name-label"></span>
         <input id="details-real-name" type="text" maxlength="60" autocomplete="off" spellcheck="false"></label>
+      <p id="details-note" class="tip" role="status"></p>
       <p id="details-error" class="error" role="alert"></p>
       <div class="dialog-buttons">
         <button id="details-cancel" type="button"></button>
@@ -94,6 +107,24 @@
     </div>
   </dialog>
 
+  <dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-text">
+    <div id="tour-lit"></div>
+    <section id="tour-card">
+      <div aria-live="polite">
+        <header>
+          <h2 id="tour-title"></h2>
+          <span id="tour-count"></span>
+        </header>
+        <p id="tour-text"></p>
+      </div>
+      <div class="dialog-buttons">
+        <button id="tour-skip" type="button"></button>
+        <button id="tour-back" type="button"></button>
+        <button id="tour-next" class="primary" type="button"></button>
+      </div>
+    </section>
+  </dialog>
+
   <dialog id="whatsnew" aria-labelledby="whatsnew-title">
     <h2 id="whatsnew-title"></h2>
     <div id="whatsnew-list" class="releases"></div>
@@ -113,6 +144,7 @@
       <input id="dialog-input" aria-labelledby="dialog-title" type="text" maxlength="40" autocomplete="off" spellcheck="false">
       <div class="dialog-buttons">
         <button id="dialog-cancel" type="button"></button>
+        <button id="dialog-other" type="button" hidden></button>
         <button id="dialog-confirm" class="primary" type="submit" value="confirm"></button>
       </div>
     </form>

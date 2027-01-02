@@ -34,9 +34,22 @@ non-blocking Windows notices (`text.rs`, `window.rs`), live `sign_in_available` 
 `accounts.rs`/`diagnostics.rs`, synthetic SQLite cookie seeding in `tools/fake-claude/`, and end-to-end tests in
 `app-tests/signed-in.spec.ts`. Step 6 added the folder work of a sign-in and the recovery of an interrupted one
 (`src-tauri/src/sign_in/`): marker version 2, the Main profile set aside outside `Claude-Data` (#91), the new session
-moved to its card (also to another drive), and recovery before the window opens. **Add account** and **Sign in again**
-stay off until step 7. Until step 10, the Tauri build writes
-only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
+moved to its card (also to another drive), and recovery before the window opens. Step 7 ported
+the sign-in itself (`sign_in/flow.rs`): closing the main Claude, detecting the new account, finishing, cancelling and
+continuing after a restart. Closing the launcher in the middle waits until the main profile is back
+(`settle_before_leaving`). Step 8 ported **Receive memories from…** (`memories.rs`): the text
+stays in memory, and leaves the clipboard on Done, on Cancel and when the launcher closes. Step 9 ported the self-update
+(`self_update.rs`, `updates.rs`) with signed releases, and made the installer remove 1.0.x and open the new version
+(`installer-hooks.nsh`); `.github/workflows/installer.yml` installs 1.0.5 and lets it update itself. No release key exists
+yet, so the Tauri build does not look for updates ([`DEVELOPMENT.md`](./DEVELOPMENT.md) → "Update files and the release key"). Step 10 made the Tauri build use the
+same folders as 1.0.x (`%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\ClaudeLauncher`) under the new name, and the release
+workflow publish it. The first-run tour (`src/renderer/tour.ts`, `src/core/tour.ts`) is the first feature on top of it: to
+test it, open the launcher with a new config, or Settings → Help → Take the tour. The cards also say
+how long ago each account was opened and when its Claude runs without a window: close a Claude window to the tray and wait
+about ten seconds. Settings → Language changes the whole interface to Portuguese (Brazil) at once: the page is loaded again
+with `?lang=pt`, which picks `strings.pt.ts`. "Same as Windows" is the default, except in debug builds, which start in
+English so that the compiled-app tests read the same words on every PC. The version history and the diagnostics stay in
+English. Debug builds keep `claude-launcher-tauri-dev` in both places. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).
@@ -127,6 +140,13 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
 3. Sign in. The new card opens signed in, and the Main card still has its account.
 4. Start again and press **Cancel**: the Main card still has its account, and `main-profile` is empty.
 
+### Tauri: Receive memories (step 8 of #83)
+
+1. `npm run test:app -- memories` uses the real clipboard and gives back the text that was on it.
+2. By hand: **Receive memories from…** on a signed-in card, pick another one, **Proceed**, paste any text, **Next**. Press
+   Win+V: the text is not in the list. Ctrl+V in Notepad still pastes it.
+3. Press **Done**, **Cancel** or close the launcher: Ctrl+V pastes nothing. Something copied in between is kept.
+
 ### Tauri sign-in folders and recovery (step 6 of #83)
 
 1. `cargo test --manifest-path src-tauri/Cargo.toml sign_in`: on temporary folders, the tests stop the launcher after
@@ -135,7 +155,15 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
    once, and the card's previous session exists until the new one is in place.
 2. `app-tests/sign-in-recovery.spec.ts` starts the real app with each kind of marker. It runs only in CI: recovery closes
    the Claude that uses the Main profile, which on a personal PC is the real one.
-3. There is no manual test yet: a sign-in cannot be started before step 7.
+
+### Tauri sign-in (step 7 of #83)
+
+1. `app-tests/sign-in.spec.ts` runs whole sign-ins in the real app with a stand-in Claude: a new account, **Sign in
+   again**, **Cancel**, closing the launcher while it waits and while it saves, a Claude that only shows its window the
+   second time, and **Continue sign-in** after a crash. Only in CI: each one closes the main Claude.
+2. By hand, with a copy of `%LOCALAPPDATA%\Claude-Data\claude_<id>` first: **Add account**. Claude's folder message does not
+   appear and the window to sign in opens by itself. Close the launcher: it stays until the main profile is back, then
+   quits, and the Main card still has its account.
 
 ### Tauri signed-in state, Main profile lookup and self-check (step 5b of #83)
 
@@ -188,7 +216,7 @@ Main account scenarios run only when `CI=true`.
 
 ### Tauri config, photos and real-app tests (step 3a of #83)
 
-Until step 10 of #83, the Tauri build stores its config and photos in `%APPDATA%\claude-launcher-tauri-dev` and never
+A debug build stores its config and photos in `%APPDATA%\claude-launcher-tauri-dev` and never
 touches `%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\Claude-Data`, `%LOCALAPPDATA%\ClaudeLauncher` or
 `%USERPROFILE%\ClaudeProfiles`. The automated app tests isolate `APPDATA`, `LOCALAPPDATA`, `USERPROFILE` and
 `WEBVIEW2_USER_DATA_FOLDER` inside fresh temporary folders for every case.
@@ -200,6 +228,58 @@ touches `%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\Claude-Data`, `%LOCALAPPDAT
 3. Optional manual check with the compiled Tauri binary (`src-tauri\target\debug\multi-account-launcher.exe`, without
    installing any setup): rename Main, edit details, pick a square photo, close and reopen to verify persistence in
    `%APPDATA%\claude-launcher-tauri-dev`.
+
+### Settings, themes and privacy mode (#33, Tauri version only)
+
+Run `src-tauri\target\debug\multi-account-launcher.exe` (it uses `%APPDATA%\claude-launcher-tauri-dev`).
+
+1. Click the gear or press Ctrl+,. Pick each theme: the page and the title bar change together.
+2. Pick **System** and switch Windows between light and dark with the launcher open: it follows.
+3. Turn on **Privacy mode** and go back: no e-mail or real name on the cards, in their tooltips or in the menus.
+   The photos become initials and the greeting loses the name too.
+4. Choose **Keep the launcher open** and open two accounts, one after the other: both open and the launcher stays. Close it
+   and open it again: every choice is still there.
+5. Turn on **Open when Windows starts**: the launcher appears in Settings > Apps > Startup. Turn it off and it is gone.
+   Turned off there, the switch here shows off.
+6. **Open log folder** opens the folder in Explorer. **Reset settings** asks first, with the focus on **Cancel**; accounts
+   and photos stay.
+7. With **Copy the e-mail when signing in** on, **Sign in again** on an account with an e-mail puts it on the clipboard.
+
+### Antigravity accounts (#61, Tauri version only)
+
+Needs Google Antigravity installed; without it the switch does not show.
+
+1. Click the switch in the top right corner, drag it, or focus it and press ← or →: the cards, the colors and the button
+   change. Close the launcher and open it again: it opens on the same side.
+2. Folders that already exist in `%USERPROFILE%\AntigravityProfiles` with `data` and `home` inside show up as cards.
+3. Open two of them: two windows, each with its own Google account. **Running** shows on both.
+4. **+ Add Google account** makes the card and opens Antigravity, which asks for the sign-in. Close it, open the card
+   again: it is still signed in.
+5. **Close this account** ends that Antigravity only (closing its window leaves it next to the clock). **Remove** deletes
+   its folder after asking.
+
+### Quick actions and number keys (#37, Tauri version only)
+
+1. Card menu > **Open at…** > **New chat**, **New Code session**, **New Cowork task** and **Usage**, once with the account
+   closed and once with it already open: that account's Claude comes up on the chosen screen, and no other account moves.
+2. Press **2** on the main screen: the second account opens. Nothing opens while typing a name, in a menu, in a dialog or
+   in Settings.
+
+### Shortcuts (#37, Tauri version only)
+
+1. Card menu > **Create desktop shortcut** on an account with a photo and on one without: the icon is the photo, or the
+   launcher's. Doing it again adds "(2)" instead of replacing the file.
+2. Close the launcher and open the shortcut: only Claude appears. Open it again with the launcher open: it opens there.
+3. Remove the card and open its shortcut: the launcher says the card no longer exists.
+4. In an installed version (not a debug build), right-click the launcher in the taskbar: the accounts are listed, with
+   the current names and order.
+
+### Card color and order (#37, Tauri version only)
+
+1. Card menu > pick a dot: the initial takes that color; a card with a photo gets a ring. The first dot goes back.
+2. Drag a card between two others: they slide out of the way. Drop it outside the cards, or press Esc: it goes back.
+3. With the focus on a card, press Alt + ← or →. **Main** always stays first.
+4. Close the launcher and open it again: color and order are the same.
 
 ### Automated UI screens and accessibility (step 2 of #83)
 

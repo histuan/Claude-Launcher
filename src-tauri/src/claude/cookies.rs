@@ -167,6 +167,11 @@ pub fn stop_new_copies() {
     EXITING.store(true, Ordering::SeqCst);
 }
 
+/// The launcher did not close after all.
+pub fn allow_new_copies() {
+    EXITING.store(false, Ordering::SeqCst);
+}
+
 /// Deletes temporary copies whose `Drop` never ran because the launcher ended in the middle of a read:
 /// `own` = this process's copies (on exit), otherwise the ones other launcher processes left (on start).
 pub fn remove_leftover_copies(root: &Path, own: bool) {
@@ -336,6 +341,50 @@ pub fn profile_account_keys(profile_dir: &Path) -> Option<Vec<String>> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Some(Vec::new()),
         Err(_) => None,
     }
+}
+
+/// Whether Claude wrote in `<profile>\config.json` that its window was last signed out. The cookie and the account keys
+/// stay there after the session ends inside Claude. A missing key says nothing.
+pub fn session_ended(profile_dir: &Path) -> bool {
+    fs::read_to_string(profile_dir.join("config.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|config| config["windowSizeWasSignedIn"] == false)
+}
+
+/// First account-related key name in `config_json` not in `baseline` (values are never read).
+pub fn new_account_key(baseline: &[String], config_json: &str) -> Option<String> {
+    account_key_names(config_json)?
+        .into_iter()
+        .find(|key| !baseline.iter().any(|b| b == key))
+}
+
+/// Reads `<profile>\config.json` and returns the first new account-related key name not in `baseline`.
+pub fn profile_new_account_key(profile_dir: &Path, baseline: &[String]) -> Option<String> {
+    let text = fs::read_to_string(profile_dir.join("config.json")).ok()?;
+    new_account_key(baseline, &text)
+}
+
+/// Stat-only fingerprint (mtime + size) of `<profile>\Network\Cookies` and its `-journal` / `-wal`.
+/// Never opens the files while Claude runs. Missing files show as `"-"`.
+pub fn cookie_db_stats(profile_dir: &Path) -> String {
+    let net = profile_dir.join("Network");
+    ["Cookies", "Cookies-journal", "Cookies-wal"]
+        .iter()
+        .map(|name| {
+            fs::metadata(net.join(name))
+                .and_then(|meta| {
+                    let mtime = meta.modified()?;
+                    let nanos = mtime
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos();
+                    Ok(format!("{nanos}:{}", meta.len()))
+                })
+                .unwrap_or_else(|_| "-".to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 /// Card state from two signals (guard 3): a found cookie = SignedIn; SignedOut only when both agree
@@ -757,6 +806,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_clear_signed_out_window_means_the_session_ended() {
+        let dir = std::env::temp_dir().join(format!("claude-ended-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!session_ended(&dir), "no config.json");
+        for (text, ended) in [
+            (
+                r#"{"windowSizeWasSignedIn":false,"lastKnownAccountUuid":"x"}"#,
+                true,
+            ),
+            (r#"{"windowSizeWasSignedIn":true}"#, false),
+            (r#"{"windowSizeWasSignedIn":null}"#, false),
+            (r#"{"locale":"en"}"#, false),
+            ("[]", false),
+            (r#"{"windowSizeWas"#, false),
+        ] {
+            fs::write(dir.join("config.json"), text).unwrap();
+            assert_eq!(session_ended(&dir), ended, "{text}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn account_keys_card_state_version_and_columns_match_electron() {
         assert_eq!(account_key_names(r#"{"locale":"en"}"#), Some(vec![]));
         assert_eq!(
@@ -856,5 +927,37 @@ mod tests {
                 CardState::SignedOut
             );
         }
+    }
+
+    #[test]
+    fn new_account_key_and_cookie_db_stats_detect_changes_without_opening_cookies() {
+        let baseline = vec!["lastKnownAccountUuid".to_string()];
+        assert_eq!(
+            new_account_key(&baseline, r#"{"locale":"en","lastKnownAccountUuid":null}"#),
+            None
+        );
+        assert_eq!(
+            new_account_key(
+                &baseline,
+                r#"{"locale":"en","lastKnownAccountUuid":"x","oauth:tokenCacheV2":"secret"}"#
+            ),
+            Some("oauth:tokenCacheV2".to_string())
+        );
+        assert_eq!(
+            new_account_key(&[], r#"{"locale":"en","lastKnownAccountUuid":"x"}"#),
+            Some("lastKnownAccountUuid".to_string())
+        );
+        assert_eq!(new_account_key(&[], "not json"), None);
+
+        let profile = TestDir::new("cookie-stats");
+        assert_eq!(cookie_db_stats(profile.path()), "-|-|-");
+        let net = profile.path().join("Network");
+        fs::create_dir_all(&net).unwrap();
+        fs::write(net.join("Cookies"), "startup").unwrap();
+        let before = cookie_db_stats(profile.path());
+        assert_ne!(before, "-|-|-");
+        fs::write(net.join("Cookies-wal"), "more bytes").unwrap();
+        let after = cookie_db_stats(profile.path());
+        assert_ne!(after, before);
     }
 }

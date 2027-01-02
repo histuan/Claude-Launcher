@@ -10,6 +10,7 @@
 //   holding the process handle open, kills mains first then descendants, and waits on the handles.
 // - A program with its own window that was opened from Claude (a browser, an editor) is left running.
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -17,7 +18,7 @@ use std::time::Duration;
 
 use super::profile::canonicalize_comparable;
 use crate::api::Account;
-use crate::claude::{is_desktop_exe, same_path};
+use crate::claude::{is_desktop_exe, is_other_app, same_path};
 
 pub const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -163,6 +164,29 @@ fn is_chromium_child(args: &[String]) -> bool {
     args.iter().any(|a| a.starts_with("--type="))
 }
 
+/// A process that is not an open account: a Chromium child or, in Antigravity, its own exe running a script for an
+/// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account. Any other
+/// path is a project or a file the person opened with it, a folder called `three.js` included.
+/// shortcut: a single .js file opened with Antigravity closed passes for a script, until its next start.
+fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
+    is_chromium_child(args)
+        || (is_other_app(known_exe)
+            && extract_profile_dir(args).is_none()
+            && args
+                .iter()
+                .skip(1)
+                .find(|a| !a.starts_with('-'))
+                .is_some_and(|a| {
+                    let path = Path::new(a);
+                    let script = |e: &OsStr| {
+                        ["js", "cjs", "mjs"]
+                            .iter()
+                            .any(|js| e.eq_ignore_ascii_case(js))
+                    };
+                    path.extension().is_some_and(script) && !path.is_dir()
+                }))
+}
+
 fn extract_profile_dir(args: &[String]) -> Option<String> {
     args.iter()
         .find_map(|a| a.strip_prefix("--user-data-dir="))
@@ -193,7 +217,7 @@ pub fn classify_claude_processes(
             return Err(ProcessQueryError::UnreadableCommandLine { pid: proc.pid });
         };
         let args = split_args(cmd);
-        if is_chromium_child(&args) {
+        if is_helper(&args, known_exe) {
             continue;
         }
         let profile_dir = extract_profile_dir(&args);
@@ -216,7 +240,6 @@ pub fn same_profile(a: Option<&str>, b: Option<&str>) -> bool {
 
 /// Main PIDs matching one profile only (`None` = default/Main, `Some(dir)` = exact normalized path).
 /// Matches `pidsForProfile` in `src/core/processes.ts`.
-#[allow(dead_code)]
 pub fn pids_for_profile(processes: &[ClaudeProcess], profile_dir: Option<&str>) -> Vec<u32> {
     processes
         .iter()
@@ -243,6 +266,19 @@ pub fn running_account_ids(accounts: &[Account], processes: &[ClaudeProcess]) ->
         .filter(|a| dirs.contains(&a.profile_dir.as_deref().map(same_path)))
         .map(|a| a.id.clone())
         .collect()
+}
+
+/// Accounts that run without any window to click on: Claude was closed, but stayed beside the clock.
+pub fn hidden_account_ids(accounts: &[Account], processes: &[ClaudeProcess]) -> Vec<String> {
+    let windowed: Vec<ClaudeProcess> = processes
+        .iter()
+        .filter(|p| p.has_window == Some(true))
+        .cloned()
+        .collect();
+    let shown = running_account_ids(accounts, &windowed);
+    let mut ids = running_account_ids(accounts, processes);
+    ids.retain(|id| !shown.contains(id));
+    ids
 }
 
 /// Real folder of the default profile from a running default Claude: its main process has no
@@ -292,6 +328,27 @@ pub fn select_processes_to_close(
     self_pid: u32,
     my_session_id: u32,
 ) -> Result<ClosePlan, ProcessQueryError> {
+    select_processes_to_close_matching(
+        processes,
+        profile_dir,
+        known_exe,
+        self_pid,
+        my_session_id,
+        None,
+    )
+}
+
+/// Like `select_processes_to_close`, optionally restricting target mains to `only_main_pids`.
+/// Any matching profile main NOT in `only_main_pids` (for example a Main Claude the user reopened
+/// mid-close) is treated as protected along with its entire subtree.
+pub fn select_processes_to_close_matching(
+    processes: &[ProcessNode],
+    profile_dir: Option<&str>,
+    known_exe: Option<&str>,
+    self_pid: u32,
+    my_session_id: u32,
+    only_main_pids: Option<&[u32]>,
+) -> Result<ClosePlan, ProcessQueryError> {
     let mut by_pid: HashMap<u32, &ProcessNode> = HashMap::new();
     let mut children_by_parent: HashMap<u32, Vec<&ProcessNode>> = HashMap::new();
     let mut session_procs: Vec<&ProcessNode> = Vec::new();
@@ -313,6 +370,7 @@ pub fn select_processes_to_close(
 
     let mut target_mains: Vec<&ProcessNode> = Vec::new();
     let mut other_profile_mains: HashSet<u32> = HashSet::new();
+    let mut profile_running = false;
 
     for proc in &session_procs {
         let Some(exe) = proc.exe.as_deref() else {
@@ -329,12 +387,17 @@ pub fn select_processes_to_close(
             return Err(ProcessQueryError::UnreadableCommandLine { pid: proc.pid });
         };
         let args = split_args(cmd);
-        if is_chromium_child(&args) {
+        if is_helper(&args, known_exe) {
             continue;
         }
         let proc_profile = extract_profile_dir(&args);
         if same_profile(proc_profile.as_deref(), profile_dir) {
-            target_mains.push(proc);
+            profile_running = true;
+            if only_main_pids.is_none_or(|allowed| allowed.contains(&proc.pid)) {
+                target_mains.push(proc);
+            } else {
+                other_profile_mains.insert(proc.pid);
+            }
         } else {
             other_profile_mains.insert(proc.pid);
         }
@@ -342,7 +405,7 @@ pub fn select_processes_to_close(
 
     if target_mains.is_empty() {
         return Ok(ClosePlan {
-            profile_running: false,
+            profile_running,
             targets: Vec::new(),
         });
     }
@@ -435,6 +498,41 @@ pub fn select_processes_to_close(
     })
 }
 
+/// What Claude started and may leave running when it closes by itself (extension servers, for example). Not a Claude
+/// Code session with what it started: one that outlives Claude is the person's work, and a sign-in stops instead of
+/// ending it. (A forced close ends the sessions open in Claude with it, as quitting Claude does.)
+#[cfg(any(target_os = "windows", test))]
+fn helpers_in(plan: ClosePlan, known_exe: Option<&str>) -> Vec<SelectedProcess> {
+    let mut code: HashSet<u32> = HashSet::new();
+    let mut helpers = Vec::new();
+    for target in plan.targets.into_iter().filter(|t| !t.is_main) {
+        let is_code = target.image_name.eq_ignore_ascii_case("claude.exe")
+            && !target
+                .exe
+                .as_deref()
+                .is_some_and(|exe| is_desktop_exe(exe, known_exe));
+        // A parent always comes before its children here.
+        if is_code || code.contains(&target.parent_pid) {
+            code.insert(target.pid);
+        } else {
+            helpers.push(target);
+        }
+    }
+    helpers
+}
+
+/// The processes with a window and what they started: a browser shows one window and keeps its tabs in other processes.
+#[cfg(any(target_os = "windows", test))]
+fn with_a_window(helpers: &[SelectedProcess], mut windowed: HashSet<u32>) -> HashSet<u32> {
+    // A parent always comes before its children here.
+    for helper in helpers {
+        if windowed.contains(&helper.parent_pid) {
+            windowed.insert(helper.pid);
+        }
+    }
+    windowed
+}
+
 /// Verifies that an opened process handle still matches the selected target in every detail
 /// (PID, parent PID, creation time, executable path, command line and profile boundary).
 pub fn matches_verified_target(
@@ -471,7 +569,7 @@ pub fn matches_verified_target(
             return false;
         }
         let args = split_args(&live.command_line);
-        if is_chromium_child(&args) {
+        if is_helper(&args, known_exe) {
             return false;
         }
         if !same_profile(extract_profile_dir(&args).as_deref(), profile_dir) {
@@ -479,7 +577,7 @@ pub fn matches_verified_target(
         }
     } else if is_desktop_exe(&live.exe, known_exe) {
         let args = split_args(&live.command_line);
-        if !is_chromium_child(&args)
+        if !is_helper(&args, known_exe)
             && !same_profile(extract_profile_dir(&args).as_deref(), profile_dir)
         {
             return false;
@@ -526,15 +624,17 @@ mod win {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, EnumWindows, GetWindow, GetWindowRect, GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GW_OWNER, SW_RESTORE,
+        IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindowAsync, GW_OWNER,
+        SW_RESTORE, WM_CLOSE,
     };
 
     use super::{
-        classify_claude_processes, is_inside_any, matches_verified_target,
-        select_processes_to_close, ClaudeProcess, DesktopProcessInfo, LiveProcessIdentity,
-        ProcessNode, ProcessQueryError, RawProcess, SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
+        classify_claude_processes, is_inside_any, matches_verified_target, pids_for_profile,
+        select_processes_to_close, select_processes_to_close_matching, ClaudeProcess,
+        DesktopProcessInfo, LiveProcessIdentity, ProcessNode, ProcessQueryError, RawProcess,
+        SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
     };
-    use crate::claude::is_desktop_exe;
+    use crate::claude::{is_desktop_exe, is_other_app};
 
     const MAXIMUM_WAIT_OBJECTS_USIZE: usize = 64;
 
@@ -962,13 +1062,15 @@ mod win {
         let my_session_id = current_session_id()?;
         let entries = query_system_processes()?;
         let known_name = known_exe.and_then(exe_file_name);
+        let other_app = is_other_app(known_exe);
 
         let mut nodes = Vec::new();
         for entry in entries {
             if entry.pid == 0 || entry.session_id != my_session_id {
                 continue;
             }
-            let candidate_name = entry.image_name.eq_ignore_ascii_case("claude.exe")
+            let candidate_name = (!other_app
+                && entry.image_name.eq_ignore_ascii_case("claude.exe"))
                 || known_name.is_some_and(|k| entry.image_name.eq_ignore_ascii_case(k));
 
             if !candidate_name {
@@ -1115,8 +1217,14 @@ mod win {
     fn query(
         known_exe: Option<&str>,
         with_windows: bool,
+        strict: bool,
     ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
-        let (_, nodes) = build_session_snapshot(known_exe, false)?;
+        let (_, nodes) = build_session_snapshot(known_exe, strict)?;
+        if strict {
+            if let Some(bad) = nodes.iter().find(|n| n.unreadable_candidate) {
+                return Err(ProcessQueryError::UnreadableProcess { pid: bad.pid });
+            }
+        }
         let mut raw: Vec<RawProcess> = nodes
             .into_iter()
             .filter(|n| {
@@ -1146,13 +1254,188 @@ mod win {
     pub fn query_claude_processes(
         known_exe: Option<&str>,
     ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
-        query(known_exe, false)
+        query(known_exe, false, false)
     }
 
     pub fn query_claude_windows(
         known_exe: Option<&str>,
     ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
-        query(known_exe, true)
+        query(known_exe, true, false)
+    }
+
+    pub fn query_claude_processes_strict(
+        known_exe: Option<&str>,
+    ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+        query(known_exe, false, true)
+    }
+
+    pub fn query_claude_windows_strict(
+        known_exe: Option<&str>,
+    ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+        query(known_exe, true, true)
+    }
+
+    /// Cheap exit check for a single process during the short graceful-close wait (no full snapshot).
+    pub fn is_pid_alive(pid: u32) -> bool {
+        if pid == 0 {
+            return false;
+        }
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let handle = unsafe { OpenProcess(access, 0, pid) };
+        if handle.is_null() {
+            let err = unsafe { GetLastError() };
+            return err != ERROR_INVALID_PARAMETER;
+        }
+        let owned = OwnedHandle(handle);
+        !is_process_exited(owned.0)
+    }
+
+    /// Best-effort graceful close request: sends `WM_CLOSE` only to visible main windows of verified
+    /// Claude Desktop processes matching `profile_dir` and `pids`.
+    pub fn request_close_profile_pids(
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        pids: &[u32],
+    ) {
+        if pids.is_empty() {
+            return;
+        }
+        let Ok(procs) = query(known_exe, true, false) else {
+            return;
+        };
+        let verified: HashSet<u32> = pids_for_profile(&procs, profile_dir)
+            .into_iter()
+            .filter(|pid| pids.contains(pid))
+            .collect();
+        if verified.is_empty() {
+            return;
+        }
+        for hwnd in collect_main_windows(&verified).into_values() {
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+
+    /// The helpers of these Claude processes, read while they still run: once Claude is gone nothing says they were its.
+    pub fn profile_helpers(
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        pids: &[u32],
+    ) -> Vec<SelectedProcess> {
+        let self_pid = std::process::id();
+        let plan = build_session_snapshot(known_exe, true).and_then(|(session, nodes)| {
+            select_processes_to_close_matching(
+                &nodes,
+                profile_dir,
+                known_exe,
+                self_pid,
+                session,
+                Some(pids),
+            )
+        });
+        let Ok(plan) = plan else {
+            return Vec::new();
+        };
+        super::helpers_in(plan, known_exe)
+            .into_iter()
+            .filter_map(|mut helper| {
+                matches!(inspect_target_identity(&mut helper), InspectOutcome::Ready)
+                    .then_some(helper)
+            })
+            .collect()
+    }
+
+    /// Gives the helpers of a Claude that closed `grace` to end by themselves, then ends the rest: one of them holding
+    /// a file is enough for Windows to refuse to move the profile folder. Returns how many had to be ended.
+    pub fn end_helpers(
+        helpers: &[SelectedProcess],
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        grace: Duration,
+    ) -> usize {
+        let self_pid = std::process::id();
+        let (live, handles): (Vec<&SelectedProcess>, Vec<OwnedHandle>) = helpers
+            .iter()
+            .filter_map(|helper| {
+                match open_and_verify_for_terminate(helper, profile_dir, known_exe, self_pid) {
+                    OpenTerminateOutcome::Verified(handle) => Some((helper, handle)),
+                    _ => None,
+                }
+            })
+            .unzip();
+        if handles.is_empty() || wait_for_handles(&handles, Instant::now() + grace) {
+            return 0;
+        }
+        // A browser that Claude had just started may have its window only now. Asked about all of them: one that ended
+        // meanwhile still links a browser to its tabs.
+        let spared = super::with_a_window(helpers, pids_with_visible_window());
+        let ended: Vec<OwnedHandle> = live
+            .iter()
+            .zip(handles)
+            .filter(|(helper, handle)| {
+                !spared.contains(&helper.pid)
+                    && !is_process_exited(handle.0)
+                    && unsafe { TerminateProcess(handle.0, 1) } != 0
+            })
+            .map(|(_, handle)| handle)
+            .collect();
+        if !ended.is_empty() {
+            let _ = wait_for_handles(&ended, Instant::now() + Duration::from_secs(1));
+        }
+        ended.len()
+    }
+
+    /// Single verified force-end pass for `profile_dir`, restricting targets to `only_main_pids`
+    /// when set (so a newly-reopened Claude is never ended).
+    pub fn force_close_profile_pids(
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        only_main_pids: Option<&[u32]>,
+    ) -> Result<(), ProcessQueryError> {
+        let self_pid = std::process::id();
+        let (my_session_id, nodes) = build_session_snapshot(known_exe, true)?;
+        let plan = select_processes_to_close_matching(
+            &nodes,
+            profile_dir,
+            known_exe,
+            self_pid,
+            my_session_id,
+            only_main_pids,
+        )?;
+        if plan.targets.is_empty() {
+            return Ok(());
+        }
+        let mut verified_mains: Vec<OwnedHandle> = Vec::new();
+        let mut verified_children: Vec<OwnedHandle> = Vec::new();
+        for mut target in plan.targets {
+            match inspect_target_identity(&mut target) {
+                InspectOutcome::Ready => {}
+                InspectOutcome::Exited | InspectOutcome::Changed | InspectOutcome::Unreadable => {
+                    continue
+                }
+            }
+            if let OpenTerminateOutcome::Verified(h) =
+                open_and_verify_for_terminate(&target, profile_dir, known_exe, self_pid)
+            {
+                if target.is_main {
+                    verified_mains.push(h);
+                } else {
+                    verified_children.push(h);
+                }
+            }
+        }
+        for h in verified_mains.iter().chain(verified_children.iter()) {
+            if !is_process_exited(h.0) {
+                unsafe { TerminateProcess(h.0, 1) };
+            }
+        }
+        let mut all_handles = verified_mains;
+        all_handles.extend(verified_children);
+        if !all_handles.is_empty() {
+            let _ = wait_for_handles(&all_handles, Instant::now() + Duration::from_millis(250));
+        }
+        Ok(())
     }
 
     /// Lists all running Claude Desktop processes (mains and `--type=` children) with parent PIDs
@@ -1223,14 +1506,14 @@ mod win {
         Ok(false)
     }
 
-    enum InspectOutcome {
+    pub(super) enum InspectOutcome {
         Ready,
         Exited,
         Changed,
         Unreadable,
     }
 
-    fn inspect_target_identity(target: &mut SelectedProcess) -> InspectOutcome {
+    pub(super) fn inspect_target_identity(target: &mut SelectedProcess) -> InspectOutcome {
         if target.exe.is_some() && target.command_line.is_some() {
             return InspectOutcome::Ready;
         }
@@ -1498,8 +1781,10 @@ mod win {
 pub(super) use win::query_claude_raw_processes;
 #[cfg(target_os = "windows")]
 pub use win::{
-    bring_to_front, close_profile, is_folder_in_use, is_profile_running_strict,
-    query_claude_processes, query_claude_windows,
+    bring_to_front, close_profile, end_helpers, force_close_profile_pids, is_folder_in_use,
+    is_pid_alive, is_profile_running_strict, profile_helpers, query_claude_processes,
+    query_claude_processes_strict, query_claude_windows, query_claude_windows_strict,
+    request_close_profile_pids,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -1520,6 +1805,61 @@ pub fn query_claude_processes(
 pub fn query_claude_windows(
     _known_exe: Option<&str>,
 ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn query_claude_processes_strict(
+    _known_exe: Option<&str>,
+) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn query_claude_windows_strict(
+    _known_exe: Option<&str>,
+) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_pid_alive(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn request_close_profile_pids(
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _pids: &[u32],
+) {
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn profile_helpers(
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _pids: &[u32],
+) -> Vec<SelectedProcess> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn end_helpers(
+    _helpers: &[SelectedProcess],
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _grace: Duration,
+) -> usize {
+    0
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn force_close_profile_pids(
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _only_main_pids: Option<&[u32]>,
+) -> Result<(), ProcessQueryError> {
     Err(ProcessQueryError::UnsupportedPlatform)
 }
 
@@ -1596,6 +1936,95 @@ mod tests {
             unreadable_candidate: false,
             has_window: false,
         }
+    }
+
+    const ANTIGRAVITY: &str = r"C:\Users\alex\AppData\Local\Programs\antigravity\Antigravity.exe";
+    const LAB: &str = r"C:\Users\alex\AntigravityProfiles\lab\data";
+
+    #[test]
+    fn a_project_folder_with_the_name_of_a_script_is_not_a_helper() {
+        let folder = std::env::temp_dir().join(format!("launcher-{}-three.js", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let args = [
+            ANTIGRAVITY.to_string(),
+            folder.to_string_lossy().to_string(),
+        ];
+        assert!(!is_helper(&args, Some(ANTIGRAVITY)));
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(is_helper(&args, Some(ANTIGRAVITY)));
+    }
+
+    /// Claude's Main and Antigravity's first account both run with no flags: each app sees only its own.
+    #[test]
+    fn claude_and_antigravity_never_see_each_other() {
+        let lab_cmd = format!("\"{ANTIGRAVITY}\" --user-data-dir=\"{LAB}\"");
+        let with_folder = format!("\"{ANTIGRAVITY}\" \"my project\"");
+        let with_file = format!("\"{ANTIGRAVITY}\" --reuse-window notes.md");
+        let processes = [
+            raw(1, Some(APP), Some(APP), None),
+            raw(2, Some(ANTIGRAVITY), Some(ANTIGRAVITY), None),
+            raw(3, Some(ANTIGRAVITY), Some(&lab_cmd), None),
+            // An agent's server runs on the app's own exe, with no profile flag.
+            raw(
+                4,
+                Some(ANTIGRAVITY),
+                Some(&format!(
+                    "\"{ANTIGRAVITY}\" --no-warnings C:\\mcp\\server.js"
+                )),
+                None,
+            ),
+            raw(
+                5,
+                Some(ANTIGRAVITY),
+                Some(&format!("\"{ANTIGRAVITY}\" antigravity://open")),
+                None,
+            ),
+            // Opened with a project or a file: an account, not a helper.
+            raw(6, Some(ANTIGRAVITY), Some(&with_folder), None),
+            raw(7, Some(ANTIGRAVITY), Some(&with_file), None),
+        ];
+        let pids = |known: &str| -> Vec<(u32, Option<String>)> {
+            classify_claude_processes(&processes, Some(known))
+                .unwrap()
+                .into_iter()
+                .map(|p| (p.pid, p.profile_dir))
+                .collect()
+        };
+        assert_eq!(pids(APP), [(1, None)]);
+        assert_eq!(
+            pids(ANTIGRAVITY),
+            [
+                (2, None),
+                (3, Some(LAB.to_string())),
+                (5, None),
+                (6, None),
+                (7, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn closing_antigravity_ends_its_helpers_and_leaves_claude_open() {
+        let lab_cmd = format!("\"{ANTIGRAVITY}\" --user-data-dir=\"{LAB}\"");
+        let script = format!("\"{ANTIGRAVITY}\" C:\\mcp\\server.js");
+        let name = "Antigravity.exe";
+        let nodes = [
+            node(10, 1, 1, 100, "Claude.exe", Some(APP), Some(APP)),
+            node(20, 1, 1, 100, name, Some(ANTIGRAVITY), Some(ANTIGRAVITY)),
+            node(30, 1, 1, 100, name, Some(ANTIGRAVITY), Some(&lab_cmd)),
+            node(31, 30, 1, 110, "language_server.exe", None, None),
+            node(32, 31, 1, 120, name, Some(ANTIGRAVITY), Some(&script)),
+        ];
+        let closed = |dir: Option<&str>| -> Vec<u32> {
+            select_processes_to_close(&nodes, dir, Some(ANTIGRAVITY), 999, 1)
+                .unwrap()
+                .targets
+                .iter()
+                .map(|t| t.pid)
+                .collect()
+        };
+        assert_eq!(closed(None), [20]);
+        assert_eq!(closed(Some(LAB)), [30, 31, 32]);
     }
 
     #[test]
@@ -1731,6 +2160,41 @@ mod tests {
     }
 
     #[test]
+    fn an_account_is_hidden_only_while_none_of_its_processes_has_a_window() {
+        let accounts = [
+            test_account("main", None),
+            test_account("work", Some(WORK)),
+            test_account("home", Some(HOME)),
+        ];
+        let process = |pid, dir: Option<&str>, window| ClaudeProcess {
+            pid,
+            profile_dir: dir.map(str::to_string),
+            has_window: Some(window),
+        };
+        let processes = [
+            process(1, None, false),
+            process(2, Some(WORK), false),
+            process(3, Some(WORK), true),
+        ];
+        assert_eq!(hidden_account_ids(&accounts, &processes), vec!["main"]);
+        assert!(hidden_account_ids(&accounts, &[]).is_empty());
+    }
+
+    fn test_account(id: &str, dir: Option<&str>) -> Account {
+        Account {
+            id: id.to_string(),
+            label: None,
+            email: None,
+            real_name: None,
+            photo: None,
+            profile_dir: dir.map(str::to_string),
+            signed_in: None,
+            color: None,
+            last_opened: None,
+        }
+    }
+
+    #[test]
     fn running_account_ids_matches_case_insensitively_and_ignores_trailing_slash() {
         let accounts = vec![
             Account {
@@ -1741,6 +2205,8 @@ mod tests {
                 photo: None,
                 profile_dir: None,
                 signed_in: None,
+                color: None,
+                last_opened: None,
             },
             Account {
                 id: "work".to_string(),
@@ -1750,6 +2216,8 @@ mod tests {
                 photo: None,
                 profile_dir: Some(WORK.to_string()),
                 signed_in: None,
+                color: None,
+                last_opened: None,
             },
             Account {
                 id: "home".to_string(),
@@ -1759,6 +2227,8 @@ mod tests {
                 photo: None,
                 profile_dir: Some(HOME.to_string()),
                 signed_in: None,
+                color: None,
+                last_opened: None,
             },
         ];
 
@@ -2402,5 +2872,131 @@ mod tests {
         let dir = exe.parent().expect("folder").to_string_lossy().into_owned();
         assert!(matches!(is_folder_in_use(&[&dir], None), Ok(true)));
         assert!(matches!(is_folder_in_use(&[WORK], None), Ok(false)));
+    }
+
+    #[test]
+    fn helpers_are_what_claude_started_but_never_a_claude_code_session() {
+        let main = format!("\"{APP}\"");
+        let child = format!("\"{APP}\" --type=renderer");
+        let procs = vec![
+            node(100, 10, 1, 1000, "Claude.exe", Some(APP), Some(&main)),
+            node(101, 100, 1, 1010, "Claude.exe", Some(APP), Some(&child)),
+            node(102, 101, 1, 1020, "node.exe", None, None),
+            node(103, 102, 1, 1030, "python.exe", None, None),
+            node(110, 100, 1, 1040, "claude.exe", Some(CLI), Some(CLI)),
+            node(111, 110, 1, 1050, "node.exe", None, None),
+            node(900, 50, 1, 3000, "multi-account-launcher.exe", None, None),
+        ];
+        let plan =
+            select_processes_to_close_matching(&procs, None, None, 900, 1, Some(&[100])).unwrap();
+        let pids: Vec<u32> = helpers_in(plan, None).iter().map(|h| h.pid).collect();
+        assert_eq!(pids, vec![101, 102, 103]);
+    }
+
+    #[test]
+    fn a_browser_that_got_its_window_keeps_its_tabs() {
+        let process = |pid, parent_pid| SelectedProcess {
+            pid,
+            parent_pid,
+            created_at: 1,
+            image_name: "browser.exe".to_string(),
+            exe: None,
+            command_line: None,
+            is_main: false,
+        };
+        let all = [process(2, 1), process(3, 2), process(4, 3), process(5, 1)];
+        let spared = with_a_window(&all, HashSet::from([2, 99]));
+        assert_eq!(spared, HashSet::from([2, 3, 4, 99]));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_helper_that_stays_is_ended_and_one_that_is_not_the_same_is_left_alone() {
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("a program that stays");
+        let entries = win::query_system_processes().expect("the list");
+        let found = entries
+            .iter()
+            .find(|n| n.pid == child.id())
+            .expect("in the list");
+        let mut helper = SelectedProcess {
+            pid: found.pid,
+            parent_pid: found.parent_pid,
+            created_at: found.created_at,
+            image_name: "PING.EXE".to_string(),
+            exe: None,
+            command_line: None,
+            is_main: false,
+        };
+        assert!(matches!(
+            win::inspect_target_identity(&mut helper),
+            win::InspectOutcome::Ready
+        ));
+        let other = SelectedProcess {
+            created_at: helper.created_at + 1,
+            ..helper.clone()
+        };
+        let grace = std::time::Duration::from_millis(50);
+        assert_eq!(end_helpers(&[other], None, None, grace), 0);
+        assert!(child.try_wait().unwrap().is_none(), "still running");
+        assert_eq!(end_helpers(&[helper.clone()], None, None, grace), 1);
+        child.wait().unwrap();
+        assert_eq!(end_helpers(&[helper], None, None, grace), 0);
+    }
+
+    #[test]
+    fn select_close_matching_never_touches_a_reopened_main_process_or_its_children() {
+        let procs = vec![
+            node(
+                100,
+                10,
+                1,
+                1000,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\"")),
+            ),
+            node(
+                101,
+                100,
+                1,
+                1010,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\" --type=renderer")),
+            ),
+            // Newly reopened Main Claude and its child: not in allowed PIDs.
+            node(
+                199,
+                10,
+                1,
+                2000,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\"")),
+            ),
+            node(
+                200,
+                199,
+                1,
+                2010,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\" --type=renderer")),
+            ),
+            node(900, 50, 1, 3000, "multi-account-launcher.exe", None, None),
+        ];
+
+        let plan =
+            select_processes_to_close_matching(&procs, None, None, 900, 1, Some(&[100])).unwrap();
+        assert!(plan.profile_running);
+        assert_eq!(
+            plan.targets.iter().map(|t| t.pid).collect::<Vec<_>>(),
+            vec![100, 101],
+            "reopened Main (199) and its child (200) must never be selected"
+        );
     }
 }

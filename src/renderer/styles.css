@@ -1,10 +1,12 @@
 /* Theme: every colour, font and size to tweak lives in these variables (SCOPE §3).
    The window chrome repeats --bg and --text in src/main/main.ts. */
-:root {
+:root, [data-theme="warm"] {
   --bg: #262624;
   --surface: #30302e;
   --surface-hover: #383835;
   --border: #3d3d3a;
+  /* The edge of something to type in, 3:1 (WCAG 1.4.11) on --bg and --surface */
+  --field-border: #7b7a73;
   --accent: #d97757;
   --accent-hover: #e08a6d;
   --text: #f5f4ee;
@@ -33,7 +35,41 @@
   --card-gap: 20px;
   --avatar-size: 64px;
   --running: #7fb77e;
+  /* Text on a clay or red fill */
+  --on-accent: #262624;
+  --on-danger: #262624;
+  /* The switch between the apps (2.0.0) */
+  --pill: #1a1a18;
+  --pill-lit: #3d3d3a;
   color-scheme: dark;
+}
+/* Other palettes (1.2.0): the same colours under other names. test/themes.test.ts checks the contrast of each. */
+[data-theme="graphite"] {
+  --bg: #171716; --surface: #20201f; --surface-hover: #2a2a29; --border: #363634; --field-border: #6b6a66;
+  --text: #f4f4f1; --text-email: #b6b5b0; --text-real-name: #9f9e98;
+  --accent: #d97757; /* also for its small picture inside another palette */
+  --button: #31312f; --button-hover: #3d3d3b; --button-active: #292927; --menu-active: #31312f;
+  --on-accent: #171716; --on-danger: #171716;
+  --pill: #0c0c0b; --pill-lit: #31312f;
+}
+[data-theme="light"] {
+  --bg: #faf9f5; --surface: #ffffff; --surface-hover: #f4f2ea; --border: #dcd9cd; --field-border: #8f8c80;
+  --text: #1f1e1d; --text-email: #55544f; --text-real-name: #67665f;
+  --accent: #b5512f; --accent-hover: #a04526; --accent-active: #8b3b20; --accent-text: #a04526; --on-accent: #ffffff;
+  --danger: #b3362d; --danger-hover: #9c2c24; --danger-active: #86251e; --danger-text: #a82f27; --on-danger: #ffffff;
+  --button: #eceade; --button-hover: #e1decf; --button-active: #d6d2c1; --menu-active: #eceade;
+  --running: #3f8a4c;
+  --grey-mark: brightness(.62); --pill: #e9e6db; --pill-lit: #ffffff;
+  color-scheme: light;
+}
+/* Antigravity's side (2.0.0): one dark look, whatever the theme of the other side */
+[data-theme="google"] {
+  --bg: #121316; --surface: #1c1e22; --surface-hover: #272a30; --border: #363a42; --field-border: #686d78;
+  --text: #e9eaee; --text-email: #b9bcc5; --text-real-name: #9a9eaa;
+  --accent: #a9c4fb; --accent-hover: #c0d4fd; --accent-active: #8fb0f2; --accent-text: #a9c4fb; --on-accent: #0c2352;
+  --button: #2a2d34; --button-hover: #363a43; --button-active: #22252b; --menu-active: #2a2d34;
+  --pill: #08090b; --pill-lit: #2b2f38;
+  --font-serif: var(--font-sans);
 }
 
 * { box-sizing: border-box; }
@@ -70,6 +106,7 @@ main {
 #greeting-suffix:empty { display: none; }
 .name-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .name { cursor: text; border-radius: 6px; min-width: 0; }
+.name.private { cursor: inherit; }
 .pencil {
   position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%);
   display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
@@ -79,7 +116,8 @@ main {
 .name-wrap:has(+ #greeting-suffix:not(:empty)) .pencil { left: calc(100% + .65em); }
 .pencil::before { content: ''; position: absolute; right: 100%; top: 0; bottom: 0; width: .75em; }
 .pencil svg { width: 16px; height: 16px; }
-.name-wrap:hover .pencil, .pencil:focus-visible { opacity: 1; pointer-events: auto; }
+/* With no name there is nothing to point at, so the pencil is always there. */
+.name-wrap:hover .pencil, .pencil:focus-visible, .name-wrap:not(:has(.name)) .pencil { opacity: 1; pointer-events: auto; }
 .pencil:hover { color: var(--accent); }
 .name-input {
   field-sizing: content; min-width: 3ch; max-width: 100%; margin: -1px 0; padding: 0 6px;
@@ -93,11 +131,13 @@ main {
   max-width: 100%; display: flex; gap: var(--card-gap);
   justify-content: safe center; overflow-x: auto; overflow-y: hidden;
   padding: 6px 6px 14px;
+  scrollbar-width: thin; scrollbar-color: var(--button-hover) transparent;
 }
 .card { position: relative; flex: none; width: var(--card-width); height: var(--card-height); }
+/* From the top: the pictures of a row line up, whatever each card has under the name. 40px = a two-line status above. */
 .card-open {
-  width: 100%; height: 100%; padding: 28px 10px 30px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  width: 100%; height: 100%; padding: 40px 10px 30px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
   border: 1px solid var(--border); border-radius: var(--card-radius);
   background: var(--surface); cursor: pointer; text-align: center;
   transition: border-color .12s, background-color .12s;
@@ -106,9 +146,18 @@ main {
 .avatar {
   flex: none; width: var(--avatar-size); height: var(--avatar-size); margin-bottom: 10px;
   display: grid; place-items: center; border-radius: 50%;
-  background: var(--accent); color: var(--bg);
+  background: var(--accent); color: var(--on-accent);
   font-family: var(--font-serif); font-size: 28px; font-weight: 500;
 }
+/* Card colors (1.4.0): the same in every palette, always with dark text. */
+[data-color="blue"] { --card-color: #7fb0d8; }
+[data-color="green"] { --card-color: #9cc48a; }
+[data-color="yellow"] { --card-color: #d9b44f; }
+[data-color="purple"] { --card-color: #c79ad1; }
+[data-color="teal"] { --card-color: #6fbdb2; }
+.card[data-color] .avatar { background: var(--card-color); color: #1f1e1d; }
+.card[data-color] img.avatar { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--card-color); }
+.card.dragged { opacity: .35; }
 .clip { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .label { font-family: var(--font-serif); font-size: 19px; }
 .email:empty, .real-name:empty { display: none; }
@@ -132,6 +181,10 @@ main {
 }
 .running[hidden] { display: none; }
 .running.checking::before, .running.signed-out::before { background: var(--text-real-name); }
+/* Open, but nothing to see: the same green, empty */
+.running.no-window::before { background: none; border: 1.5px solid var(--running); }
+.running.opened { color: var(--text-real-name); }
+.running.opened::before { content: none; }
 /* Fixed badge (Main), at the bottom of the card so it never meets "Running" or the ⋯ button. */
 .badge {
   position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); padding: 1px 8px;
@@ -143,10 +196,10 @@ main {
 .note { margin: -24px 0 0; font-size: 12px; color: var(--text-real-name); text-align: center; }
 /* Bottom-right: "Update to X" (after Later) and the version, a link to its release page (title = log path) */
 .corner {
-  position: fixed; right: 12px; bottom: 8px; display: flex; align-items: baseline; gap: 12px;
+  position: fixed; right: 12px; bottom: 2px; display: flex; align-items: baseline; gap: 12px;
   font-size: 11px; user-select: none;
 }
-.corner .text-link { font-size: 11px; }
+.corner .text-link { padding-block: 6px; font-size: 11px; } /* 24px to click on */
 .text-link.version { color: var(--text-real-name); }
 
 /* Sign-in start steps: done ✓, current, next (dimmed) */
@@ -170,6 +223,17 @@ main {
 }
 .menu button { display: block; width: 100%; padding: 8px 10px; border-radius: 6px; text-align: left; font-size: 14px; }
 
+/* A short notice (1.4.0), in the one corner with nothing under it. Always in the page, so a screen reader speaks it. */
+.toast {
+  position: fixed; bottom: 12px; left: 16px; z-index: 9; max-width: calc(100vw - 270px); margin: 0;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 8px 14px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 13px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .35); pointer-events: none;
+  transition: opacity .18s, transform .18s;
+}
+.toast:empty { opacity: 0; transform: translateY(8px); transition: none; }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
 /* Rename / remove dialog */
 dialog {
   width: 340px; padding: 20px; border: 1px solid var(--border); border-radius: 14px;
@@ -181,7 +245,7 @@ dialog p { margin: 0 0 12px; color: var(--text-email); font-size: 14px; }
 dialog p:empty { display: none; }
 dialog input {
   width: 100%; margin-bottom: 16px; padding: 8px 10px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit;
+  border: 1px solid var(--field-border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit;
 }
 dialog input:focus { border-color: var(--accent); outline: none; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
@@ -200,16 +264,26 @@ img.avatar { object-fit: cover; background: var(--surface); }
 #details .dialog-buttons { margin-top: 16px; }
 
 /* Receive memories from… */
+.menu .colors { display: flex; gap: 2px; padding: 4px 6px; }
+.menu .colors button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; }
+.menu .colors button::before {
+  content: ''; width: 16px; height: 16px; border-radius: 50%; background: var(--card-color, var(--accent)); forced-color-adjust: none;
+}
+.menu .colors [aria-checked="true"]::before { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
 .menu .menu-title { margin: 0; padding: 6px 10px 4px; font-size: 12px; color: var(--text-real-name); }
+.menu .menu-last { position: relative; margin-top: 9px; }
+.menu .menu-last::before { content: ''; position: absolute; inset: -5px 6px auto; border-top: 1px solid var(--border); }
 .menu .menu-email { display: block; font-size: 12px; color: var(--text-email); }
 .dialog-buttons button[hidden] { display: none; }
+#dialog:has(#dialog-other:not([hidden])) { width: min(480px, calc(100vw - 32px)); }
+#dialog .dialog-buttons button { white-space: nowrap; }
 #memories { width: min(520px, calc(100vw - 32px)); }
 #memories .dialog-buttons button { white-space: nowrap; }
 #memories .how { margin: 0 0 12px; padding-left: 1.4em; font-size: 14px; }
 #memories .how li { padding: 2px 0; }
 #memories textarea {
   width: 100%; margin-bottom: 8px; padding: 8px 10px; resize: vertical;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
+  border: 1px solid var(--field-border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
 }
 #memories textarea:focus, #memories textarea.drop { border-color: var(--accent); outline: none; }
 #memories textarea[hidden] { display: none; }
@@ -227,6 +301,11 @@ dialog p.tip { font-size: 12px; color: var(--text-real-name); }
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 13px;
 }
 #memories .files[hidden] { display: none; }
+/* The smallest window: the list says what goes, so the preview gives its place to the buttons. */
+@media (max-height: 560px) {
+  #memories .files { max-height: 110px; }
+  #memories .files:not([hidden]) ~ textarea[readonly] { display: none; }
+}
 #memories .group + .group { margin-top: 6px; }
 #memories .files label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
 #memories .files .folder { font-weight: 600; color: var(--text); }
@@ -252,12 +331,12 @@ dialog p.tip { font-size: 12px; color: var(--text-real-name); }
 .dialog-buttons button:hover:enabled { background: var(--button-hover); }
 .dialog-buttons button:active:enabled { background: var(--button-active); }
 
-.add, .dialog-buttons button.primary { background: var(--accent); color: var(--bg); font-weight: 600; }
+.add, .dialog-buttons button.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .add:hover:not([aria-disabled="true"]), .dialog-buttons button.primary:hover:enabled { background: var(--accent-hover); }
 .add:active:not([aria-disabled="true"]), .dialog-buttons button.primary:active:enabled { background: var(--accent-active); }
 .add[aria-disabled="true"] { opacity: .45; cursor: default; }
 
-.dialog-buttons button.danger { background: var(--danger); color: var(--bg); font-weight: 600; }
+.dialog-buttons button.danger { background: var(--danger); color: var(--on-danger); font-weight: 600; }
 .dialog-buttons button.danger:hover:enabled { background: var(--danger-hover); }
 .dialog-buttons button.danger:active:enabled { background: var(--danger-active); }
 .dialog-buttons button:disabled { opacity: .5; cursor: progress; }
@@ -314,3 +393,170 @@ dialog .text-link { color: var(--accent-text); }
 .releases details ul { color: var(--text-email); }
 #whatsnew p.empty { margin: 14px 0; }
 @media (prefers-reduced-motion: reduce) { .releases summary { transition: none; } }
+
+/* ---------- Claude or Antigravity (2.0.0) ---------- */
+/* One dark pill. The copy in full color lies over it, and only the half that is on shows (AppSwitch.clip). */
+.app-switch {
+  position: fixed; top: calc(var(--titlebar-height) + 5px); right: 54px; z-index: 2;
+  display: flex; height: 34px; border-radius: 999px; background: var(--pill);
+  cursor: pointer; touch-action: none; user-select: none;
+}
+.app-switch button, .app-switch span {
+  display: flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 15px 0 13px;
+  border: 0; border-radius: 999px; background: none; font-size: 13px; font-weight: 500; line-height: 1; cursor: inherit;
+}
+.app-switch svg { width: 16px; height: 16px; flex: none; }
+.app-switch button { color: var(--text-real-name); transition: color .15s; }
+.app-switch button svg { filter: grayscale(1) var(--grey-mark, brightness(1)) brightness(1.15); opacity: .6; transition: opacity .15s; }
+.app-switch button:hover { color: var(--text); }
+.app-switch button:hover svg { opacity: .95; }
+.app-switch .lit { position: absolute; inset: 0; display: flex; color: var(--text); pointer-events: none; }
+.app-switch .lit i { position: absolute; inset: 0; background: var(--pill-lit); }
+.app-switch .lit span { position: relative; }
+.app-switch.ready .lit {
+  transition: clip-path .46s linear(0, .012 1.4%, .05 3.1%, .202 7.1%, .586 16.3%, .745 21.2%, .862 26.4%, .943 32.2%, .992 39%, 1.012 47.5%, 1.01 61%, 1.001 82%, 1);
+}
+.app-switch.dragging { cursor: grabbing; }
+.app-switch.ready.dragging .lit { transition: none; }
+.app-switch:has(button:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.app-switch button:focus-visible { outline: none; }
+.fading body, .fading .card-open, .fading .avatar, .fading .add, .fading .app-switch, .fading .lit i {
+  transition: background-color .35s ease-out, border-color .35s ease-out;
+}
+/* A short window has no room for the greeting beside the switch: it goes under it */
+@media (max-height: 560px) { body:has(.app-switch:not([hidden])) main { padding-top: 84px; gap: 16px; } }
+@media (prefers-reduced-motion: reduce) { .app-switch.ready .lit, .fading * { transition: none !important; } }
+@media (forced-colors: active) {
+  .app-switch { border: 1px solid ButtonText; }
+  .app-switch .lit { color: HighlightText; }
+  .app-switch .lit i { background: Highlight; forced-color-adjust: none; }
+}
+
+/* ---------- Settings (1.2.0) ---------- */
+.gear, .settings .back {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--text-email); cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+.gear { position: fixed; top: calc(var(--titlebar-height) + 6px); right: 12px; z-index: 2; }
+.gear:hover, .settings .back:hover { background: var(--surface-hover); color: var(--text); }
+.gear:active, .settings .back:active { background: var(--button-active); }
+.gear svg, .settings .back svg {
+  width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.settings {
+  flex: 1; min-height: 0; margin-top: var(--titlebar-height); overflow-y: auto; background: var(--bg);
+  scrollbar-color: var(--button-hover) transparent;
+}
+.settings .column { max-width: 600px; margin: 0 auto; padding: 16px 24px 56px; }
+.settings .heading { display: flex; align-items: center; gap: 10px; margin: 0 0 24px -42px; }
+.settings h1 { margin: 0; font-family: var(--font-serif); font-weight: 400; font-size: 28px; letter-spacing: -.01em; }
+.settings h2 { margin: 30px 0 4px; font-size: 13px; font-weight: 600; }
+.settings .error { margin: 0 0 12px; font-size: 14px; color: var(--danger-text); }
+.settings .error:empty { display: none; }
+.setting {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  min-height: 54px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px;
+}
+.settings h2 + .setting { border-top: 0; }
+.settings .hint { margin: -6px 0 16px; }
+.setting p { margin: 2px 0 0; }
+.setting p, .settings .hint { font-size: 12px; color: var(--text-real-name); }
+.setting select {
+  flex: none; padding: 7px 32px 7px 12px; border: 1px solid var(--border); border-radius: 8px; appearance: none;
+  background: var(--surface) no-repeat; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%; background-size: 5px 5px;
+}
+.setting select:hover, .setting button:hover { background-color: var(--surface-hover); }
+.setting button {
+  flex: none; padding: 7px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  font-size: 13px; cursor: pointer; transition: background-color var(--transition);
+}
+.setting button:active { background: var(--button-active); }
+.switch {
+  position: relative; flex: none; width: 38px; height: 22px; margin: 0; appearance: none; cursor: pointer;
+  border: 1px solid var(--text-real-name); border-radius: 999px; transition: background-color .15s, border-color .15s;
+}
+.switch::before {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--text-email); transition: transform .18s cubic-bezier(.2, .8, .2, 1), background-color .15s;
+}
+.switch:checked { border-color: var(--accent); background: var(--accent); }
+.switch:checked::before { background: var(--on-accent); transform: translateX(16px); }
+.themes { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 0 16px; }
+.theme { width: 118px; font-size: 12px; color: var(--text-email); cursor: pointer; }
+.theme:has(:checked) { color: var(--text); }
+.theme input { position: absolute; opacity: 0; pointer-events: none; }
+.pictures {
+  position: relative; display: block; height: 70px; margin-bottom: 7px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 9px; transition: border-color var(--transition);
+}
+.theme:hover .pictures { border-color: var(--text-real-name); }
+.theme :checked + .pictures { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme :focus-visible + .pictures { outline: 2px solid var(--text); outline-offset: 2px; }
+/* A small drawing of the main screen, in the palette it stands for */
+.picture { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--bg); }
+.picture + .picture { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.picture::before, .picture::after { content: ''; position: absolute; border-radius: 2px; }
+.picture::before { top: 12px; left: 28%; right: 28%; height: 4px; background: var(--text); }
+.picture::after { bottom: 9px; left: 50%; width: 22px; height: 5px; margin-left: -11px; background: var(--accent); }
+.picture i { width: 17px; height: 22px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+/* Privacy mode: a bar where the e-mail was, so the card keeps its shape and nothing can be read or copied */
+.private .email:empty { display: block; width: 84px; height: 7px; margin-top: 7px; border-radius: 4px; background: var(--border); }
+@media (max-width: 760px) {
+  .settings .heading { margin-left: 0; }
+  /* A long greeting with its pencil ends before the gear */
+  body:has(nav:not([hidden])) .greeting { padding: 0 60px; }
+}
+@media (prefers-reduced-motion: reduce) { .gear, .settings .back, .setting button, .switch, .switch::before, .pictures { transition: none; } }
+@media (forced-colors: active) {
+  .pictures, .avatar, .running::before { forced-color-adjust: none; }
+  .menu .colors button:focus-visible { outline: 2px solid Highlight; }
+  .theme :checked + .pictures { outline-color: Highlight; }
+  .theme :focus-visible + .pictures { outline-color: CanvasText; }
+  .switch::before { background: CanvasText; }
+  .switch:checked { background: Highlight; }
+  .switch:checked::before { background: HighlightText; }
+}
+
+/* ---------- First-run tour (1.5.0) ---------- */
+.tour-offer:not([hidden]) ~ .toast { bottom: 48px; }
+.tour-offer {
+  position: fixed; bottom: 6px; left: 12px; z-index: 8; height: 32px; display: flex; align-items: center; gap: 4px;
+  padding: 0 3px 0 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 13px;
+}
+.tour-offer span { margin-right: 8px; }
+.tour-offer .dialog-buttons { gap: 4px; }
+.tour-offer .dialog-buttons button { padding: 3px 12px; border-radius: 999px; }
+body:has(> .settings:not([hidden])) > .tour-offer { display: none; }
+/* No room for it under the note. Between Add account and the links only the buttons fit, and they say enough */
+@media (max-height: 560px) { main:has(#signin-note:not([hidden])) ~ .tour-offer { display: none; } }
+@media (max-width: 870px) { .tour-offer { padding-left: 3px; } .tour-offer span { display: none; } }
+/* Refusing is one click away, but it does not compete */
+:is(#tour-refuse, #tour-skip):not(:hover, :active) { background: none; color: var(--text-email); }
+
+#tour { --glide: cubic-bezier(.16, 1, .3, 1); inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: none; overflow: hidden; }
+#tour::backdrop { background: none; }
+/* The dark around it is its own shadow: it moves with it, in one piece. */
+#tour-lit {
+  position: fixed; border-radius: 16px; outline: 2px solid var(--accent); box-shadow: 0 0 0 200vmax rgb(0 0 0 / .62);
+  transition: left .35s var(--glide), top .35s var(--glide), width .35s var(--glide), height .35s var(--glide);
+}
+[data-theme="light"] #tour-lit { box-shadow: 0 0 0 200vmax rgb(40 34 22 / .5); }
+#tour-card {
+  position: fixed; width: 320px; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
+  transition: left .35s var(--glide), top .35s var(--glide);
+}
+#tour-card header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+#tour-card p { line-height: 1.45; }
+#tour-count { flex: none; color: var(--text-real-name); font-size: 12px; font-variant-numeric: tabular-nums; }
+#tour-card .dialog-buttons { margin-top: 16px; }
+#tour-skip { margin-right: auto; }
+/* Narrow enough to stand beside one card in the middle of the smallest window */
+@media (max-width: 940px) {
+  #tour-card { width: 240px; padding: 16px; }
+  #tour-card .dialog-buttons button { padding: 8px 11px; }
+  #tour-skip { margin-left: -11px; }
+}
+@media (prefers-reduced-motion: reduce) { #tour-lit, #tour-card { transition: none; } }

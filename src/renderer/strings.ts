@@ -1,16 +1,19 @@
-// Every user-facing text lives here, so other languages can be added later.
-import type { ActionError, StartStep } from '../core/api.js';
-import type { CardBadge, CardStatus } from '../core/card.js';
+// Every user-facing text lives here, in English; strings.pt.ts has the same keys in Portuguese.
+import type { ActionError, OpenAt, StartStep } from '../core/api.js';
+import type { AgoUnit, CardBadge, CardColor, CardStatus } from '../core/card.js';
 import type { DetailsError } from '../core/details.js';
 import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
 import type { DiagnosticsText } from '../core/diagnostics.js';
 import type { GreetingSlot } from '../core/greeting.js';
+import type { Language, Settings, Theme } from '../core/settings.js';
+import { portuguese } from './strings.pt.js';
 
 const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
+const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 
-export const strings = {
-  appName: 'Multi-Account Launcher for Claude',
+const english = {
+  appName: 'Multi-Account Launcher for AI',
   /** First template in each slot is the classic line (weighted higher and used when varied greetings are off). */
   greetings: {
     lateNight: [
@@ -100,6 +103,10 @@ export const strings = {
   /** Tooltip of the version label. */
   logs: (file: string) => `Logs: ${file}`,
   openAccount: (name: string) => `Open ${name}`,
+  /** Tooltip of the first nine cards. */
+  openKey: (key: number) => `Press ${key} to open`,
+  /** Tooltip of the cards that can change places. */
+  moveCard: 'Drag, or Alt + arrows, to move',
   accountOptions: (name: string) => `Options for ${name}`,
   menu: {
     rename: 'Rename',
@@ -110,15 +117,117 @@ export const strings = {
     remove: 'Remove',
     /** Every extra account (1.0.1): a click on the card always opens it. */
     signIn: 'Sign in again',
+    /** 1.4.0: opens the account on one of these screens of Claude. */
+    openAt: 'Open at…',
+    createShortcut: 'Create desktop shortcut',
+    /** 1.4.0: the dots that give a card its color. */
+    color: 'Card color',
+    colors: { clay: 'Clay', blue: 'Blue', green: 'Green', yellow: 'Yellow', purple: 'Purple', teal: 'Teal' } satisfies Record<CardColor | 'clay', string>,
+    openAtTitle: 'Open at',
+    openAtPlaces: { chat: 'New chat', code: 'New Code session', cowork: 'New Cowork task', usage: 'Usage' } satisfies Record<OpenAt, string>,
     close: 'Close this account',
     /** Tooltip of the greyed "Close this account". */
     closeOff: 'This account is not running',
     receiveMemories: 'Receive memories from…',
     /** Title above the list of source accounts. */
     memoriesFrom: 'Receive memories from',
+    /** Last line of that list: the same list, for the instructions. */
+    instructionsInstead: 'Instructions instead…',
+    instructionsFrom: 'Receive instructions from',
     /** Tooltips of the greyed "Receive memories from…". */
     memoriesSignedOut: 'Sign in to this account first',
     memoriesNoSource: 'No other signed-in account to copy from',
+  },
+  /** Settings page (1.2.0). */
+  settings: {
+    title: 'Settings',
+    open: 'Settings (Ctrl+,)',
+    back: 'Back (Esc)',
+    notSaved: 'The setting could not be saved. Nothing was changed.',
+    logsFailed: 'The folder could not be opened.',
+    appearance: 'Appearance',
+    theme: 'Theme',
+    themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,
+    /** Under the themes, while the Antigravity side is on. */
+    themeElsewhere: 'For the Claude side. Antigravity has a look of its own.',
+    language: 'Language',
+    languages: { system: 'Same as Windows', en: 'English', pt: 'Português (Brasil)' } satisfies Record<Language, string>,
+    privacy: 'Privacy mode',
+    privacyHint: 'Hides e-mails, photos, real names and your name in the greeting',
+    greeting: 'Greeting',
+    greetings: { varied: 'Changes through the day', classic: 'Always the classic one' } satisfies Record<Settings['greeting'], string>,
+    opening: 'Opening an account',
+    afterOpen: 'After it opens',
+    afterOpens: { close: 'Close the launcher', stay: 'Keep the launcher open' } satisfies Record<Settings['afterOpen'], string>,
+    copyEmail: 'Copy the e-mail when signing in',
+    copyEmailHint: 'From a card, ready to paste on the sign-in screen',
+    launcher: 'The launcher',
+    atLogin: 'Open when Windows starts',
+    logs: 'Log',
+    logsHint: 'What the launcher did and how long it took',
+    openLogs: 'Open folder',
+    reset: 'Reset settings',
+    resetHint: 'Accounts, names and photos stay as they are',
+    resetButton: 'Reset…',
+    resetTitle: 'Reset settings?',
+    resetBody: 'Every setting goes back to how it was at first. Your accounts, names and photos stay as they are.',
+    resetConfirm: 'Reset',
+    otherPc: 'On another PC',
+    exportCards: 'Export accounts',
+    exportHint: 'Names, e-mails, photos and settings in a file. No sign-ins',
+    exportButton: 'Export',
+    exported: (file: string) => `In Downloads: ${file}`,
+    exportFailed: 'The file could not be saved in Downloads.',
+    importCards: 'Import accounts',
+    importHint: 'Adds the ones missing here and uses the settings of the file',
+    importButton: 'Choose file…',
+    imported: (cards: number) => (cards === 0 ? 'Settings imported. Every account was already here'
+      : cards === 1 ? 'Settings and 1 account imported' : `Settings and ${cards} accounts imported`),
+    importFailed: 'The accounts could not be imported. Nothing was changed.',
+    notExported: 'This file did not come from Export accounts.',
+    help: 'Help',
+    tour: 'Take the tour',
+    tourHint: 'One minute, every part of the launcher',
+    tourButton: 'Start',
+    report: 'Report a problem',
+    reportHint: 'Opens a form on GitHub and copies the diagnostics to paste in it',
+    reportButton: 'Open form',
+    reportFailed: 'The browser could not be opened.',
+    reportNotCopied: 'The diagnostics could not be copied: do not paste in the form. Try “Copy diagnostics” on the main screen.',
+  },
+  /** First-run tour (1.5.0). */
+  tour: {
+    offerNew: 'First time here?',
+    offerUpdated: 'There is a tour now.',
+    offerLabel: 'Tour',
+    start: 'Show me around',
+    refuse: 'Not now',
+    /** After Not now or Skip. */
+    later: 'The tour is in Settings → Help',
+    skip: 'Skip',
+    back: 'Back',
+    next: 'Next',
+    done: 'Done',
+    count: (step: number, of: number) => `${step} of ${of}`,
+    steps: {
+      greeting: { title: 'Your greeting', text: 'It changes through the day. Point at your name to change it.' },
+      cards: {
+        title: 'Your accounts',
+        text: 'Click a card to open that account in its own Claude window. The keys 1 to 9 do the same. “Running” means it is already open.',
+      },
+      switch: {
+        title: 'Claude or Antigravity',
+        text: 'Each side has its own accounts. Changing sides closes nothing.',
+      },
+      menu: { title: 'Card menu', text: 'Name, photo, color, a desktop shortcut and everything else about that account.' },
+      add: {
+        title: 'Another account',
+        text: 'A blank Claude window opens for you to sign in. Your main Claude closes for a moment and comes back.',
+      },
+      addAntigravity: { title: 'Another account', text: 'The new card opens an Antigravity window of its own, where you sign in.' },
+      settings: { title: 'Settings', text: 'Themes, language, privacy mode, what happens after an account opens, and this tour again.' },
+      corner: { title: 'What’s new', text: 'What changed in each version. “Copy diagnostics” gathers what a problem report needs.' },
+    },
   },
   comingSoon: 'Available in a later version',
   rename: {
@@ -142,6 +251,12 @@ export const strings = {
   },
   signIn: {
     title: (name: string) => `Sign in to “${name}”`,
+    /** A click on the card of an account that is signed out (#59). */
+    ended: {
+      title: (name: string) => `“${name}” is signed out`,
+      body: 'Claude would open on its sign-in screen, and signing in there does not work for this account.',
+      open: 'Open anyway',
+    },
     body: "Your main Claude closes while you sign in (it reopens afterwards if its window was open). "
       + "Don't close the launcher until it finishes.",
     start: 'Continue',
@@ -149,6 +264,7 @@ export const strings = {
       title: 'Use the new Claude window to sign in',
       body: 'A blank Claude window opened. Sign in there with the account for this card (email or Google). '
         + 'The launcher notices it by itself.',
+      emailCopied: ' This account\'s e-mail is already copied: just paste it there.',
     },
     /** Shown at once after the click, until the sign-in window is up. */
     starting: {
@@ -202,7 +318,15 @@ export const strings = {
         + (record ? `\n\nThen delete this file:\n${record}` : ''),
     },
   },
+  /** Short notices at the bottom of the window. */
+  shortcutCreated: (name: string) => `On your desktop: “${name}”`,
+  cardMoved: (name: string, place: number, cards: number) => `${place} of ${cards}: “${name}”`,
+  shortcutFailed: 'The shortcut could not be created',
   errors: {
+    gone: {
+      title: 'This card no longer exists',
+      body: 'The shortcut points to a card that was removed. You can delete the shortcut.',
+    },
     notInstalled: {
       title: 'Claude is not installed',
       body: 'Install the Claude desktop app, then try again.',
@@ -271,15 +395,32 @@ export const strings = {
   ok: 'OK',
   cancel: 'Cancel',
   addAccount: 'Add account',
+  /** The switch in the top right corner (2.0.0). */
+  apps: { label: 'App', claude: 'Claude', antigravity: 'Antigravity' },
+  antigravity: {
+    addAccount: 'Add Google account',
+    addTitle: 'Add Google account',
+    addBody: 'Antigravity opens signed out, in its own window. Sign in there, and check the e-mail: the browser may '
+      + 'offer another Google account first.',
+    addConfirm: 'Add and open',
+    addFailed: { title: 'Could not add the account', body: 'Nothing was changed. Try again.' },
+    editBody: 'Type the ones of this Google account. The launcher does not read them from Antigravity.',
+  },
   signInOff: 'Adding accounts is turned off: the main Claude profile was not found.',
   /** Tooltip of what --simulate-claude-change turns off (1.0.1). */
   simulatedOff: 'Turned off: the launcher was started with --simulate-claude-change (a test mode that saves nothing).',
   status: {
     running: 'Running',
     runningSignedOut: 'Running · Not signed in',
+    hidden: 'Running (hidden)',
     checking: 'Checking…',
     signedOut: 'Not signed in',
   } satisfies Record<CardStatus, string>,
+  /** First line of the tooltip of a card whose Claude runs without a window. */
+  showHidden: 'Claude is open without a window. Click to show it.',
+  /** In the place of "Running" while the account is closed. */
+  openedAgo: (past: [number, AgoUnit] | null) => (past ? ago.format(-past[0], past[1]) : 'just now'),
+  lastOpened: (when: Date) => `Last opened: ${when.toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}`,
   /** Add account and Edit details (WINDOWS.md §5: typed by the person, not read from Claude). */
   details: {
     editTitle: (name: string) => `Details of “${name}”`,
@@ -289,6 +430,8 @@ export const strings = {
     realName: 'Account name (optional)',
     save: 'Save',
     nameMissing: 'Type a name for the card.',
+    /** Not an error: the same account can have two cards. */
+    emailUsed: (name: string) => `“${name}” already uses this email.`,
     errors: {
       emailMissing: 'Type the email of this Claude account.',
       emailInvalid: 'This does not look like an email address.',
@@ -311,9 +454,9 @@ export const strings = {
       title: (source: string) => `Step 1 of 2 · Copy from “${source}”`,
       body: (source: string) => `Open “${source}” in Claude when you're ready, then:`,
       steps: [
-        'Settings → Memory',
-        'Export memory → Export (a .zip of your memory files downloads)',
-        'Drop the .zip below, or choose it with “Choose a file…”, then check the files to bring',
+        'Settings → Your Claude → Memory (“Open Claude” goes there)',
+        'Export memory → Export, and save the .zip in Downloads',
+        'It comes in here by itself: check the files to bring. Saved somewhere else? Drop the .zip below',
       ],
       opening: 'Opening Claude…',
       placeholder: 'Drop the exported .zip here, or paste the memories (a .txt or .md file works too)',
@@ -335,9 +478,9 @@ export const strings = {
       title: (target: string) => `Step 2 of 2 · Import into “${target}”`,
       body: (target: string) => `The memories are on the clipboard. Open “${target}” in Claude when you're ready, then:`,
       steps: [
-        'Settings → Memory → Import memory from other AI providers → Start import',
-        'Claude shows a prompt for the other provider: you already have the memories, so paste them (Ctrl+V)',
-        'Confirm',
+        'Settings → Your Claude → Memory → Import (“Open Claude” goes straight to the page)',
+        'Skip the prompt for the other provider: paste the memories (Ctrl+V), then Add to memory',
+        'Read the new entries there and delete the repeated ones',
       ],
       /** Over the limit: whole files in parts, one Start import each. */
       partsBody: (target: string, parts: number, limit: string) => `The memories are in ${parts} parts `
@@ -360,6 +503,7 @@ export const strings = {
     errors: {
       empty: 'Paste the memories first, or drop the exported .zip.',
     } satisfies Record<Exclude<MemoryTextError, 'tooLong'>, string>, // tooLong: pastedTooLong below
+    moreThan: (chars: string) => `more than ${chars}`,
     /** Pasted text (or a .txt / .md file) cannot be split by file: nothing is cut. */
     pastedTooLong: (chars: string) => `This text has ${chars} characters, over the limit of ${MEMORY_LIMIT}. `
       + 'Nothing was cut: drop the exported .zip instead (it is imported in parts, by whole files), or shorten the text.',
@@ -380,6 +524,36 @@ export const strings = {
     } satisfies Record<MemoryZipError, string>,
     fileType: 'Use the exported .zip, or a .txt or .md file.',
   },
+  /** The same steps for the instructions Claude follows in every chat. Plain text: nothing to export. */
+  instructions: {
+    warning: {
+      title: 'Receive instructions?',
+      body: (source: string, target: string) => `You will copy the instructions of “${source}”, the ones Claude follows in every `
+        + `chat, and paste them into “${target}”.\n\n`
+        + `• Each account has one box of instructions. You choose there: after the ones “${target}” already has, or in their place.\n`
+        + '• For work accounts, check your organization\'s rules before moving instructions between accounts.',
+    },
+    copy: {
+      steps: [
+        'Settings → Your Claude → Instructions (“Open Claude” goes there)',
+        'Click in the box, select everything (Ctrl+A) and copy (Ctrl+C)',
+        'Paste it below (Ctrl+V)',
+      ],
+      placeholder: 'Paste the instructions here',
+    },
+    import: {
+      title: (target: string) => `Step 2 of 2 · Paste into “${target}”`,
+      body: (target: string) => `The instructions are on the clipboard. Open “${target}” in Claude when you're ready, then:`,
+      steps: [
+        'Settings → Your Claude → Instructions (“Open Claude” goes there)',
+        'Paste (Ctrl+V) after what is already there, or select everything first (Ctrl+A) to replace it',
+        'Save, if Claude shows a button for it',
+      ],
+      copied: 'The instructions are on the clipboard again.',
+    },
+    empty: 'Paste the instructions first.',
+    tooLong: (chars: string) => `This text has ${chars} characters, over the limit of ${MEMORY_LIMIT}. Nothing was cut: shorten it.`,
+  },
   /** Self-update (Phase 5.2, 0.6.2): asked once per start; nothing is ever forced. */
   update: {
     title: (version: string) => `Version ${version} is available. Install now?`,
@@ -392,7 +566,7 @@ export const strings = {
     tryAgain: 'Try again',
     downloading: (percent: number) => `Downloading… ${percent}%`,
     // The install is silent (no installer window): say how long the gap is.
-    installing: 'Installing… the launcher opens again in about 20 seconds.',
+    installing: 'Installing… the launcher opens again in a few seconds.',
     busy: 'Finish the sign-in or the memory import first, then choose Install again.',
     failedTitle: (version: string) => `Couldn't update to version ${version}`,
     failed: 'The update could not be downloaded or installed. Nothing was changed.',
@@ -432,31 +606,6 @@ export const strings = {
     link: 'Copy diagnostics',
     copied: 'Copied',
     failed: 'Could not copy',
-    report: {
-      title: 'Multi-Account Launcher for Claude — diagnostics',
-      created: 'Created',
-      launcher: 'Launcher',
-      claude: 'Claude',
-      unknown: 'not found',
-      windows: 'Windows',
-      accounts: (count: number, signedIn: number) => `Accounts: ${count} (${signedIn} signed in)`,
-      states: { signedIn: 'signed in', signedOut: 'not signed in', checking: 'checking', unknown: 'unknown' },
-      running: 'running',
-      paths: 'Paths',
-      claudeExe: 'Claude.exe',
-      mainProfile: 'Main profile',
-      extraProfiles: 'Other profiles',
-      logFile: 'Log',
-      notCached: 'not known yet',
-      logTail: (lines: number) => `Last ${lines} lines of sign-in-timings.log`,
-      emptyLog: '(empty)',
-      selfCheck: 'Claude check',
-      checkOk: (claude: string) => `ok (Claude ${claude})`,
-      checkFailed: (claude: string, failed: string) => `failed: ${failed} (Claude ${claude})`,
-      checkNotRun: 'not run yet',
-      unsure: 'Sign-in detection: unsure (every signed-in card read as signed out after a Claude update)',
-      simulated: 'Simulated Claude change: yes',
-    } satisfies DiagnosticsText,
   },
   photo: {
     failed: {
@@ -465,3 +614,43 @@ export const strings = {
     },
   },
 } as const;
+
+/** In English in every language: it goes into a problem report. */
+export const diagnosticsReport = {
+  title: 'Multi-Account Launcher for AI — diagnostics',
+  created: 'Created',
+  launcher: 'Launcher',
+  claude: 'Claude',
+  unknown: 'not found',
+  windows: 'Windows',
+  accounts: (count: number, signedIn: number) => `Accounts: ${count} (${signedIn} signed in)`,
+  states: { signedIn: 'signed in', signedOut: 'not signed in', checking: 'checking', unknown: 'unknown' },
+  running: 'running',
+  paths: 'Paths',
+  claudeExe: 'Claude.exe',
+  mainProfile: 'Main profile',
+  extraProfiles: 'Other profiles',
+  logFile: 'Log',
+  notCached: 'not known yet',
+  logTail: (lines: number) => `Last ${lines} lines of sign-in-timings.log`,
+  emptyLog: '(empty)',
+  selfCheck: 'Claude check',
+  checkOk: (claude: string) => `ok (Claude ${claude})`,
+  checkFailed: (claude: string, failed: string) => `failed: ${failed} (Claude ${claude})`,
+  checkNotRun: 'not run yet',
+  unsure: 'Sign-in detection: unsure (every signed-in card read as signed out after a Claude update)',
+  simulated: 'Simulated Claude change: yes',
+} satisfies DiagnosticsText;
+
+type Text<T> = T extends string ? string
+  : T extends (...args: infer A) => string ? (...args: A) => string
+    : T extends readonly unknown[] ? readonly string[]
+      : { readonly [K in keyof T]: Text<T[K]> };
+export type Strings = Text<typeof english>;
+
+/** The shell puts the language in the page's address (`?lang=pt`), so the first text drawn is already the right one. */
+export const language: 'en' | 'pt' = new URLSearchParams(globalThis.location?.search ?? '').get('lang') === 'pt' ? 'pt' : 'en';
+export const LOCALE = { en: 'en', pt: 'pt-BR' }[language];
+export const strings: Strings = language === 'pt' ? portuguese : english;
+/** Both, for the tests. */
+export const tables = { english: english as Strings, portuguese };

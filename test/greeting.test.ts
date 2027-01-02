@@ -9,9 +9,12 @@ import {
   splitGreeting,
   type GreetingSlot,
 } from '../src/core/greeting.js';
+import { portuguese } from '../src/renderer/strings.pt.js';
 import { strings } from '../src/renderer/strings.js';
 
 const at = (h: number, m = 0): Date => new Date(2026, 9, 26, h, m);
+
+const LANGUAGES = [strings, portuguese];
 
 const seq = (...values: number[]): (() => number) => {
   let i = 0;
@@ -48,21 +51,23 @@ test('every minute of the day maps to one of the 7 slots with exact boundaries',
 });
 
 test('every greeting and rare template has {name} once and splits back to itself', () => {
-  assert.ok(strings.rareGreetings.length >= 1);
-  for (const slot of GREETING_SLOTS) {
-    const lines = strings.greetings[slot];
-    assert.ok(lines.length >= 1, `slot ${slot} must have at least one line`);
-    for (const template of lines) {
+  for (const texts of LANGUAGES) {
+    assert.ok(texts.rareGreetings.length >= 1);
+    for (const slot of GREETING_SLOTS) {
+      const lines = texts.greetings[slot];
+      assert.ok(lines.length >= 1, `slot ${slot} must have at least one line`);
+      for (const template of lines) {
+        const { prefix, suffix } = splitGreeting(template);
+        assert.equal(`${prefix}{name}${suffix}`, template);
+        assert.equal(prefix.includes('{name}'), false);
+        assert.equal(suffix.includes('{name}'), false);
+      }
+    }
+    for (const template of [...texts.rareGreetings, ...texts.anyTimeGreetings, ...Object.values(texts.dayGreetings).flat()]) {
+      assert.ok(template);
       const { prefix, suffix } = splitGreeting(template);
       assert.equal(`${prefix}{name}${suffix}`, template);
-      assert.equal(prefix.includes('{name}'), false);
-      assert.equal(suffix.includes('{name}'), false);
     }
-  }
-  for (const template of [...strings.rareGreetings, ...strings.anyTimeGreetings, ...Object.values(strings.dayGreetings).flat()]) {
-    assert.ok(template);
-    const { prefix, suffix } = splitGreeting(template);
-    assert.equal(`${prefix}{name}${suffix}`, template);
   }
   assert.deepEqual(splitGreeting('Still up, {name}?'), { prefix: 'Still up, ', suffix: '?' });
   assert.throws(() => splitGreeting('Hello without token'));
@@ -77,11 +82,12 @@ test('the lines of a moment are its slot, its day of the week and the any-time o
   assert.ok(day(9, 31, 9).includes('Weekend mode, {name}'));
   assert.ok(day(10, 1, 9).includes('Slow Sunday, {name}?'));
   assert.deepEqual(day(9, 27, 9), [...strings.greetings.morning, ...strings.anyTimeGreetings]);
-  for (let date = 26; date <= 32; date++) { // 32 October = Sunday, 1 November
-    for (let h = 0; h < 24; h++) {
-      const lines = day(9, date, h);
-      assert.equal(lines[0], strings.greetings[slotFor(new Date(2026, 9, date, h))][0]);
-      assert.equal(new Set(lines).size, lines.length, `repeated line on ${date} at ${h}:00`);
+  for (const texts of LANGUAGES) {
+    for (let hour = 0; hour < 7 * 24; hour++) {
+      const now = new Date(2026, 9, 26, hour);
+      const lines = greetingLines(texts, now);
+      assert.equal(lines[0], texts.greetings[slotFor(now)][0]);
+      assert.equal(new Set(lines).size, lines.length, `repeated line on ${now.toString()}`);
     }
   }
 });

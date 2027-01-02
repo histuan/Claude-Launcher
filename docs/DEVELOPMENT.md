@@ -32,20 +32,38 @@ When a mistake happens, it is added to the pitfalls list in `AGENTS.md`. Every n
 
 ## CI
 
-[`.github/workflows/claude-launcher.yml`](../.github/workflows/claude-launcher.yml) runs on every PR and every push
-to `main`:
-
-- `npm run typecheck` and `npm test` (`node:test`, with mocks of everything that touches Windows) on Ubuntu and on
-  Windows;
-- on Windows, the NSIS installer is built; a PR run uploads it as an artifact;
-- on a push to `main`, it creates the tag `v<version>` and a GitHub Release with the installer and the notes from
-  `CHANGELOG.md`.
-
-[`.github/workflows/tauri.yml`](../.github/workflows/tauri.yml) covers the port to Tauri 2 (planned for 1.1.0). It runs on
-Windows when the files it depends on change.
+- [`claude-launcher.yml`](../.github/workflows/claude-launcher.yml): `npm run typecheck` and `npm test` on every PR. On a
+  push to `main` with a version that has no tag yet, it also builds and signs the installer, creates the tag `v<version>`
+  and publishes the GitHub Release, with the notes from `CHANGELOG.md`.
+- [`tauri.yml`](../.github/workflows/tauri.yml), on Windows: Rust tests, accessibility, the tests on the compiled app, and the
+  installer of the PR as an artifact.
+- [`installer.yml`](../.github/workflows/installer.yml), on Windows: installs, updates and uninstalls for real.
 
 The tests also run the launcher's parsers against stored files from each Claude Desktop version it was tested with
 (`test/fixtures/claude-<version>/`), so a change in what Claude writes shows up as a failing test.
+
+### Update files and the release key (from 1.1.0)
+
+`scripts/update-feeds.ts` takes the built installer and writes two files for the release: `latest.json`, read by the Tauri
+launcher, and `latest.yml`, read by 1.0.x, which then downloads the same installer and updates to it. 1.0.x only reads the
+newest release, so **every** later release needs both files.
+
+The Tauri launcher installs only what was signed with the release key, and only the version the signature names. The key
+is made once:
+
+1. In the repository folder: `npx tauri signer generate -w "<a folder outside the repository>\launcher.key"`. It asks for
+   a password. Type it there, not on the command line, which PowerShell keeps in its history.
+2. The text inside `launcher.key.pub` goes to `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, in one line, with no
+   space or line break at the end (one is enough for every update to be refused). It is public.
+3. On GitHub, Settings → Secrets and variables → Actions gets two secrets: `TAURI_SIGNING_PRIVATE_KEY`, with the text
+   inside `launcher.key` (not its path), and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. The file and the password also go to a password manager.
+
+Losing the key means that installed launchers refuse every later version, and each person has to install by hand. With no
+public key in the build, the launcher does not look for updates.
+
+`installer.yml` proves all of this on a clean Windows with a throwaway key: a new install, the published 1.0.5 updating
+itself, a forged installer being refused, the next update, the uninstall, and going back to 1.0.5.
 
 ### Installing a PR build (for testers)
 
@@ -100,5 +118,5 @@ the rounds and the verdict.
 
 Fable audited `main` (at `87c5030`) on 2026-11-10: the IPC surface and preload, window hardening, PowerShell and WMI
 calls, paths built from config values, the self-update, config and logs, and the CI workflow. The findings are in
-[this comment on issue #34](https://github.com/histuan/Claude-Launcher/issues/34#issuecomment-6784426251). The issue
-stays open because the fixes are planned for 1.3.0 (Phase 10).
+[this comment on issue #34](https://github.com/histuan/Claude-Launcher/issues/34#issuecomment-6784426251),
+and what became of each one is in [`security-review.md`](./security-review.md).

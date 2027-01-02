@@ -94,6 +94,10 @@ impl TimingsLog {
         }
     }
 
+    pub fn folder(&self) -> &std::path::Path {
+        self.path.parent().unwrap_or(&self.path)
+    }
+
     pub fn write(&self, line: impl AsRef<str>) {
         let formatted = format_log_line(SystemTime::now(), line.as_ref());
         if let Ok(guard) = self.tx.lock() {

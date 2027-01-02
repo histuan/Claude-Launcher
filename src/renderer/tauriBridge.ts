@@ -1,13 +1,14 @@
 // Typed window.launcher bridge for Tauri 2 (matches LauncherApi in src/core/api.ts).
 // Loaded before app.js in the Tauri web bundle; uses no Node.js built-ins.
 import type {
-  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, SignInStatus, SignInTarget, UpdateStatus,
+  ActionError, ActionResult, ChangelogEntry, LauncherApi, LauncherState, OpenAt, OpenRequest, SignInStatus, SignInTarget,
+  UpdateStatus,
 } from '../core/api.js';
 import type { ClaudeCheck } from '../core/config.js';
 import { parseChangelog, whatsNewToShow } from '../core/changelog.js';
 import { buildDiagnostics, type DiagnosticsAccount, type DiagnosticsInput } from '../core/diagnostics.js';
 import { claudeVersion } from '../core/signIn.js';
-import { strings } from './strings.js';
+import { diagnosticsReport, tables } from './strings.js';
 
 export interface TauriEvent<T = unknown> {
   payload: T;
@@ -129,7 +130,22 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
     setDetails: (id: string, email: string, realName: string) =>
       invoke<LauncherState>('set_details', { id, email, realName }),
     setPhoto: (id: string, dataUrl: string | null) => invoke<LauncherState>('set_photo', { id, dataUrl }),
-    openAccount: (id: string) => invoke<ActionResult>('open_account', { id }),
+    shortcuts: {
+      takeRequest: () => invoke<OpenRequest | null>('take_open_request'),
+      onRequest: async (listener) => {
+        await tauri.event.listen<unknown>('launcher:open-request', () => listener());
+      },
+      create: (accountId) => invoke<void>('create_shortcut', { id: accountId }),
+    },
+    cards: {
+      setColor: (id, color) => invoke<LauncherState>('set_card_color', { id, color }),
+      move: (id, to) => invoke<LauncherState>('move_card', { id, to }),
+      hidden: () => invoke<string[]>('hidden_accounts'),
+    },
+    antigravity: {
+      add: (label, email, realName) => invoke<{ state: LauncherState; id: string }>('add_antigravity_account', { label, email, realName }),
+    },
+    openAccount: (id: string, at?: OpenAt) => invoke<ActionResult>('open_account', { id, at: at ?? null }),
     closeAccount: (id: string) => trackStateQuery(() => invoke<ActionResult>('close_account', { id })),
     startSignIn: (target: SignInTarget) => invoke<ActionResult>('start_sign_in', { target }),
     confirmSignIn: () => invoke<void>('confirm_sign_in'),
@@ -157,11 +173,23 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
         invoke<ActionError | null>('memories_begin', { sourceId, targetId }),
       proceed: () => invoke<void>('memories_proceed'),
       openClaude: () => invoke<ActionError | null>('memories_open_claude'),
+      exported: () => invoke<ArrayBuffer>('memories_exported'),
       useParts: (parts: string[]) => invoke<void>('memories_use_parts', { parts }),
       replaceParts: (parts: string[]) => invoke<void>('memories_replace_parts', { parts }),
       copyPart: (index: number) => invoke<void>('memories_copy_part', { index }),
       finish: () => invoke<void>('memories_finish'),
       cancel: () => invoke<void>('memories_cancel'),
+    },
+    settings: {
+      set: (change) => invoke<LauncherState>('set_settings', { change }),
+      titleBar: (colours) => invoke<void>('set_title_bar', { colours }),
+      atLogin: () => invoke<boolean>('get_at_login'),
+      setAtLogin: (on) => invoke<void>('set_at_login', { on }),
+      copyEmail: (id) => invoke<boolean>('copy_email', { id }),
+      openLogFolder: () => invoke<void>('open_log_folder'),
+      openBugForm: () => invoke<void>('open_bug_form'),
+      exportCards: () => invoke<string>('export_cards'),
+      importCards: (text) => invoke<{ state: LauncherState; added: number } | null>('import_cards', { text }),
     },
     async cardsShown(): Promise<void> {
       // Tauri's listen() is async; wait for every registered listener so early Rust events are never missed.
@@ -189,7 +217,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
           claudeVersion: ctx.foundClaudeExe ? claudeVersion(ctx.foundClaudeExe) : null,
           windowsVersion: ctx.windowsVersion,
           accounts: ctx.accounts.map((a) => ({
-            label: a.label ?? strings.mainAccount,
+            label: a.label ?? tables.english.mainAccount,
             state: a.state,
             running: a.running,
           })),
@@ -200,7 +228,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
           claudeCheck: ctx.claudeCheck,
           detectionUnsure: ctx.detectionUnsure,
           simulated: ctx.simulated,
-        }, strings.diagnostics.report);
+        }, diagnosticsReport);
         return await invoke<boolean>('write_diagnostics_clipboard', { text: report });
       } catch {
         return false;

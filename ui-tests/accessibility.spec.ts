@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import { dropMemoryZip, mock, mountLauncher, openCardMenu } from './app.js';
 import { LARGE_MEMORY_ZIP_BASE64, SAMPLE_CHANGELOG } from './fixtures.js';
 
@@ -14,12 +15,20 @@ const MAIN_SCREENS = [
   'main-900x600',
   'main-720x480',
   'main-signin-off',
+  'main-warm',
+  'main-graphite',
+  'main-light',
   'menu-running',
+  'menu-settings',
   'menu-signed-out',
   'menu-sources',
+  'notice',
+  'apps-claude',
+  'apps-antigravity',
+  'tour-offer',
 ] as const;
 
-const MENU_SCREENS = ['menu-running', 'menu-signed-out', 'menu-sources'] as const;
+const MENU_SCREENS = ['menu-running', 'menu-settings', 'menu-signed-out', 'menu-sources'] as const;
 
 // Known pre-existing axe-core findings on the untouched Electron/Tauri UI (step 2 must not edit src/**).
 // Any violation not listed here fails the suite immediately.
@@ -53,6 +62,12 @@ const KNOWN_VIOLATIONS: readonly KnownViolation[] = [
     rule: 'label-content-name-mismatch',
     target: 'button[aria-label="Open Studio projects 2026"]',
     reason: 'Card button aria-label omits the visible initial span ("S") rendered inside .card-open.',
+  },
+  {
+    screens: ['apps-antigravity'],
+    rule: 'label-content-name-mismatch',
+    target: '.card-open', // the only card there
+    reason: 'Same as above, on the other side of the switch.',
   },
   {
     screens: MENU_SCREENS,
@@ -106,6 +121,26 @@ test.describe('Accessibility audit (axe-core)', () => {
     await expectAccessible(page, 'menu-signed-out');
   });
 
+  test('card menu, notice and settings page of a shell with settings', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    await openCardMenu(page, 1);
+    await expectAccessible(page, 'menu-settings');
+    await page.getByRole('menuitem', { name: 'Create desktop shortcut' }).click();
+    await expect(page.getByRole('status')).not.toBeEmpty();
+    await expectAccessible(page, 'notice');
+    await page.keyboard.press('Control+,');
+    await expectAccessible(page, 'settings');
+  });
+
+  test('the switch between apps, on both sides', async ({ page }) => {
+    const first = { id: 'antigravity-main', label: null, email: null, realName: null, photo: null, profileDir: null, signedIn: null };
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS, antigravity: [first] } });
+    await expectAccessible(page, 'apps-claude');
+    await page.getByRole('radio', { name: 'Antigravity' }).click();
+    await page.waitForFunction(() => !document.documentElement.classList.contains('fading'));
+    await expectAccessible(page, 'apps-antigravity');
+  });
+
   test('main screen with sign-in unavailable', async ({ page }) => {
     await mountLauncher(page, { state: { signInAvailable: false } });
     await expect(page.locator('#signin-note')).toBeVisible();
@@ -149,6 +184,19 @@ test.describe('Accessibility audit (axe-core)', () => {
     await expectAccessible(page, 'dialog-add-account');
   });
 
+  test('settings in every palette', async ({ page }) => {
+    await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+    for (const theme of ['warm', 'graphite', 'light']) {
+      await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+      await expectAccessible(page, `main-${theme}`);
+    }
+    await page.click('#settings-open');
+    for (const theme of ['Light', 'Graphite', 'Warm dark']) {
+      await page.getByText(theme, { exact: true }).click();
+      await expectAccessible(page, `settings-${theme}`);
+    }
+  });
+
   test('sign-in dialog phases', async ({ page }) => {
     await mountLauncher(page);
 
@@ -184,6 +232,17 @@ test.describe('Accessibility audit (axe-core)', () => {
     await page.locator('#memories-next').click();
     await expect(page.locator('#memories-split')).toBeVisible();
     await expectAccessible(page, 'dialog-memories-step2-multiparts');
+  });
+
+  test('the tour, and its offer', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mountLauncher(page, { offerTour: true, state: { settings: { ...DEFAULT_SETTINGS } } });
+    await expect(page.locator('#tour-offer')).toBeVisible();
+    await expectAccessible(page, 'tour-offer');
+    await page.click('#tour-start');
+    await expectAccessible(page, 'tour-first-step');
+    for (let i = 0; i < 2; i += 1) await page.keyboard.press('ArrowRight');
+    await expectAccessible(page, 'tour-card-menu');
   });
 
   test('update and what\'s new dialogs', async ({ page }) => {

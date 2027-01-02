@@ -1,4 +1,4 @@
-# Multi-Account Launcher for Claude - rules for every agent
+# Multi-Account Launcher for AI - rules for every agent
 
 Applies to Claude, Gemini Neon (Antigravity) and any other agent, mostly in T3 Code. Read it whole at the start of every
 session. Lines that apply only to Claude are in `CLAUDE.md`. When I ask directly for something a rule here restricts, say
@@ -145,8 +145,9 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - **Architecture:** `src/core/` (pure logic); `src/main/` (Electron main + `preload.cts` CJS); `src/main/system/` (only
   place touching Windows, injectable for mocks); `src/renderer/` (`contextIsolation`, `tauriBridge.ts` typed
   `window.launcher` loaded before `app.js` in `out/web/`; **all user-facing texts** in `src/renderer/strings.ts`,
-  English); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command modules and temporary
-  `stubs.rs`). Config JSON in `userData` (`%APPDATA%\claude-launcher-tauri-dev` for Tauri until step 10 of #83).
+  English, and `strings.pt.ts`, Portuguese: a new text goes in both); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command
+  modules). Config JSON in `%APPDATA%\claude-launcher`, shared with 1.0.x; debug builds use
+  `%APPDATA%\claude-launcher-tauri-dev`.
 
 ## Where things live
 
@@ -156,11 +157,15 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Claude lookup & processes: `src/core/claudeApp.ts`, `src/core/processes.ts`, `src/core/launch.ts`, `src/main/system/claudeApp.ts`
 - Signed-in & self-check: `src/main/signedIn.ts`, `src/main/system/cookies.ts`, `src/core/selfCheck.ts`
 - Sign-in flow (high-risk): `src/core/signIn.ts`, `src/main/signInFlow.ts`, `src/main/system/claudeProfile.ts`, `src/main/system/profileFolders.ts`
-- Receive memories: `src/core/memories.ts`, `src/core/memoryZip.ts`, `src/main/memoryTransfer.ts`
+- Receive memories: `src/core/memories.ts`, `src/core/memoryZip.ts`, `src/main/memoryTransfer.ts`, `src-tauri/src/memories.rs`
+- Settings & themes: `src/core/settings.ts`, `src/renderer/settings.ts`, `src-tauri/src/settings.rs`, `src-tauri/src/at_login.rs`, `src-tauri/src/backup.rs` (export / import), palettes in `src/renderer/styles.css`
+- Antigravity accounts & the switch: `src-tauri/src/antigravity.rs`, `src/renderer/appSwitch.ts`, `docs/ideas/antigravity.md`
+- Shortcuts, taskbar list & `--open <card id>`: `src-tauri/src/shortcuts.rs`, `src-tauri/src/open_request.rs`
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`
-- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/` (`lookup.rs`, `processes.rs`, `cookies.rs`, `profile.rs`), `signed_in.rs`, `self_check.rs`, `sign_in/` (high-risk: `marker.rs`, `disk.rs`, folder moves and recovery), `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/` (`lookup.rs`, `processes.rs`, `cookies.rs`, `profile.rs`), `signed_in.rs`, `self_check.rs`, `sign_in/` (high-risk: `marker.rs`, `disk.rs`, folder moves and recovery), `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `self_update.rs`, `installer-hooks.nsh`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Releases: `scripts/update-feeds.ts`, `app-tests/install.ts` (CI only), `.github/workflows/installer.yml`
 - Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/fake-claude/`, `tools/check.ps1`, `tools/hidden-desktop.ps1`
 
 ## Rules that must never be broken
@@ -172,7 +177,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 4. Detect Claude processes by exe **path** (`\WindowsApps\Claude_*\app\Claude.exe`), never by name alone (Claude Code
    CLI is also `claude.exe`). Ignore `--type=` Chromium children.
 5. Build paths from environment variables (`USERPROFILE`, `LOCALAPPDATA`), never a real user folder.
-6. Do not use Claude's official logo or font. Original icon; free serif font.
+6. The launcher's own icon is original and its serif font is free: never Claude's or Google's. Inside the app, a mark of
+   Claude or Antigravity only says whose accounts are on screen (the switch), never whose app this is.
 7. Open Claude with `spawn` detached, `stdio: 'ignore'`, `windowsHide: true`, and `unref()`.
 
 ## Verification
