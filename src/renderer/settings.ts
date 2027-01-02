@@ -185,7 +185,9 @@ export class SettingsPage {
   private async importCards(): Promise<void> {
     this.error.textContent = '';
     const input = h('input', { type: 'file', accept: '.json' });
-    input.addEventListener('change', () => void this.importFile(input.files![0]!));
+    input.addEventListener('change', () => {
+      if (input.files?.[0]) void this.importFile(input.files[0]);
+    });
     input.click();
   }
 

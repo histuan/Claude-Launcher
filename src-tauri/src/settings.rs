@@ -111,13 +111,13 @@ pub struct SettingsChange {
     tour_offered: Option<bool>,
 }
 
-impl Settings {
-    /// Reads each setting by itself: one bad value gives that default and keeps the others.
-    pub fn parse(value: Option<&Value>) -> Self {
+impl SettingsChange {
+    /// Reads each setting by itself: a bad value is left out and the others stay.
+    pub fn read(value: Option<&Value>) -> Self {
         fn read<T: for<'de> Deserialize<'de>>(value: Option<&Value>, key: &str) -> Option<T> {
             T::deserialize(value?.get(key)?).ok()
         }
-        Self::default().with(&SettingsChange {
+        Self {
             theme: read(value, "theme"),
             language: read(value, "language"),
             privacy: read(value, "privacy"),
@@ -126,7 +126,14 @@ impl Settings {
             copy_email: read(value, "copyEmail"),
             provider: read(value, "provider"),
             tour_offered: read(value, "tourOffered"),
-        })
+        }
+    }
+}
+
+impl Settings {
+    /// One bad value gives that default and keeps the others.
+    pub fn parse(value: Option<&Value>) -> Self {
+        Self::default().with(&SettingsChange::read(value))
     }
 
     pub fn with(&self, change: &SettingsChange) -> Self {

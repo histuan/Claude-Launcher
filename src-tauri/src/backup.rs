@@ -12,8 +12,9 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::accounts::{self, AccountsState};
 use crate::api::{Account, CardColor, LauncherState};
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsChange};
 use crate::store::{self, ConfigStore, LauncherConfig};
+use crate::sign_in::{self, SignInManager};
 use crate::{log, text};
 
 const FORMAT: u32 = 1;
@@ -79,13 +80,40 @@ fn backup_of(cfg: &LauncherConfig, photo: impl Fn(&Account) -> Option<String>) -
 }
 
 fn read(text: &str) -> Option<Backup> {
-    let backup: Backup = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let mut backup: Backup = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let cards = backup.accounts.len() + backup.antigravity.len();
-    (backup.launcher_backup == FORMAT && cards <= MAX_CARDS).then_some(backup)
+    if backup.launcher_backup != FORMAT || cards > MAX_CARDS {
+        return None;
+    }
+    backup.greeting_name = backup.greeting_name.as_deref().map(visible);
+    for card in backup.accounts.iter_mut().chain(&mut backup.antigravity) {
+        card.tidy();
+    }
+    Some(backup)
+}
+
+/// Without line breaks, other control characters and the ones that turn the text around: nobody types those, and a name goes
+/// to the taskbar list and to the diagnostics too.
+fn visible(text: &str) -> String {
+    let turns = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars()
+        .filter(|&c| !c.is_control() && !turns(c))
+        .collect()
+}
+
+impl Card {
+    /// As the launcher would have saved it, so the same card is recognised.
+    fn tidy(&mut self) {
+        let clean = |value: &Option<String>| visible(value.as_deref().unwrap_or(""));
+        self.label = store::clean_name(Some(&clean(&self.label)));
+        let details = store::check_details(&clean(&self.email), &clean(&self.real_name)).ok();
+        self.real_name = details.as_ref().and_then(|d| d.real_name.clone());
+        self.email = details.map(|d| d.email);
+    }
 }
 
 fn same_card(here: &Account, card: &Card) -> bool {
-    let email = |e: &Option<String>| e.as_deref().map(|e| e.trim().to_lowercase());
+    let email = |e: &Option<String>| e.as_deref().map(str::to_lowercase);
     match (email(&here.email), email(&card.email)) {
         (Some(a), Some(b)) => a == b,
         (None, None) => here.label.is_some() && here.label == card.label,
@@ -132,9 +160,13 @@ fn import(
                     continue;
                 };
                 let touched = [&first.label, &first.email, &first.photo];
-                if first.color.is_some() || touched.into_iter().any(Option::is_some) {
+                if first.color.is_some()
+                    || touched.into_iter().any(Option::is_some)
+                    || matched.contains(&first.id.as_str())
+                {
                     continue;
                 }
+                matched.push(&first.id);
                 first.id.clone()
             } else {
                 let name = card.label.as_deref().unwrap_or("");
@@ -167,7 +199,9 @@ fn import(
         // Of this PC, not of the person: the side on screen and whether the tour was offered.
         provider: cfg.settings.provider,
         tour_offered: cfg.settings.tour_offered,
-        ..Settings::parse(Some(&backup.settings))
+        ..cfg
+            .settings
+            .with(&SettingsChange::read(Some(&backup.settings)))
     };
     Imported {
         cfg: next,
@@ -227,19 +261,27 @@ pub fn import_cards(
     app: AppHandle,
     store: State<'_, ConfigStore>,
     accounts: State<'_, AccountsState>,
+    sign_in: State<'_, SignInManager>,
     text: String,
 ) -> Result<Option<ImportResult>, String> {
     let Some(backup) = read(&text) else {
         return Ok(None);
     };
-    // A sign-in has already picked the id and the folder of its new card.
+    // A sign-in has already picked the id and the folder of its new card, also one that stopped halfway.
     let _still = accounts.hold_actions().ok_or("An account is busy")?;
+    let unfinished = sign_in::marker::Paths::from_env()
+        .is_none_or(|paths| sign_in::blocks_update(&paths, sign_in.is_active()));
+    if unfinished {
+        return Err("A sign-in is not finished".to_string());
+    }
     let home = std::env::var("USERPROFILE").map_err(|e| e.to_string())?;
     let mut photos = Vec::new();
     let mut added = 0;
     let mut cfg = store
         .update(|c| {
-            let imported = import(c, &backup, &home, &|dir| Path::new(dir).exists());
+            let imported = import(c, &backup, &home, &|dir| {
+                !matches!(sign_in::exists(dir), Ok(false))
+            });
             (photos, added) = (imported.photos, imported.added);
             imported.cfg
         })
@@ -365,6 +407,31 @@ mod tests {
     }
 
     #[test]
+    fn a_second_first_card_changes_nothing() {
+        let file = json(
+            r#"{"accounts":[{"main":true,"label":"Home","color":"blue"},{"main":true,"label":"Other","photo":"data:x"}]}"#,
+        );
+        let got = bring(&store::default_config(), file);
+        assert_eq!(labels(&got.cfg.accounts), ["Home"]);
+        assert_eq!(got.cfg.accounts[0].color, Some(CardColor::Blue));
+        assert!(got.photos.is_empty());
+    }
+
+    #[test]
+    fn a_card_written_another_way_is_recognised_and_hidden_characters_are_dropped() {
+        let first = json(r#"{"accounts":[{"label":"Work"},{"label":"Team","email":"john@company.example"}]}"#);
+        let cfg = bring(&store::default_config(), first).cfg;
+        let file = json(
+            r#"{"accounts":[{"label":"  Work ","email":"nope"},{"label":"T","email":" John@Company.example "},
+                {"label":"La\u202eb\n2\u0000","email":"a\u0000@b.co"}],"greetingName":"Jo\u0007hn"}"#,
+        );
+        let got = bring(&cfg, file);
+        assert_eq!(labels(&got.cfg.accounts), ["-", "Work", "Team", "Lab2"]);
+        assert_eq!(got.cfg.accounts[3].email.as_deref(), Some("a@b.co"));
+        assert_eq!(got.cfg.greeting_name.as_deref(), Some("John"));
+    }
+
+    #[test]
     fn a_folder_that_exists_is_never_taken_and_a_path_in_the_file_means_nothing() {
         let file = json(
             r#"{"accounts":[{"label":"..\\..\\Work","email":"a@b.co","id":"main","profileDir":"C:\\Windows"}]}"#,
@@ -391,6 +458,10 @@ mod tests {
             (None, None)
         );
         assert!(cfg.settings.privacy);
+        // What the file does not say stays as it was.
+        let quiet = bring(&cfg, json(r#"{"settings":{"theme":"light"}}"#)).cfg.settings;
+        assert!(quiet.privacy && quiet.theme == crate::settings::Theme::Light);
+        assert!(bring(&cfg, json("{}")).cfg.settings.privacy);
         for other in [
             "",
             "[]",

@@ -1641,6 +1641,7 @@ if (state.settings && api.settings) {
   const settingsPage = new SettingsPage(api, state.settings, (next) => {
     const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
     state = next;
+    addSwitch(); // imported Antigravity accounts can be the first ones here
     renderCards();
     renderName();
     renderVersionTip();
@@ -1654,8 +1655,9 @@ if (state.settings && api.settings) {
   }, async () => await ask({
     title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
   }) !== null, startTour, toast);
-  if (state.antigravity) {
-    appSwitch = new AppSwitch(state.settings.provider, (provider) => {
+  const addSwitch = (): void => {
+    if (!state.antigravity || appSwitch) return;
+    appSwitch = new AppSwitch(state.settings!.provider, (provider) => {
       closeMenu();
       fadeLook();
       settingsPage.setProvider(provider);
@@ -1664,7 +1666,8 @@ if (state.settings && api.settings) {
       slideCards(provider === 'antigravity' ? 1 : -1);
     });
     byId('top').prepend(appSwitch.element);
-  }
+  };
+  addSwitch();
   let openedFrom: HTMLElement | null = null;
   const openSettings = (): void => {
     closeMenu();
