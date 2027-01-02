@@ -17,7 +17,9 @@ try {
   else { $pull = @(Invoke-RestMethod "$api/pulls?state=open&sort=updated&direction=desc" -Headers $h) | Select-Object -First 1 }
 
   if ($pull) {
-    Write-Host "PR #$($pull.number): $($pull.title)"
+    Write-Host "PR #$($pull.number) by $($pull.user.login): $($pull.title)"
+    # Anyone can open a PR from a copy of the repository, and this runs what it built.
+    if ($pull.head.repo.full_name -ne $repo) { throw "PR #$($pull.number) does not come from $repo. Not installing it." }
     $sha = $pull.head.sha
     $runs = (Invoke-RestMethod "$api/actions/runs?head_sha=$sha&per_page=20" -Headers $h).workflow_runs |
       Where-Object { $_.path -eq '.github/workflows/tauri.yml' } | Sort-Object created_at -Descending
