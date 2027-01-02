@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_SETTINGS } from '../src/core/settings.js';
+import { createSampleState, FIXED_TIME } from './fixtures.js';
 import { activeElementSummary, expectShot, mock, mountLauncher, openCardMenu } from './app.js';
 
 const withSettings = { state: { settings: DEFAULT_SETTINGS } };
@@ -27,6 +28,36 @@ test.describe('Card color and order', () => {
     expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Purple');
     await page.getByRole('menuitemradio', { name: 'Clay' }).click();
     await expect(page.locator('.card').nth(1)).not.toHaveAttribute('data-color');
+  });
+
+  test('a closed card says how long ago it opened, and a Claude without a window says so', async ({ page }) => {
+    const hour = 3_600_000;
+    const accounts = createSampleState().accounts.map((a) => ({
+      ...a, lastOpened: { main: FIXED_TIME.getTime() - 2 * hour, personal: 1, client: FIXED_TIME.getTime() - 30 * hour }[a.id],
+    }));
+    await mountLauncher(page, { ...withSettings, state: { ...withSettings.state, accounts }, running: ['work'], hidden: ['work'] });
+    const status = (id: string) => page.locator(`.card[data-id="${id}"] .running`);
+    await expect(status('main')).toHaveText('2 hours ago');
+    await expect(status('client')).toHaveText('yesterday');
+    await expect(status('personal')).toHaveText('Not signed in');
+    await expect(status('studio')).toBeHidden();
+    await expect(page.locator('.card[data-id="main"] .card-open')).toHaveAttribute('title', /Last opened: Nov 11, 2026/);
+    // Not at once: a Claude that is starting has no window either.
+    await expect(status('work')).toHaveText('Running');
+    await expect(status('work')).toHaveText('Running (hidden)', { timeout: 20_000 });
+    await expectShot(page, 'cards-opened-hidden');
+  });
+
+  test('the same e-mail on two cards is pointed out and still allowed', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await page.click('#add-account');
+    await expect(page.locator('#details-note')).toBeHidden();
+    await page.fill('#details-name', 'Second');
+    await page.fill('#details-email', 'John@Company.example');
+    await expect(page.locator('#details-note')).toHaveText('“Work” already uses this email.');
+    await expectShot(page, 'details-same-email');
+    await page.fill('#details-email', 'other@company.example');
+    await expect(page.locator('#details-note')).toBeHidden();
   });
 
   test('a card can be dragged to another place, never before Main', async ({ page }) => {
