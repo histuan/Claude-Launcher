@@ -200,6 +200,12 @@ const english = {
   },
   signIn: {
     title: (name: string) => `Sign in to “${name}”`,
+    /** A click on the card of an account that is signed out (#59). */
+    ended: {
+      title: (name: string) => `“${name}” is signed out`,
+      body: 'Claude would open on its sign-in screen, and signing in there does not work for this account.',
+      open: 'Open anyway',
+    },
     body: "Your main Claude closes while you sign in (it reopens afterwards if its window was open). "
       + "Don't close the launcher until it finishes.",
     start: 'Continue',

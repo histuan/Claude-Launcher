@@ -41,6 +41,10 @@ test.describe('Portuguese', () => {
     expect(await cutOff(page)).toEqual([]);
     await expectShot(page, 'pt-add-720x480');
     await page.keyboard.press('Escape');
+    await page.locator('.card[data-id="personal"] .card-open').click();
+    expect(await cutOff(page)).toEqual([]);
+    await expectShot(page, 'pt-signed-out-720x480');
+    await page.keyboard.press('Escape');
     await openCardMenu(page, 0);
     await page.getByRole('menuitem', { name: 'Receber memórias de…' }).click();
     await page.locator('#menu [role=menuitem]').last().click();

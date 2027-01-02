@@ -83,8 +83,8 @@ impl Requests {
         }
     }
 
-    /// It did not open: the window says why, before anything else.
-    fn failed(&mut self, request: OpenRequest) {
+    /// It did not open, or the person must be asked: the window comes first, before anything else.
+    fn for_the_window(&mut self, request: OpenRequest) {
         self.waiting.push_front(request);
         self.window_wanted = true;
     }
@@ -163,10 +163,14 @@ fn work(app: &AppHandle) {
     let requests = app.state::<OpenRequests>();
     loop {
         match requests.with(Requests::next) {
+            // The window asks, like a click on the card.
+            Step::Open(request) if accounts::asks_first(app, &request.id) => {
+                requests.with(|r| r.for_the_window(request));
+            }
             Step::Open(mut request) => {
                 request.error = accounts::open_and_stay(app, &request.id);
                 if request.error.is_some() {
-                    requests.with(|r| r.failed(request));
+                    requests.with(|r| r.for_the_window(request));
                 }
             }
             Step::ShowWindow => {
@@ -314,7 +318,7 @@ mod tests {
             panic!("nothing to open")
         };
         first.error = Some(ActionError::NoWindow);
-        r.failed(first.clone());
+        r.for_the_window(first.clone());
         assert_eq!(r.next(), Step::ShowWindow);
         assert_eq!(r.stage, Stage::Window);
         assert_eq!(r.waiting, [first, request("home")]);

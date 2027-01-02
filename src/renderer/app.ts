@@ -159,7 +159,7 @@ function renderCards(): void {
   byId('cards').classList.toggle('private', hide);
   const cards = shownAccounts().map((account, i) => {
     const name = cardName(account);
-    const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name) },
+    const open = h('button', { class: 'card-open', type: 'button', 'aria-label': strings.openAccount(name), 'data-focus-key': `open:${account.id}` },
       avatar(account, name),
       h('span', { class: 'label clip' }, name),
       h('span', { class: 'email clip' }, hide ? '' : account.email ?? ''),
@@ -311,6 +311,11 @@ let opening: Promise<ActionResult> | null = null;
 
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
+  // Claude would open on a sign-in screen that never finishes on an extra account (docs/WINDOWS.md §4).
+  if (isSignedOut(account) && !running.has(account.id) && !signInOff()) {
+    // Another account is opening, or this was clicked twice: no question on top of that.
+    if (opening || document.querySelector('dialog[open]:not(#tour)') || !await signIn(account, true)) return;
+  }
   button.disabled = true; // no double launch while Claude starts
   await openNow(account.id, at).finally(() => { button.disabled = false; });
 }
@@ -593,12 +598,15 @@ const dialogInput = byId<HTMLInputElement>('dialog-input');
 const dialogConfirm = byId<HTMLButtonElement>('dialog-confirm');
 byId('dialog-cancel').textContent = strings.cancel;
 byId('dialog-cancel').addEventListener('click', () => dialog.close());
+byId('dialog-other').addEventListener('click', () => dialog.close('other'));
 
 /** Resolves with the typed text (or '' without a field) on confirm, null on cancel. */
 function ask(opts: {
   title: string; body?: string; value?: string; confirm: string; danger?: boolean; cancel?: boolean;
   /** Cancel in red (Receive memories warning). */
   cancelDanger?: boolean;
+  /** A third button. It closes the dialog like Cancel, with `dialog.returnValue` "other". */
+  other?: string;
 }): Promise<string | null> {
   byId('dialog-title').textContent = opts.title;
   byId('dialog-body').textContent = opts.body ?? '';
@@ -606,6 +614,8 @@ function ask(opts: {
   dialogInput.value = opts.value ?? '';
   dialogConfirm.textContent = opts.confirm;
   dialogConfirm.classList.toggle('danger', opts.danger === true);
+  byId('dialog-other').textContent = opts.other ?? '';
+  byId('dialog-other').hidden = !opts.other;
   byId('dialog-cancel').hidden = opts.cancel === false;
   byId('dialog-cancel').classList.toggle('danger', opts.cancelDanger === true);
   dialog.returnValue = '';
@@ -1200,13 +1210,19 @@ async function addNew(): Promise<void> {
   await startSignIn({ label: details.name, email: details.email, realName: details.realName ?? '' });
 }
 
-async function signIn(account: Account): Promise<void> {
-  if (await explainSignInOff()) return;
-  const ok = await ask({ title: strings.signIn.title(cardName(account)), body: strings.signIn.body, confirm: strings.signIn.start });
-  if (ok === null) return;
+/** `opening`: the card of a signed-out account was clicked. True when it must open anyway. */
+async function signIn(account: Account, opening = false): Promise<boolean> {
+  // Not awaited when it is on: the question must be on screen before the next click counts.
+  if (signInOff()) { await explainSignInOff(); return false; }
+  const text = strings.signIn;
+  const ok = await ask(opening
+    ? { title: text.ended.title(cardName(account)), body: `${text.ended.body}\n\n${text.body}`, confirm: strings.menu.signIn, other: text.ended.open }
+    : { title: text.title(cardName(account)), body: text.body, confirm: text.start });
+  if (ok === null) return dialog.returnValue === 'other';
   const copied = account.email && state.settings?.copyEmail
     ? await api.settings?.copyEmail(account.id).catch(() => false) : false;
   await startSignIn({ accountId: account.id }, copied);
+  return false;
 }
 
 /** True between the click and the reply: "starting" steps are shown only then (never a stale one later). */

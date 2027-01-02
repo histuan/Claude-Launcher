@@ -343,6 +343,15 @@ pub fn profile_account_keys(profile_dir: &Path) -> Option<Vec<String>> {
     }
 }
 
+/// Whether Claude wrote in `<profile>\config.json` that its window was last signed out. The cookie and the account keys
+/// stay there after the session ends inside Claude. A missing key says nothing.
+pub fn session_ended(profile_dir: &Path) -> bool {
+    fs::read_to_string(profile_dir.join("config.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|config| config["windowSizeWasSignedIn"] == false)
+}
+
 /// First account-related key name in `config_json` not in `baseline` (values are never read).
 pub fn new_account_key(baseline: &[String], config_json: &str) -> Option<String> {
     account_key_names(config_json)?
@@ -794,6 +803,28 @@ mod tests {
             leftover.is_empty(),
             "temporary copy must be deleted even after panic"
         );
+    }
+
+    #[test]
+    fn only_a_clear_signed_out_window_means_the_session_ended() {
+        let dir = std::env::temp_dir().join(format!("claude-ended-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!session_ended(&dir), "no config.json");
+        for (text, ended) in [
+            (
+                r#"{"windowSizeWasSignedIn":false,"lastKnownAccountUuid":"x"}"#,
+                true,
+            ),
+            (r#"{"windowSizeWasSignedIn":true}"#, false),
+            (r#"{"windowSizeWasSignedIn":null}"#, false),
+            (r#"{"locale":"en"}"#, false),
+            ("[]", false),
+            (r#"{"windowSizeWas"#, false),
+        ] {
+            fs::write(dir.join("config.json"), text).unwrap();
+            assert_eq!(session_ended(&dir), ended, "{text}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

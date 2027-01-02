@@ -24,6 +24,8 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - Three new looks: **Light**, **Graphite** and **System**, which follows Windows. Today's look stays the default.
 - **Privacy mode** hides e-mails, photos and real names, for screenshots and shared screens.
 - A closed card says **how long ago** the account was opened.
+- Clicking the card of a signed-out account offers **Sign in again**, because signing in on Claude's own screen does not work
+  there.
 - **Running (hidden)** on the card of an account whose Claude is open without a window. Clicking the card shows it.
 - The launcher points out an email that another card already uses.
 - The launcher speaks **Portuguese (Brazil)**: it follows the language of Windows, or the one picked in Settings.
@@ -36,6 +38,7 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - The Claude window to sign in sometimes did not open. The launcher now opens Claude once more when no window shows after
   about 3 seconds.
 - If the record of an unfinished sign-in is lost, the launcher shows where the main profile is and where to put it back.
+- A card kept looking signed in after the session ended inside Claude. It now says **Not signed in** (#59).
 
 ### Changed
 
