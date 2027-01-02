@@ -4,26 +4,59 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::disk::Disk;
 use super::marker::{Marker, Paths, State};
-use super::{recover_pending, Notice, Programs, SignIn};
+use super::{recover_pending, Notice, Programs, RecoveryChoice, SignIn, StartupOutcome};
 use crate::api::{Account, MarkerAccount, SignInStatus};
 use crate::store::{self, ConfigStore};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Thread-safe interior mutability for `Disk::faults` so `Disk` stays `Send + Sync` in test builds.
+#[derive(Default)]
+pub struct SyncCell<T>(Mutex<T>);
+
+impl<T: Copy> SyncCell<T> {
+    pub fn get(&self) -> T {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set(&self, val: T) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = val;
+    }
+
+    pub fn replace(&self, val: T) -> T {
+        std::mem::replace(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()), val)
+    }
+}
+
+#[derive(Default)]
+pub struct SyncRef<T>(Mutex<T>);
+
+impl<T> SyncRef<T> {
+    pub fn borrow(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn borrow_mut(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// What the test makes go wrong on the disk.
 #[derive(Default)]
 pub struct Faults {
     /// Changes still allowed before the launcher "dies": every later change fails, as if the process were gone.
-    pub allowed: Cell<Option<usize>>,
-    pub died: Cell<bool>,
+    pub allowed: SyncCell<Option<usize>>,
+    pub died: SyncCell<bool>,
     /// Windows error for every change of this kind whose path contains this text.
-    pub fail: RefCell<Option<(&'static str, String, i32)>>,
-    pub profiles_on_other_drive: Cell<bool>,
-    pub main_on_other_drive: Cell<bool>,
+    pub fail: SyncRef<Option<(&'static str, String, i32)>>,
+    pub profiles_on_other_drive: SyncCell<bool>,
+    pub main_on_other_drive: SyncCell<bool>,
+    pub free_bytes: SyncRef<Option<Result<u64, i32>>>,
 }
 
 impl Faults {
@@ -253,7 +286,15 @@ impl World {
     }
 
     pub fn startup(&self) -> Option<Notice> {
-        self.flow(|f| recover_pending(f, &|_| self.asked.set(self.asked.get() + 1)))
+        self.flow(|f| {
+            match recover_pending(f, &|_, _| {
+                self.asked.set(self.asked.get() + 1);
+                RecoveryChoice::Restore
+            }) {
+                StartupOutcome::Done { .. } | StartupOutcome::Continue(_) => None,
+                StartupOutcome::Notice(notice) => Some(notice),
+            }
+        })
     }
 
     /// Every whole or partial profile under the temporary folder that belongs to `who`.

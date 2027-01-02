@@ -338,6 +338,41 @@ pub fn profile_account_keys(profile_dir: &Path) -> Option<Vec<String>> {
     }
 }
 
+/// First account-related key name in `config_json` not in `baseline` (values are never read).
+pub fn new_account_key(baseline: &[String], config_json: &str) -> Option<String> {
+    account_key_names(config_json)?
+        .into_iter()
+        .find(|key| !baseline.iter().any(|b| b == key))
+}
+
+/// Reads `<profile>\config.json` and returns the first new account-related key name not in `baseline`.
+pub fn profile_new_account_key(profile_dir: &Path, baseline: &[String]) -> Option<String> {
+    let text = fs::read_to_string(profile_dir.join("config.json")).ok()?;
+    new_account_key(baseline, &text)
+}
+
+/// Stat-only fingerprint (mtime + size) of `<profile>\Network\Cookies` and its `-journal` / `-wal`.
+/// Never opens the files while Claude runs. Missing files show as `"-"`.
+pub fn cookie_db_stats(profile_dir: &Path) -> String {
+    let net = profile_dir.join("Network");
+    ["Cookies", "Cookies-journal", "Cookies-wal"]
+        .iter()
+        .map(|name| {
+            fs::metadata(net.join(name))
+                .and_then(|meta| {
+                    let mtime = meta.modified()?;
+                    let nanos = mtime
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos();
+                    Ok(format!("{nanos}:{}", meta.len()))
+                })
+                .unwrap_or_else(|_| "-".to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 /// Card state from two signals (guard 3): a found cookie = SignedIn; SignedOut only when both agree
 /// (missing/expired/empty cookie AND readable config.json with zero account keys); disagreement or
 /// unreadable config.json = Unknown.
@@ -856,5 +891,37 @@ mod tests {
                 CardState::SignedOut
             );
         }
+    }
+
+    #[test]
+    fn new_account_key_and_cookie_db_stats_detect_changes_without_opening_cookies() {
+        let baseline = vec!["lastKnownAccountUuid".to_string()];
+        assert_eq!(
+            new_account_key(&baseline, r#"{"locale":"en","lastKnownAccountUuid":null}"#),
+            None
+        );
+        assert_eq!(
+            new_account_key(
+                &baseline,
+                r#"{"locale":"en","lastKnownAccountUuid":"x","oauth:tokenCacheV2":"secret"}"#
+            ),
+            Some("oauth:tokenCacheV2".to_string())
+        );
+        assert_eq!(
+            new_account_key(&[], r#"{"locale":"en","lastKnownAccountUuid":"x"}"#),
+            Some("lastKnownAccountUuid".to_string())
+        );
+        assert_eq!(new_account_key(&[], "not json"), None);
+
+        let profile = TestDir::new("cookie-stats");
+        assert_eq!(cookie_db_stats(profile.path()), "-|-|-");
+        let net = profile.path().join("Network");
+        fs::create_dir_all(&net).unwrap();
+        fs::write(net.join("Cookies"), "startup").unwrap();
+        let before = cookie_db_stats(profile.path());
+        assert_ne!(before, "-|-|-");
+        fs::write(net.join("Cookies-wal"), "more bytes").unwrap();
+        let after = cookie_db_stats(profile.path());
+        assert_ne!(after, before);
     }
 }

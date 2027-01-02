@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -130,8 +130,8 @@ pub struct AccountsState {
     /// A process query already worked, so `last_running` is real (an empty list means nothing is open).
     running_known: AtomicBool,
     last_running: Mutex<Vec<String>>,
-    /// Shared lock preventing open, close and remove from running at the same time.
-    action_busy: Arc<AtomicBool>,
+    /// Shared lock preventing open, close, remove and sign-in start from running at the same time.
+    action_busy: Arc<AtomicU8>,
     first_state_timing: OnceLock<(u128, u128)>,
     first_process_query: AtomicBool,
     process_query_failing: AtomicBool,
@@ -139,21 +139,35 @@ pub struct AccountsState {
     sign_in_refuses: fn(Action, &Account) -> bool,
 }
 
-struct ActionGuard {
-    flag: Arc<AtomicBool>,
+const ACTION_IDLE: u8 = 0;
+const ACTION_ACCOUNT: u8 = 1;
+const ACTION_SIGN_IN: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BusyHolder {
+    Account,
+    SignIn,
+}
+
+pub(crate) struct ActionGuard {
+    flag: Arc<AtomicU8>,
     release: bool,
 }
 
 impl ActionGuard {
-    fn try_acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
-        if flag.swap(true, Ordering::SeqCst) {
-            None
-        } else {
-            Some(Self {
+    fn try_acquire(flag: &Arc<AtomicU8>, holder: u8) -> Result<Self, BusyHolder> {
+        match flag.compare_exchange(ACTION_IDLE, holder, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => Ok(Self {
                 flag: Arc::clone(flag),
                 release: true,
-            })
+            }),
+            Err(ACTION_SIGN_IN) => Err(BusyHolder::SignIn),
+            Err(_) => Err(BusyHolder::Account),
         }
+    }
+
+    fn try_acquire_account(flag: &Arc<AtomicU8>) -> Result<Self, BusyHolder> {
+        Self::try_acquire(flag, ACTION_ACCOUNT)
     }
 
     fn keep_locked(&mut self) {
@@ -164,7 +178,7 @@ impl ActionGuard {
 impl Drop for ActionGuard {
     fn drop(&mut self) {
         if self.release {
-            self.flag.store(false, Ordering::SeqCst);
+            self.flag.store(ACTION_IDLE, Ordering::SeqCst);
         }
     }
 }
@@ -219,7 +233,7 @@ impl AccountsState {
             cards_shown: AtomicBool::new(false),
             running_known: AtomicBool::new(false),
             last_running: Mutex::new(Vec::new()),
-            action_busy: Arc::new(AtomicBool::new(false)),
+            action_busy: Arc::new(AtomicU8::new(ACTION_IDLE)),
             first_state_timing: OnceLock::new(),
             first_process_query: AtomicBool::new(false),
             process_query_failing: AtomicBool::new(false),
@@ -246,6 +260,12 @@ impl AccountsState {
 
     pub fn card_checks(&self, accounts: &[Account], running_ids: &[String]) -> CardChecks {
         self.signed_in.cards(accounts, running_ids)
+    }
+
+    /// Reserves the shared action lock while starting a sign-in so open/close/remove cannot run
+    /// concurrently (and refuses sign-in while an account action or exit lock is active).
+    pub(crate) fn try_acquire_sign_in_action(&self) -> Option<ActionGuard> {
+        ActionGuard::try_acquire(&self.action_busy, ACTION_SIGN_IN).ok()
     }
 
     pub fn unknown_accounts(&self, accounts: &[Account]) -> Vec<String> {
@@ -294,13 +314,13 @@ impl AccountsState {
     fn check_signed_in_if_ready(&self, accounts: &[Account], running_ids: &[String]) {
         if self.cards_shown.load(Ordering::SeqCst)
             && self.running_known.load(Ordering::SeqCst)
-            && !self.action_busy.load(Ordering::SeqCst)
+            && self.action_busy.load(Ordering::SeqCst) == ACTION_IDLE
         {
             self.signed_in.check(accounts, running_ids);
         }
     }
 
-    fn forget_signed_in(&self, id: &str) {
+    pub fn forget_signed_in(&self, id: &str) {
         self.signed_in.forget(id);
     }
 
@@ -502,7 +522,9 @@ pub fn build_state(
         simulated: false,
         sign_in_log: store.sign_in_log_path(),
         timings_log: store.timings_log_path(),
-        sign_in: None,
+        sign_in: app
+            .try_state::<sign_in::SignInManager>()
+            .and_then(|s| s.current_status()),
         version: app.package_info().version.to_string(),
     }
 }
@@ -906,13 +928,13 @@ pub fn set_details(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct OpenOutcome {
-    error: Option<ActionError>,
-    should_exit: bool,
+pub(crate) struct OpenOutcome {
+    pub(crate) error: Option<ActionError>,
+    pub(crate) should_exit: bool,
 }
 
 /// Core open-account flow with injectable system hooks for deterministic unit testing.
-fn execute_open_account<FFind, FDir, FLaunch, FFront>(
+pub(crate) fn execute_open_account<FFind, FDir, FLaunch, FFront>(
     accounts_state: &AccountsState,
     cfg: &LauncherConfig,
     id: &str,
@@ -927,11 +949,20 @@ where
     FLaunch: FnOnce(&str, Option<&str>) -> std::io::Result<Option<u32>>,
     FFront: FnOnce(u32) -> bool,
 {
-    let Some(mut guard) = ActionGuard::try_acquire(&accounts_state.action_busy) else {
-        return OpenOutcome {
-            error: None,
-            should_exit: false,
-        };
+    let mut guard = match ActionGuard::try_acquire_account(&accounts_state.action_busy) {
+        Ok(guard) => guard,
+        Err(BusyHolder::SignIn) => {
+            return OpenOutcome {
+                error: Some(ActionError::Pending),
+                should_exit: false,
+            };
+        }
+        Err(BusyHolder::Account) => {
+            return OpenOutcome {
+                error: None,
+                should_exit: false,
+            };
+        }
     };
 
     let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
@@ -1104,7 +1135,7 @@ fn log_account_action(
 }
 
 /// Core close-account flow with injectable process closer and shared action lock.
-fn execute_close_account<FClose>(
+pub(crate) fn execute_close_account<FClose>(
     accounts_state: &AccountsState,
     cfg: &LauncherConfig,
     id: &str,
@@ -1115,9 +1146,16 @@ where
     FClose: FnOnce(Option<&str>, Option<&str>) -> Result<bool, ProcessQueryError>,
 {
     let t0 = Instant::now();
-    let Some(_guard) = ActionGuard::try_acquire(&accounts_state.action_busy) else {
-        log_account_action(log, "close account", id, "busy", t0);
-        return None;
+    let _guard = match ActionGuard::try_acquire_account(&accounts_state.action_busy) {
+        Ok(guard) => guard,
+        Err(BusyHolder::SignIn) => {
+            log_account_action(log, "close account", id, "pending", t0);
+            return Some(ActionError::Pending);
+        }
+        Err(BusyHolder::Account) => {
+            log_account_action(log, "close account", id, "busy", t0);
+            return None;
+        }
     };
 
     let Some(account) = cfg.accounts.iter().find(|a| a.id == id) else {
@@ -1152,7 +1190,7 @@ where
 /// Core remove-account flow with shared action lock, strict pre-delete re-check, folder delete,
 /// photo cleanup and card removal (order matches Electron's `removeProfile` + `removeExisting`).
 #[allow(clippy::too_many_arguments)]
-fn execute_remove_account<FRunning, FClose, FDelete>(
+pub(crate) fn execute_remove_account<FRunning, FClose, FDelete>(
     store: &ConfigStore,
     accounts_state: &AccountsState,
     id: &str,
@@ -1168,9 +1206,16 @@ where
     FDelete: FnOnce(&str) -> std::io::Result<()>,
 {
     let t0 = Instant::now();
-    let Some(_guard) = ActionGuard::try_acquire(&accounts_state.action_busy) else {
-        log_account_action(log, "remove account", id, "busy", t0);
-        return None;
+    let _guard = match ActionGuard::try_acquire_account(&accounts_state.action_busy) {
+        Ok(guard) => guard,
+        Err(BusyHolder::SignIn) => {
+            log_account_action(log, "remove account", id, "pending", t0);
+            return Some(ActionError::Pending);
+        }
+        Err(BusyHolder::Account) => {
+            log_account_action(log, "remove account", id, "busy", t0);
+            return None;
+        }
     };
 
     let cfg = store.current();
