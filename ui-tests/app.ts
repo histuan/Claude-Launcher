@@ -148,6 +148,7 @@ export async function openCardMenu(page: Page, cardIndex: number): Promise<void>
 }
 
 export async function dropMemoryZip(page: Page, base64: string, fileName = 'claude-memory.zip'): Promise<void> {
+  await page.locator('#memories').waitFor(); // a file for a dialog still opening is left out
   await page.evaluate(([b64, name]) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const dt = new DataTransfer();
