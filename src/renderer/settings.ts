@@ -17,6 +17,9 @@ export async function applyTheme(api: LauncherApi, settings: Settings): Promise<
   await api.settings?.titleBar({ dark: shown !== 'light', background, foreground });
 }
 
+/** A photo is at most 2 MB, and nearly all are far smaller. */
+const MAX_IMPORT_BYTES = 30 * 1024 * 1024;
+
 interface Row { label: string; hint?: string; control: HTMLElement }
 
 function row({ label, hint, control }: Row, id: string): HTMLElement {
@@ -50,6 +53,7 @@ export class SettingsPage {
     private readonly closed: () => void,
     private readonly confirmReset: () => Promise<boolean>,
     private readonly tour: () => void,
+    private readonly say: (text: string) => void,
   ) {
     this.settings = initial;
     this.page.hidden = true;
@@ -173,6 +177,38 @@ export class SettingsPage {
     }
   }
 
+  private async exportCards(): Promise<void> {
+    this.error.textContent = '';
+    await this.api.settings!.exportCards().then((file) => this.say(text.exported(file)), () => this.fail(text.exportFailed));
+  }
+
+  private async importCards(): Promise<void> {
+    this.error.textContent = '';
+    const input = h('input', { type: 'file', accept: '.json' });
+    input.addEventListener('change', () => void this.importFile(input.files![0]!));
+    input.click();
+  }
+
+  private async importFile(file: File): Promise<void> {
+    let message = text.importFailed;
+    const imported = await this.queue(async () => {
+      const result = file.size > MAX_IMPORT_BYTES ? null : await this.api.settings!.importCards(await file.text());
+      if (!result) {
+        message = text.notExported;
+        throw new Error(message);
+      }
+      message = text.imported(result.added);
+      this.spoken = result.state.language ?? language;
+      this.settings = result.state.settings ?? this.settings;
+      void applyTheme(this.api, this.settings).catch(() => undefined);
+      this.changed(result.state);
+    });
+    this.draw();
+    this.page.querySelector<HTMLElement>('#setting-import')?.focus();
+    if (imported) this.say(message);
+    else this.fail(message);
+  }
+
   private async openLogs(): Promise<void> {
     this.error.textContent = '';
     await this.api.settings!.openLogFolder().catch(() => this.fail(text.logsFailed));
@@ -211,6 +247,9 @@ export class SettingsPage {
       row({ label: text.atLogin, control: this.toggle(this.atLogin, (on) => this.setAtLogin(on)) }, 'setting-at-login'),
       row({ label: text.logs, hint: text.logsHint, control: this.button(text.openLogs, () => this.openLogs()) }, 'setting-logs'),
       row({ label: text.reset, hint: text.resetHint, control: this.button(text.resetButton, () => this.reset()) }, 'setting-reset'),
+      h('h2', {}, text.otherPc),
+      row({ label: text.exportCards, hint: text.exportHint, control: this.button(text.exportButton, () => this.exportCards()) }, 'setting-export'),
+      row({ label: text.importCards, hint: text.importHint, control: this.button(text.importButton, () => this.importCards()) }, 'setting-import'),
       h('h2', {}, text.help),
       row({ label: text.tour, hint: text.tourHint, control: this.button(text.tourButton, async () => { this.close(); this.tour(); }) }, 'setting-tour'),
       row({ label: text.report, hint: text.reportHint, control: this.button(text.reportButton, () => this.reportProblem()) }, 'setting-report'),

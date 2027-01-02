@@ -1653,7 +1653,7 @@ if (state.settings && api.settings) {
     (openedFrom?.isConnected ? openedFrom : gear).focus();
   }, async () => await ask({
     title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
-  }) !== null, startTour);
+  }) !== null, startTour, toast);
   if (state.antigravity) {
     appSwitch = new AppSwitch(state.settings.provider, (provider) => {
       closeMenu();
