@@ -328,12 +328,17 @@ impl AccountsState {
         self.signed_in.forget(id);
     }
 
-    /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
     /// An account is being opened, closed, removed or signed in.
     pub fn is_action_busy(&self) -> bool {
         self.action_busy.load(Ordering::SeqCst) != ACTION_IDLE
     }
 
+    /// Nothing of that begins while the answer is kept. None when something already did.
+    pub fn hold_actions(&self) -> Option<impl Sized> {
+        ActionGuard::try_acquire_account(&self.action_busy).ok()
+    }
+
+    /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
     pub fn allow_actions(&self) {
         self.action_busy.store(ACTION_IDLE, Ordering::SeqCst);
     }
