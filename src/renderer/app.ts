@@ -18,6 +18,7 @@ import { AppSwitch } from './appSwitch.js';
 import { h } from './dom.js';
 import { applyTheme, SettingsPage } from './settings.js';
 import { strings } from './strings.js';
+import { Tour, type TourStep } from './tour.js';
 import { releaseList } from './whatsNew.js';
 
 declare global {
@@ -345,6 +346,7 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   if (!cardsSame) {
     closeMenu(); // its card is about to be replaced
     renderCards();
+    tour.refresh();
   }
   // Not while the person is typing a name (the field would vanish).
   if (nameChanged && !byId('name-wrap').querySelector('input')) renderName();
@@ -516,11 +518,12 @@ menu.addEventListener('keydown', (e) => {
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {
-  const target = e.target as Node;
-  if (menuOwner && !menu.contains(target) && !menuOwner.contains(target)) closeMenu();
+  const target = e.target as Element;
+  // The tour shows the menu and closes it by itself.
+  if (menuOwner && !menu.contains(target) && !menuOwner.contains(target) && !target.closest('#tour')) closeMenu();
 });
-window.addEventListener('resize', () => closeMenu());
-byId('cards').addEventListener('scroll', () => closeMenu());
+window.addEventListener('resize', () => { closeMenu(); tour.refresh(); });
+byId('cards').addEventListener('scroll', () => { closeMenu(); tour.refresh(); });
 
 // ---------- Focus back to what opened a dialog (0.7.0) ----------
 // Cards are drawn again after most actions, so the opener is also found again by its data-focus-key (the card's ⋯
@@ -1314,7 +1317,9 @@ async function openRequested(): Promise<void> {
       if (!request) continue;
       askedAgain = true;
       // Something is being asked or done here: the launcher came to the front and that goes first.
-      if (!document.querySelector('dialog[open]')) await openRequest(request);
+      if (document.querySelector('dialog[open]:not(#tour)')) continue;
+      tour.stop(); // it only shows
+      await openRequest(request);
     }
   } finally {
     serving = false;
@@ -1456,20 +1461,84 @@ function openWhatsNew(title: string, entries: ChangelogEntry[], newVersions: str
   whatsNewClose.focus();
 }
 
-/** Once after an update: the whole history, the versions new since the last one seen tagged "New" (1.0.4).
+/** True when it opened. Once after an update: the whole history, the versions new since the last one seen tagged "New" (1.0.4).
  *  Never on top of another dialog; the version counts as seen only when the dialog opens. */
-async function showWhatsNew(): Promise<void> {
+async function showWhatsNew(): Promise<boolean> {
   const fresh = await api.whatsNew().catch(() => []);
-  if (fresh.length === 0) return;
+  if (fresh.length === 0) return false;
   const history = await api.history().catch(() => []);
   while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 1_000));
   openWhatsNew(strings.whatsNew.title(state.version), history.length > 0 ? history : fresh, fresh.map((e) => e.version));
   void api.whatsNewSeen();
+  return true;
 }
 
 /** The "What's new" corner link (1.0.4): the whole history (an empty list shows one line and the two links). */
 async function showHistory(): Promise<void> {
   openWhatsNew(strings.whatsNew.historyTitle, await api.history().catch(() => []));
+}
+
+// ---------- First-run tour (1.5.0) ----------
+
+const tourOffer = byId('tour-offer');
+tourOffer.setAttribute('aria-label', strings.tour.offerLabel);
+byId('tour-start').textContent = strings.tour.start;
+byId('tour-refuse').textContent = strings.tour.refuse;
+byId('tour-start').addEventListener('click', () => startTour());
+byId('tour-refuse').addEventListener('click', () => {
+  gear.focus();
+  tourAnswered();
+  toast(strings.tour.later);
+});
+const tour = new Tour(byId<HTMLDialogElement>('tour'), () => closeMenu(), (finished) => { if (!finished) toast(strings.tour.later); });
+const aroundTour = new ResizeObserver(() => tour.refresh()); // the name or the update link may come late
+for (const part of document.querySelectorAll('.greeting, .corner')) aroundTour.observe(part);
+
+/** Offered until it is taken or refused, then never again. Not when it cannot be saved either: only until it closes. */
+function tourAnswered(): void {
+  tourOffer.hidden = true;
+  if (!state.settings || state.settings.tourOffered) return;
+  state.settings.tourOffered = true;
+  void api.settings?.set({ tourOffered: true }).catch(() => undefined);
+}
+
+function startTour(): void {
+  gear.focus(); // where the focus goes back to, and where the tour is found again
+  tourAnswered();
+  const named = (name: string) => () => [document.querySelector(`[data-tour="${name}"]`)];
+  const text = strings.tour.steps;
+  const step = ({ title, text: body }: { title: string; text: string }, parts: TourStep['parts'], enter?: () => void): TourStep => (
+    { title, text: aboutApp(body), parts, enter });
+  // An added account shows more in its menu than Main.
+  const owner = (): HTMLElement | null => {
+    const all = byId('cards').querySelectorAll<HTMLElement>('.card-menu');
+    return all[1] ?? all[0] ?? null;
+  };
+  tour.start([
+    step(text.greeting, () => [...document.querySelectorAll('[data-tour="greeting"] > *')]),
+    // One card: a whole row leaves no room beside it in a small window.
+    step(text.cards, () => [document.querySelector('[data-tour="cards"] .card')], () => byId('cards').scrollTo({ left: 0 })),
+    { ...text.switch, parts: named('switch') },
+    step(text.menu, () => [owner(), menu], () => {
+      const button = owner();
+      const account = shownAccounts().find((a) => a.id === button?.parentElement?.dataset.id);
+      if (!button || !account || menuOwner) return;
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      openMenu(account, button);
+    }),
+    step(inAntigravity() ? text.addAntigravity : text.add, named('add')),
+    step(text.settings, named('settings')),
+    step(text.corner, named('corner')),
+  ], openModal);
+}
+
+/** A line in the corner, so it is never in the way of opening an account. */
+async function offerTour(updated: boolean): Promise<void> {
+  if (!state.settings || state.settings.tourOffered) return;
+  while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 500));
+  if (state.settings.tourOffered) return;
+  byId('tour-offer-text').textContent = updated ? strings.tour.offerUpdated : strings.tour.offerNew;
+  tourOffer.hidden = false;
 }
 
 // ---------- Start ----------
@@ -1519,7 +1588,7 @@ if (state.settings && api.settings) {
     (openedFrom?.isConnected ? openedFrom : gear).focus();
   }, async () => await ask({
     title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
-  }) !== null);
+  }) !== null, startTour);
   if (state.antigravity) {
     appSwitch = new AppSwitch(state.settings.provider, (provider) => {
       closeMenu();
@@ -1564,4 +1633,4 @@ setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot 
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
 void Promise.resolve(api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined))).catch(() => undefined)
-  .then(openRequested).catch(() => undefined).then(showWhatsNew);
+  .then(openRequested).catch(() => undefined).then(showWhatsNew).then(offerTour).catch(() => undefined);

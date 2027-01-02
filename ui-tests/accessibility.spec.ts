@@ -25,6 +25,7 @@ const MAIN_SCREENS = [
   'notice',
   'apps-claude',
   'apps-antigravity',
+  'tour-offer',
 ] as const;
 
 const MENU_SCREENS = ['menu-running', 'menu-settings', 'menu-signed-out', 'menu-sources'] as const;
@@ -231,6 +232,17 @@ test.describe('Accessibility audit (axe-core)', () => {
     await page.locator('#memories-next').click();
     await expect(page.locator('#memories-split')).toBeVisible();
     await expectAccessible(page, 'dialog-memories-step2-multiparts');
+  });
+
+  test('the tour, and its offer', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mountLauncher(page, { offerTour: true, state: { settings: { ...DEFAULT_SETTINGS } } });
+    await expect(page.locator('#tour-offer')).toBeVisible();
+    await expectAccessible(page, 'tour-offer');
+    await page.click('#tour-start');
+    await expectAccessible(page, 'tour-first-step');
+    for (let i = 0; i < 2; i += 1) await page.keyboard.press('ArrowRight');
+    await expectAccessible(page, 'tour-card-menu');
   });
 
   test('update and what\'s new dialogs', async ({ page }) => {

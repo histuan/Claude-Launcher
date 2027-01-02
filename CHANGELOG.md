@@ -23,6 +23,7 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - Each card can have its own **color**, and the cards can be **put in another order**: drag them, or press Alt + arrows.
 - Three new looks: **Light**, **Graphite** and **System**, which follows Windows. Today's look stays the default.
 - **Privacy mode** hides e-mails, photos and real names, for screenshots and shared screens.
+- A one-minute **tour** of every part of the window, offered once and always in Settings → Help.
 
 ### Fixed
 

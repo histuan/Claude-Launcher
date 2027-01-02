@@ -126,7 +126,8 @@ Read: `docs/ideas/shortcuts.md`, the Phase 7 research answers (`docs/perf/README
 
 Read: `docs/ideas/onboarding.md`.
 
-- Offer on a fresh install only; "Not now" points to Settings → Help; the tour can start again from there.
+- Offered once to everyone, new installs and updates, as a line in the corner; "Not now" points to Settings → Help, and the
+  tour can start again from there.
 - Spotlight + coach-mark tour over every part of the app, keyboard and screen-reader friendly, reduced motion
   respected; nothing that changes accounts runs during it.
 

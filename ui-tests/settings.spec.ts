@@ -145,7 +145,8 @@ test.describe('Settings', () => {
     await expect(page.getByLabel('Warm dark')).toBeChecked();
     await expect(page.getByLabel('Open when Windows starts')).not.toBeChecked();
     const calls = await mock.getCalls(page);
-    const { provider: _side, ...defaults } = DEFAULT_SETTINGS; // whose accounts are on screen is not a setting to put back
+    // Not settings to put back: whose accounts are on screen, and that the tour was already offered.
+    const { provider: _side, tourOffered: _tour, ...defaults } = DEFAULT_SETTINGS;
     expect(calls.settings).toEqual([defaults]);
     expect(calls.atLogin).toEqual([true, false]);
     expect(await background(page)).toBe('rgb(38, 38, 36)');

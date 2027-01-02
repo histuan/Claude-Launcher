@@ -16,11 +16,14 @@ export interface Settings {
   copyEmail: boolean;
   /** 2.0.0: the side of the switch. It always says claude while there is nothing of Antigravity to show. */
   provider: Provider;
+  /** 1.5.0: the first-run tour was taken or refused, so it is not offered again. */
+  tourOffered: boolean;
 }
 
 /** What the launcher did before there were settings, plus the copied e-mail. */
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'warm', privacy: false, greeting: 'varied', afterOpen: 'close', copyEmail: true, provider: 'claude',
+  tourOffered: false,
 };
 
 /** The palette on screen: "system" follows Windows (light, or the warm dark one). Antigravity has its own. */

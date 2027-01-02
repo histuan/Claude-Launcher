@@ -48,6 +48,7 @@ export class SettingsPage {
     private readonly changed: (state: LauncherState) => void,
     private readonly closed: () => void,
     private readonly confirmReset: () => Promise<boolean>,
+    private readonly tour: () => void,
   ) {
     this.settings = initial;
     this.page.hidden = true;
@@ -140,7 +141,8 @@ export class SettingsPage {
 
   private async reset(): Promise<void> {
     if (!await this.confirmReset()) return;
-    const { provider: _side, ...defaults } = DEFAULT_SETTINGS; // the side on screen stays
+    // The side on screen stays, and the tour is not offered again.
+    const { provider: _side, tourOffered: _tour, ...defaults } = DEFAULT_SETTINGS;
     const saved = await this.set(defaults);
     if (!saved || (this.atLogin && !await this.setAtLogin(false))) return;
     this.draw();
@@ -190,6 +192,8 @@ export class SettingsPage {
       row({ label: text.atLogin, control: this.toggle(this.atLogin, (on) => this.setAtLogin(on)) }, 'setting-at-login'),
       row({ label: text.logs, hint: text.logsHint, control: this.button(text.openLogs, () => this.openLogs()) }, 'setting-logs'),
       row({ label: text.reset, hint: text.resetHint, control: this.button(text.resetButton, () => this.reset()) }, 'setting-reset'),
+      h('h2', {}, text.help),
+      row({ label: text.tour, hint: text.tourHint, control: this.button(text.tourButton, async () => { this.close(); this.tour(); }) }, 'setting-tour'),
     ));
   }
 

@@ -26,7 +26,7 @@ function half(el: HTMLElement, provider: Provider, copy: string): HTMLElement {
 export class AppSwitch {
   private readonly buttons = PROVIDERS.map((p) => half(h('button', { type: 'button', role: 'radio' }), p, 'grey') as HTMLButtonElement);
   private readonly lit = h('div', { class: 'lit', 'aria-hidden': 'true' }, h('i'), ...PROVIDERS.map((p) => half(h('span'), p, 'lit')));
-  readonly element = h('div', { class: 'app-switch', role: 'radiogroup', 'aria-label': strings.apps.label }, ...this.buttons, this.lit);
+  readonly element = h('div', { class: 'app-switch', 'data-tour': 'switch', role: 'radiogroup', 'aria-label': strings.apps.label }, ...this.buttons, this.lit);
   /** From 0 (the first side is lit) to 1, while the pointer drags it. */
   private drag: { x: number; at: number | null } | null = null;
 
