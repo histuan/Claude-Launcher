@@ -168,12 +168,12 @@ for (let n = 1; n <= 10; n++) {
     const timer = setInterval(() => {
       const all = readFileSync(log, 'utf8');
       const short = all.slice(seen).replace(/C:\\Users\\runneradmin\\AppData\\Local/g, '%L').replace(/"|\r/g, '').split('\n')
-        .filter((l) => l && !/--type=|conhost|\bcurl/.test(l)).map((l) => l.slice(0, 120)).join(' | ');
+        .filter((l) => /!RM|Setup-90|Uninstall Multi|UPDATED|FAILED/.test(l)).map((l) => l.slice(0, 120)).join(' | ');
       if (!short) return;
       seen = all.length;
       for (let i = 0; i < Math.min(short.length, 405); i += 135) post(`${n}.${sent++} ${short.slice(i, i + 130)}`);
-    }, 1000);
-    setTimeout(() => clearInterval(timer), 20_000);
+    }, 200);
+    setTimeout(() => clearInterval(timer), 15_000);
   };
   mark('start');
   feed = '';
@@ -185,13 +185,14 @@ for (let n = 1; n <= 10; n++) {
   const cache = /^updaterCacheDirName:.*$/m.exec(readFileSync(yml, 'utf8'))![0];
   writeFileSync(yml, `provider: generic\nurl: http://127.0.0.1:8123\n${cache}\n`);
   feed = nextDir;
+  const holders = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.resolve('app-tests/holders.ps1'), oldExe, log], { stdio: 'ignore' });
   start(oldExe, ['--remote-debugging-port=9444']);
   const { page } = await connect(9444); mark('connected');
   await page.locator('#update-install').waitFor({ timeout: 60_000 });
   mark('click');
   await page.click('#update-install');
   const ok = await until('new', () => existsSync(exe) && running(exe).length > 0, 60_000).then(() => true, () => false);
-  mark(ok ? 'UPDATED' : 'FAILED');
+  mark(ok ? 'UPDATED' : 'FAILED'); holders.kill();
   console.log(n, ok ? 'updated' : 'FAILED');
   if (!ok) {
     failed += 1;

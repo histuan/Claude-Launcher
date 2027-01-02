@@ -5,65 +5,12 @@ on:
 permissions:
   contents: read
   statuses: write
+  actions: read
 jobs:
-  build:
-    strategy:
-      matrix: { hooks: [now] }
-    runs-on: windows-latest
-    env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri -> target
-          shared-key: installer
-      - run: npm ci
-      - if: matrix.hooks == 'fixed'
-        shell: bash
-        run: cp app-tests/hooks.fixed.nsh src-tauri/installer-hooks.nsh
-      - name: Build two versions signed with a throwaway key
-        shell: bash
-        env:
-          CARGO_PROFILE_RELEASE_LTO: thin
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
-        run: |
-          key="$RUNNER_TEMP/throwaway.key"
-          npx tauri signer generate --ci --password "" --write-keys "$key" > /dev/null
-          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")"
-          for version in 90.0.1; do
-            node -e '
-              const [version, pubkey] = process.argv.slice(1);
-              const updater = { pubkey, endpoints: ["http://127.0.0.1:8123/latest.json"], dangerousInsecureTransportProtocol: true };
-              console.log(JSON.stringify({ version, bundle: { createUpdaterArtifacts: true }, plugins: { updater } }));
-            ' "$version" "$(cat "$key.pub")" > "$RUNNER_TEMP/test-build.json"
-            npx tauri build --config "$RUNNER_TEMP/test-build.json"
-            node scripts/update-feeds.ts src-tauri/target/release/bundle/nsis "feed-$version" "$version" http://127.0.0.1:8123 "$(cat "$key.pub")"
-          done
-      - name: The installer stays small
-        shell: bash
-        run: |
-          size=$(stat -c %s feed-90.0.1/*.exe)
-          echo "$size bytes"
-          [ "$size" -lt 10000000 ] || { echo "::error::The installer has $size bytes; the limit is 10 MB"; exit 1; }
-      - name: Download the published version
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download v1.0.5 --pattern 'Claude-Launcher-Setup-1.0.5.exe' --dir feed-old
-      - uses: actions/upload-artifact@v7
-        with:
-          name: feeds-${{ matrix.hooks }}
-          path: feed-*
   update:
-    needs: build
     strategy:
       fail-fast: false
-      matrix: { hooks: [now], n: [1, 2, 3, 4, 5, 6] }
+      matrix: { hooks: [now], n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }
     runs-on: windows-latest
     timeout-minutes: 40
     env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
@@ -75,6 +22,8 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: feeds-${{ matrix.hooks }}
+          run-id: 53323049257
+          github-token: ${{ github.token }}
       - run: node app-tests/race.ts feed-old feed-90.0.1 feed-90.0.1
         timeout-minutes: 12
         env:
