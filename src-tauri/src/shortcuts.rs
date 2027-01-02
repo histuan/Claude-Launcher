@@ -312,6 +312,7 @@ mod tests {
             profile_dir: (id != "main").then(|| id.to_string()),
             signed_in: None,
             color: None,
+            last_opened: None,
         }
     }
 

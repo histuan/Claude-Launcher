@@ -17,6 +17,9 @@ pub struct Account {
     /// 1.4.0. Left out of config.json while nobody picked one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<CardColor>,
+    /// When the launcher last opened it, in milliseconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opened: Option<u64>,
 }
 
 /// Names only: the page knows how each one looks.
@@ -173,6 +176,7 @@ mod tests {
                     profile_dir: None,
                     signed_in: Some(true),
                     color: None,
+                    last_opened: None,
                 },
                 Account {
                     id: "work".to_string(),
@@ -183,6 +187,7 @@ mod tests {
                     profile_dir: Some("C:\\Users\\JohnDoe\\ClaudeProfiles\\work".to_string()),
                     signed_in: Some(true),
                     color: None,
+                    last_opened: None,
                 },
             ],
             antigravity: None,

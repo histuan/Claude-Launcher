@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -1170,6 +1170,19 @@ fn query_running(cfg: &LauncherConfig) -> Result<Vec<String>, ProcessQueryError>
     Ok(ids)
 }
 
+/// The ones that run with no window on the screen.
+#[tauri::command(async)]
+pub fn hidden_accounts(store: State<'_, ConfigStore>) -> Result<Vec<String>, String> {
+    let cfg = store.current();
+    let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
+    let windows = claude::query_claude_windows(known_exe).map_err(|e| e.to_string())?;
+    let mut ids = claude::hidden_account_ids(&cfg.accounts, &windows);
+    if let Some(exe) = antigravity::find() {
+        ids.extend(antigravity::hidden_ids(&exe, &cfg.antigravity).map_err(|e| e.to_string())?);
+    }
+    Ok(ids)
+}
+
 #[tauri::command(async)]
 pub fn running_accounts(
     store: State<'_, ConfigStore>,
@@ -1205,6 +1218,20 @@ fn find_antigravity() -> ClaudeLookup {
 }
 
 fn run_open_account(app: &AppHandle, id: &str, at: Option<OpenAt>) -> OpenOutcome {
+    let outcome = open_in_its_app(app, id, at);
+    if outcome.error.is_none() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+        // Only for the "2 hours ago" of the card: the account is open either way.
+        let _ = app
+            .state::<ConfigStore>()
+            .update(|c| store::set_last_opened(c, id, now));
+    }
+    outcome
+}
+
+fn open_in_its_app(app: &AppHandle, id: &str, at: Option<OpenAt>) -> OpenOutcome {
     let store = app.state::<ConfigStore>();
     let accounts = app.state::<AccountsState>();
     let cfg = store.current();

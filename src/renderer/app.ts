@@ -2,7 +2,7 @@ import {
   START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type OpenRequest, type SignInStatus, type SignInTarget, type StartStep,
   type UpdateStatus, type ChangelogEntry, type OpenAt,
 } from '../core/api.js';
-import { CARD_COLORS, cardBadge, cardStatus, type CardColor } from '../core/card.js';
+import { ago, CARD_COLORS, cardBadge, cardStatus, type CardColor } from '../core/card.js';
 import type { Account } from '../core/config.js';
 import { checkDetails, type Details } from '../core/details.js';
 import {
@@ -28,6 +28,8 @@ declare global {
 const api = window.launcher;
 let state: LauncherState;
 let running = new Set<string>();
+/** Running without a window for a few seconds already: a Claude that is still starting has none either. */
+let hidden = new Set<string>();
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -165,10 +167,18 @@ function renderCards(): void {
     if (movable) open.title = [open.title, strings.moveCard].filter(Boolean).join('\n');
     // 1.0.1: a click always opens the account (a signed-out one shows Claude's own sign-in); Sign in again is in ⋯.
     open.addEventListener('click', () => void openAccount(account, open));
-    const shown = cardStatus(running.has(account.id), isSignedOut(account), state.checking.includes(account.id));
-    const kind = shown === 'checking' ? ' checking' : shown === 'signedOut' ? ' signed-out' : '';
-    const status = h('span', { class: `running${kind}` }, shown ? strings.status[shown] : '');
-    status.hidden = shown === null;
+    const shown = cardStatus(running.has(account.id), isSignedOut(account), state.checking.includes(account.id), hidden.has(account.id));
+    const kinds = { checking: ' checking', signedOut: ' signed-out', hidden: ' no-window', running: '', runningSignedOut: '' };
+    const status = h('span', { class: `running${shown ? kinds[shown] : ''}` }, shown ? strings.status[shown] : '');
+    if (shown === 'hidden') open.title = [aboutApp(strings.showHidden), open.title].filter(Boolean).join('\n');
+    const opened = shown === null ? account.lastOpened : undefined;
+    if (opened !== undefined) {
+      status.classList.add('opened');
+      status.dataset.at = String(opened);
+      status.textContent = strings.openedAgo(ago(opened, Date.now()));
+      open.title = [open.title, strings.lastOpened(new Date(opened))].filter(Boolean).join('\n');
+    }
+    status.hidden = shown === null && opened === undefined;
     const badge = cardBadge(account);
     const extra = badge ? [h('span', { class: 'badge' }, strings.badges[badge])] : [];
     const more = h('button', {
@@ -347,10 +357,24 @@ async function refreshCards(nextRunning: Set<string>): Promise<void> {
   if (availabilityChanged) renderSignInAvailability();
 }
 
+/** How many looks in a row found each account without a window. */
+let windowless = new Map<string, number>();
+async function lookForHidden(): Promise<void> {
+  const ids = running.size > 0 ? await api.cards?.hidden() ?? [] : [];
+  windowless = new Map(ids.map((id) => [id, (windowless.get(id) ?? 0) + 1]));
+  const next = new Set(ids.filter((id) => windowless.get(id)! >= 3));
+  if (sameIds(next, hidden)) return;
+  hidden = next;
+  closeMenu(); // its card is about to be replaced
+  renderCards();
+  tour.refresh();
+}
+
 async function refreshRunning(): Promise<void> {
   try {
     const next = new Set(await api.runningAccounts());
     if (!sameIds(next, running)) await refreshCards(next);
+    await lookForHidden();
   } catch {
     // keep the last known state; the next poll tries again
   }
@@ -596,12 +620,21 @@ byId('details-real-name-label').textContent = strings.details.realName;
 byId('details-cancel').textContent = strings.cancel;
 byId('details-cancel').addEventListener('click', () => detailsDialog.close());
 
+/** Another card with the same e-mail is fine, but usually a mistake. */
+function warnSameEmail(self?: string): void {
+  const email = detailsEmail.value.trim().toLowerCase();
+  const other = email ? shownAccounts().find((a) => a.id !== self && a.email?.toLowerCase() === email) : undefined;
+  byId('details-note').textContent = other ? strings.details.emailUsed(cardName(other)) : '';
+}
+
 /**
  * Card name (only when adding), e-mail (required) and real name (optional). Enter or the button checks the fields:
  * a missing or invalid one keeps the dialog open with a message. Resolves null on Cancel / Esc.
  */
 function askDetails(opts: {
   title: string; body: string; confirm: string; name?: string; email: string; realName: string;
+  /** The account whose details these are. */
+  id?: string;
 }): Promise<{ name: string } & Details | null> {
   byId('details-title').textContent = opts.title;
   byId('details-body').textContent = opts.body;
@@ -610,6 +643,8 @@ function askDetails(opts: {
   detailsEmail.value = opts.email;
   detailsRealName.value = opts.realName;
   detailsError.textContent = '';
+  warnSameEmail(opts.id);
+  detailsEmail.oninput = () => warnSameEmail(opts.id);
   byId('details-confirm').textContent = opts.confirm;
   detailsDialog.returnValue = '';
   openModal(detailsDialog);
@@ -642,7 +677,7 @@ async function editDetails(account: Account): Promise<void> {
   const details = await askDetails({
     title: strings.details.editTitle(cardName(account)),
     body: inAntigravity() ? strings.antigravity.editBody : strings.details.editBody, confirm: strings.details.save,
-    email: account.email ?? '', realName: account.realName ?? '',
+    email: account.email ?? '', realName: account.realName ?? '', id: account.id,
   });
   if (!details) return;
   useState(await api.setDetails(account.id, details.email, details.realName ?? ''));
@@ -1622,7 +1657,10 @@ appSwitch?.ready();
 // Right after the cards are in the page: the startup time is logged and the cookie checks start (background).
 // Not requestAnimationFrame: the window is still hidden until ready-to-show, where frames may not run.
 setTimeout(() => void api.cardsShown(), 0);
-setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot boundaries
+setInterval(() => {
+  updateGreetingForTime(); // follows time-of-day slot boundaries
+  for (const el of byId('cards').querySelectorAll<HTMLElement>('.opened')) el.textContent = strings.openedAgo(ago(Number(el.dataset.at), Date.now()));
+}, 30_000);
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
 void Promise.resolve(api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined))).catch(() => undefined)

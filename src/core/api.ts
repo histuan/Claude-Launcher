@@ -175,6 +175,8 @@ export interface LauncherApi {
     setColor(id: string, color: CardColor | null): Promise<LauncherState>;
     /** Puts an extra account at this place in the list. Main is always the first one (0). */
     move(id: string, to: number): Promise<LauncherState>;
+    /** Running accounts with no window on the screen. */
+    hidden(): Promise<string[]>;
   };
   /** 2.0.0. Absent in a shell without Antigravity. */
   antigravity?: {

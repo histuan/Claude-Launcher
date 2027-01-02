@@ -83,16 +83,30 @@ pub fn launch_and_wait_for_window(exe: &str, profile_dir: Option<&str>) -> io::R
 
 pub fn running_ids(exe: &str, accounts: &[Account]) -> Result<Vec<String>, ProcessQueryError> {
     let processes = claude::query_claude_processes(Some(exe))?;
-    Ok(accounts
+    Ok(claude::running_account_ids(
+        &with_data_dirs(accounts),
+        &processes,
+    ))
+}
+
+/// Closing its window only hides it beside the clock.
+pub fn hidden_ids(exe: &str, accounts: &[Account]) -> Result<Vec<String>, ProcessQueryError> {
+    let processes = claude::query_claude_windows(Some(exe))?;
+    Ok(claude::hidden_account_ids(
+        &with_data_dirs(accounts),
+        &processes,
+    ))
+}
+
+/// The folder its process names is the one with the data, inside the account's.
+fn with_data_dirs(accounts: &[Account]) -> Vec<Account> {
+    accounts
         .iter()
-        .filter(|a| {
-            let data = data_dir(a.profile_dir.as_deref());
-            processes
-                .iter()
-                .any(|p| claude::same_profile(p.profile_dir.as_deref(), data.as_deref()))
+        .map(|a| Account {
+            profile_dir: data_dir(a.profile_dir.as_deref()),
+            ..a.clone()
         })
-        .map(|a| a.id.clone())
-        .collect())
+        .collect()
 }
 
 pub fn is_running(exe: &str, profile_dir: Option<&str>) -> Result<bool, ProcessQueryError> {

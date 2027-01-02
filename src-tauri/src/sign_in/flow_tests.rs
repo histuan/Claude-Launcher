@@ -2504,6 +2504,7 @@ fn f15_t15_failed_sign_in_with_main_stashed_refuses_main_actions_and_updates() {
         profile_dir: None,
         signed_in: None,
         color: None,
+        last_opened: None,
     };
     let card = Account {
         id: "work".into(),
@@ -2514,6 +2515,7 @@ fn f15_t15_failed_sign_in_with_main_stashed_refuses_main_actions_and_updates() {
         profile_dir: Some(flow.sys.card.to_string_lossy().into_owned()),
         signed_in: None,
         color: None,
+        last_opened: None,
     };
     assert!(refuses(&flow.sys.paths, Action::Open, &main));
     assert!(refuses(&flow.sys.paths, Action::Close, &main));
@@ -2928,6 +2930,7 @@ fn make_account_record(id: &str, profile_dir: Option<String>) -> Account {
         profile_dir,
         signed_in: None,
         color: None,
+        last_opened: None,
     }
 }
 

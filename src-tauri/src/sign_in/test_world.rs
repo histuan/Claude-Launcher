@@ -196,6 +196,7 @@ impl World {
                     profile_dir: Some(dir),
                     signed_in: Some(false),
                     color: None,
+                    last_opened: None,
                 });
                 next
             })
