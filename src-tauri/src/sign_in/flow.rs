@@ -155,6 +155,8 @@ pub trait FlowSystem: Send + Sync + 'static {
 #[derive(Default)]
 struct FlowState {
     starting: bool,
+    /// The launcher is closing: no sign-in may begin any more.
+    closing: bool,
     marker: Option<Marker>,
     session_id: u64,
     busy: bool,
@@ -217,7 +219,8 @@ fn div_ceil_duration(total: Duration, step: Duration) -> usize {
     total.as_nanos().div_ceil(step_ns) as usize
 }
 
-struct StartingGuard<'a, S: FlowSystem> {
+/// Holds the start of a sign-in from before the slow lookups until it settles.
+pub(super) struct StartingGuard<'a, S: FlowSystem> {
     flow: &'a SignInFlow<S>,
     armed: bool,
 }
@@ -493,15 +496,33 @@ impl<S: FlowSystem> SignInFlow<S> {
 
     // ---------- Start (steps 1-4) ----------
 
-    pub fn start(self: &Arc<Self>, slot: &str, account: MarkerAccount) -> Result<(), ActionError> {
-        {
-            let mut g = self.lock();
-            if g.starting || g.busy || g.marker.is_some() {
-                return Err(ActionError::Pending);
-            }
-            g.starting = true;
+    /// Taken before the slow lookups, so closing the launcher waits for a start that is still looking
+    /// Claude up (F15 T2). `None` while another sign-in is active or the launcher is closing.
+    pub(super) fn reserve_start(&self) -> Option<StartingGuard<'_, S>> {
+        let mut g = self.lock();
+        if g.closing || g.starting || g.busy || g.marker.is_some() {
+            return None;
         }
-        let mut starting_guard = StartingGuard::new(self);
+        g.starting = true;
+        Some(StartingGuard::new(self))
+    }
+
+    #[cfg(test)]
+    pub fn start(self: &Arc<Self>, slot: &str, account: MarkerAccount) -> Result<(), ActionError> {
+        let reserved = self.reserve_start().ok_or(ActionError::Pending)?;
+        self.start_reserved(reserved, slot, account)
+    }
+
+    pub(super) fn start_reserved(
+        self: &Arc<Self>,
+        mut starting_guard: StartingGuard<'_, S>,
+        slot: &str,
+        account: MarkerAccount,
+    ) -> Result<(), ActionError> {
+        // The person closed the launcher during the lookups: nothing was touched yet, so nothing starts.
+        if self.lock().closing {
+            return Err(ActionError::Pending);
+        }
         let t0 = self.sys.now();
 
         // 1. Validate paths and pre-check everything BEFORE closing Main Claude (1.0.6 lessons 1 & 2).
@@ -646,6 +667,8 @@ impl<S: FlowSystem> SignInFlow<S> {
         let candidate =
             Marker::new(paths, slot, false, account.clone(), false, 0).map_err(folder)?;
 
+        // A link or a loose file in the Main folder's place could not be set aside.
+        real_dir_exists(&candidate.slot).map_err(io_folder)?;
         // Pending marker or set-aside Main folder -> Pending without closing Claude.
         if marker::read(paths) != MarkerRead::Missing
             || exists(&format!("{}{STASH_SUFFIX}", candidate.slot)).map_err(io_folder)?
@@ -954,6 +977,8 @@ impl<S: FlowSystem> SignInFlow<S> {
                 cg.disarm();
             }
             g.busy = true;
+            // No earlier window wait may open Claude again once `busy` is released (1.0.6 lesson 4).
+            g.window_wait = g.window_wait.wrapping_add(1);
             self.cv.notify_all();
             // Wait for any in-flight second launch before closing Claude or touching folders (1.0.6 lesson 4).
             while g.opening_again {
@@ -1137,13 +1162,19 @@ impl<S: FlowSystem> SignInFlow<S> {
 
     /// Used when closing the launcher window during a sign-in (F15 T2 & T6): waits for any `start()`
     /// or `finish()` in flight to settle, cancels if the sign-in is still active (e.g. waiting or
-    /// `notSaved`), and returns only once nothing is in flight and no active session remains.
+    /// `notSaved`), and returns only once nothing is in flight, every status was delivered and no
+    /// active session remains. From the first moment, no other sign-in can begin.
     #[cfg_attr(not(test), allow(dead_code))] // Wired into the window-close handler in step 7B.
     pub fn cancel_and_wait_for_close(self: &Arc<Self>) {
         loop {
             let action = {
                 let mut g = self.lock();
-                while g.starting || g.busy {
+                g.closing = true;
+                while g.starting
+                    || g.busy
+                    || g.draining_thread.is_some()
+                    || !g.pending_statuses.is_empty()
+                {
                     g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
                 g.marker.as_ref().map(|_| g.session_id)
@@ -1162,6 +1193,7 @@ impl<S: FlowSystem> SignInFlow<S> {
                 return;
             }
             g.busy = true;
+            g.window_wait = g.window_wait.wrapping_add(1);
             self.cv.notify_all();
             // Wait for any in-flight second launch before closing Claude or moving folders (1.0.6 lesson 4).
             while g.opening_again {
