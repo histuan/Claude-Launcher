@@ -163,8 +163,14 @@ export class SettingsPage {
   /** The form opens with or without the diagnostics: there is a link for them on the main screen too. */
   private async reportProblem(): Promise<void> {
     this.error.textContent = '';
-    await this.api.copyDiagnostics().catch(() => false);
-    await this.api.settings!.openBugForm().catch(() => this.fail(text.reportFailed));
+    const copied = await this.api.copyDiagnostics().catch(() => false);
+    try {
+      await this.api.settings!.openBugForm();
+      // Said because what is on the clipboard now is something else, and the form is public.
+      if (!copied) this.fail(text.reportNotCopied);
+    } catch {
+      this.fail(text.reportFailed);
+    }
   }
 
   private async openLogs(): Promise<void> {
