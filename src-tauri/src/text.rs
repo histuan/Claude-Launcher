@@ -38,13 +38,22 @@ deleting it.",
     )
 }
 
-/// Same words as `strings.recovery` in the interface, without "Continue sign-in" (step 7 of #83).
-pub fn sign_in_interrupted(card: &str) -> (&'static str, String) {
+pub const RECOVERY_RESTORE: &str = "Restore main profile";
+pub const RECOVERY_CONTINUE: &str = "Continue sign-in";
+
+/// Same words as `strings.recovery` in the interface. `can_continue` is true only when the Main
+/// profile is proven to be set aside as a real folder; otherwise only Restore is offered.
+pub fn sign_in_interrupted(card: &str, can_continue: bool) -> (&'static str, String) {
+    let tail = if can_continue {
+        "Restore it now, or continue the sign-in."
+    } else {
+        "Press OK to restore it now."
+    };
     (
         "A sign-in was interrupted",
         format!(
             "The launcher closed while signing in to \u{201c}{card}\u{201d}. Your main Claude profile was set aside, \
-not lost. Press OK to restore it now."
+not lost. {tail}"
         ),
     )
 }

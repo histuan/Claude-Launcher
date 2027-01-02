@@ -216,7 +216,6 @@ pub fn same_profile(a: Option<&str>, b: Option<&str>) -> bool {
 
 /// Main PIDs matching one profile only (`None` = default/Main, `Some(dir)` = exact normalized path).
 /// Matches `pidsForProfile` in `src/core/processes.ts`.
-#[allow(dead_code)]
 pub fn pids_for_profile(processes: &[ClaudeProcess], profile_dir: Option<&str>) -> Vec<u32> {
     processes
         .iter()
@@ -292,6 +291,27 @@ pub fn select_processes_to_close(
     self_pid: u32,
     my_session_id: u32,
 ) -> Result<ClosePlan, ProcessQueryError> {
+    select_processes_to_close_matching(
+        processes,
+        profile_dir,
+        known_exe,
+        self_pid,
+        my_session_id,
+        None,
+    )
+}
+
+/// Like `select_processes_to_close`, optionally restricting target mains to `only_main_pids`.
+/// Any matching profile main NOT in `only_main_pids` (for example a Main Claude the user reopened
+/// mid-close) is treated as protected along with its entire subtree.
+pub fn select_processes_to_close_matching(
+    processes: &[ProcessNode],
+    profile_dir: Option<&str>,
+    known_exe: Option<&str>,
+    self_pid: u32,
+    my_session_id: u32,
+    only_main_pids: Option<&[u32]>,
+) -> Result<ClosePlan, ProcessQueryError> {
     let mut by_pid: HashMap<u32, &ProcessNode> = HashMap::new();
     let mut children_by_parent: HashMap<u32, Vec<&ProcessNode>> = HashMap::new();
     let mut session_procs: Vec<&ProcessNode> = Vec::new();
@@ -313,6 +333,7 @@ pub fn select_processes_to_close(
 
     let mut target_mains: Vec<&ProcessNode> = Vec::new();
     let mut other_profile_mains: HashSet<u32> = HashSet::new();
+    let mut profile_running = false;
 
     for proc in &session_procs {
         let Some(exe) = proc.exe.as_deref() else {
@@ -334,7 +355,12 @@ pub fn select_processes_to_close(
         }
         let proc_profile = extract_profile_dir(&args);
         if same_profile(proc_profile.as_deref(), profile_dir) {
-            target_mains.push(proc);
+            profile_running = true;
+            if only_main_pids.is_none_or(|allowed| allowed.contains(&proc.pid)) {
+                target_mains.push(proc);
+            } else {
+                other_profile_mains.insert(proc.pid);
+            }
         } else {
             other_profile_mains.insert(proc.pid);
         }
@@ -342,7 +368,7 @@ pub fn select_processes_to_close(
 
     if target_mains.is_empty() {
         return Ok(ClosePlan {
-            profile_running: false,
+            profile_running,
             targets: Vec::new(),
         });
     }
@@ -526,13 +552,15 @@ mod win {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, EnumWindows, GetWindow, GetWindowRect, GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GW_OWNER, SW_RESTORE,
+        IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindowAsync, GW_OWNER,
+        SW_RESTORE, WM_CLOSE,
     };
 
     use super::{
-        classify_claude_processes, is_inside_any, matches_verified_target,
-        select_processes_to_close, ClaudeProcess, DesktopProcessInfo, LiveProcessIdentity,
-        ProcessNode, ProcessQueryError, RawProcess, SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
+        classify_claude_processes, is_inside_any, matches_verified_target, pids_for_profile,
+        select_processes_to_close, select_processes_to_close_matching, ClaudeProcess,
+        DesktopProcessInfo, LiveProcessIdentity, ProcessNode, ProcessQueryError, RawProcess,
+        SelectedProcess, DEFAULT_CLOSE_TIMEOUT,
     };
     use crate::claude::is_desktop_exe;
 
@@ -1115,8 +1143,14 @@ mod win {
     fn query(
         known_exe: Option<&str>,
         with_windows: bool,
+        strict: bool,
     ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
-        let (_, nodes) = build_session_snapshot(known_exe, false)?;
+        let (_, nodes) = build_session_snapshot(known_exe, strict)?;
+        if strict {
+            if let Some(bad) = nodes.iter().find(|n| n.unreadable_candidate) {
+                return Err(ProcessQueryError::UnreadableProcess { pid: bad.pid });
+            }
+        }
         let mut raw: Vec<RawProcess> = nodes
             .into_iter()
             .filter(|n| {
@@ -1146,13 +1180,119 @@ mod win {
     pub fn query_claude_processes(
         known_exe: Option<&str>,
     ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
-        query(known_exe, false)
+        query(known_exe, false, false)
     }
 
     pub fn query_claude_windows(
         known_exe: Option<&str>,
     ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
-        query(known_exe, true)
+        query(known_exe, true, false)
+    }
+
+    pub fn query_claude_processes_strict(
+        known_exe: Option<&str>,
+    ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+        query(known_exe, false, true)
+    }
+
+    pub fn query_claude_windows_strict(
+        known_exe: Option<&str>,
+    ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+        query(known_exe, true, true)
+    }
+
+    /// Cheap exit check for a single process during the short graceful-close wait (no full snapshot).
+    pub fn is_pid_alive(pid: u32) -> bool {
+        if pid == 0 {
+            return false;
+        }
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let handle = unsafe { OpenProcess(access, 0, pid) };
+        if handle.is_null() {
+            let err = unsafe { GetLastError() };
+            return err != ERROR_INVALID_PARAMETER;
+        }
+        let owned = OwnedHandle(handle);
+        !is_process_exited(owned.0)
+    }
+
+    /// Best-effort graceful close request: sends `WM_CLOSE` only to visible main windows of verified
+    /// Claude Desktop processes matching `profile_dir` and `pids`.
+    pub fn request_close_profile_pids(
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        pids: &[u32],
+    ) {
+        if pids.is_empty() {
+            return;
+        }
+        let Ok(procs) = query(known_exe, true, false) else {
+            return;
+        };
+        let verified: HashSet<u32> = pids_for_profile(&procs, profile_dir)
+            .into_iter()
+            .filter(|pid| pids.contains(pid))
+            .collect();
+        if verified.is_empty() {
+            return;
+        }
+        for hwnd in collect_main_windows(&verified).into_values() {
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+
+    /// Single verified force-end pass for `profile_dir`, restricting targets to `only_main_pids`
+    /// when set (so a newly-reopened Claude is never ended).
+    pub fn force_close_profile_pids(
+        profile_dir: Option<&str>,
+        known_exe: Option<&str>,
+        only_main_pids: Option<&[u32]>,
+    ) -> Result<(), ProcessQueryError> {
+        let self_pid = std::process::id();
+        let (my_session_id, nodes) = build_session_snapshot(known_exe, true)?;
+        let plan = select_processes_to_close_matching(
+            &nodes,
+            profile_dir,
+            known_exe,
+            self_pid,
+            my_session_id,
+            only_main_pids,
+        )?;
+        if plan.targets.is_empty() {
+            return Ok(());
+        }
+        let mut verified_mains: Vec<OwnedHandle> = Vec::new();
+        let mut verified_children: Vec<OwnedHandle> = Vec::new();
+        for mut target in plan.targets {
+            match inspect_target_identity(&mut target) {
+                InspectOutcome::Ready => {}
+                InspectOutcome::Exited | InspectOutcome::Changed | InspectOutcome::Unreadable => {
+                    continue
+                }
+            }
+            if let OpenTerminateOutcome::Verified(h) =
+                open_and_verify_for_terminate(&target, profile_dir, known_exe, self_pid)
+            {
+                if target.is_main {
+                    verified_mains.push(h);
+                } else {
+                    verified_children.push(h);
+                }
+            }
+        }
+        for h in verified_mains.iter().chain(verified_children.iter()) {
+            if !is_process_exited(h.0) {
+                unsafe { TerminateProcess(h.0, 1) };
+            }
+        }
+        let mut all_handles = verified_mains;
+        all_handles.extend(verified_children);
+        if !all_handles.is_empty() {
+            let _ = wait_for_handles(&all_handles, Instant::now() + Duration::from_millis(250));
+        }
+        Ok(())
     }
 
     /// Lists all running Claude Desktop processes (mains and `--type=` children) with parent PIDs
@@ -1498,8 +1638,9 @@ mod win {
 pub(super) use win::query_claude_raw_processes;
 #[cfg(target_os = "windows")]
 pub use win::{
-    bring_to_front, close_profile, is_folder_in_use, is_profile_running_strict,
-    query_claude_processes, query_claude_windows,
+    bring_to_front, close_profile, force_close_profile_pids, is_folder_in_use, is_pid_alive,
+    is_profile_running_strict, query_claude_processes, query_claude_processes_strict,
+    query_claude_windows, query_claude_windows_strict, request_close_profile_pids,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -1520,6 +1661,42 @@ pub fn query_claude_processes(
 pub fn query_claude_windows(
     _known_exe: Option<&str>,
 ) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn query_claude_processes_strict(
+    _known_exe: Option<&str>,
+) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn query_claude_windows_strict(
+    _known_exe: Option<&str>,
+) -> Result<Vec<ClaudeProcess>, ProcessQueryError> {
+    Err(ProcessQueryError::UnsupportedPlatform)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_pid_alive(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn request_close_profile_pids(
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _pids: &[u32],
+) {
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn force_close_profile_pids(
+    _profile_dir: Option<&str>,
+    _known_exe: Option<&str>,
+    _only_main_pids: Option<&[u32]>,
+) -> Result<(), ProcessQueryError> {
     Err(ProcessQueryError::UnsupportedPlatform)
 }
 
@@ -2402,5 +2579,58 @@ mod tests {
         let dir = exe.parent().expect("folder").to_string_lossy().into_owned();
         assert!(matches!(is_folder_in_use(&[&dir], None), Ok(true)));
         assert!(matches!(is_folder_in_use(&[WORK], None), Ok(false)));
+    }
+
+    #[test]
+    fn select_close_matching_never_touches_a_reopened_main_process_or_its_children() {
+        let procs = vec![
+            node(
+                100,
+                10,
+                1,
+                1000,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\"")),
+            ),
+            node(
+                101,
+                100,
+                1,
+                1010,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\" --type=renderer")),
+            ),
+            // Newly reopened Main Claude and its child: not in allowed PIDs.
+            node(
+                199,
+                10,
+                1,
+                2000,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\"")),
+            ),
+            node(
+                200,
+                199,
+                1,
+                2010,
+                "Claude.exe",
+                Some(APP),
+                Some(&format!("\"{APP}\" --type=renderer")),
+            ),
+            node(900, 50, 1, 3000, "multi-account-launcher.exe", None, None),
+        ];
+
+        let plan =
+            select_processes_to_close_matching(&procs, None, None, 900, 1, Some(&[100])).unwrap();
+        assert!(plan.profile_running);
+        assert_eq!(
+            plan.targets.iter().map(|t| t.pid).collect::<Vec<_>>(),
+            vec![100, 101],
+            "reopened Main (199) and its child (200) must never be selected"
+        );
     }
 }

@@ -15,7 +15,7 @@ use crate::store;
 /// of #83 this app must never read or write there, or it could "recover" a sign-in that is still running.
 const LOCAL_DIR_NAME: &str = "claude-launcher-tauri-dev";
 
-/// 1: the Main profile waits in `<slot>.launcher-stash` (1.0.x). 2: it waits in `Paths::stash_for`.
+/// 1: 1.0.x (`<slot>.launcher-stash`, or `<launcher>\main-profile\<name>` since 1.0.6). 2: `Paths::stash_for`.
 const VERSION: u32 = 2;
 
 /// Every folder a sign-in works with comes from here.
@@ -120,13 +120,33 @@ impl Marker {
         let slot = validate_main_path(&self.slot, local).map_err(|e| e.to_string())?;
         let stash = match self.version {
             1 if self.state == State::Moving => return Err("unknown state".to_string()),
-            1 => format!("{slot}{STASH_SUFFIX}"),
-            2 => paths.stash_for(&slot),
+            1 => {
+                // 1.0.5 and earlier kept the stash beside the slot; 1.0.6 moved it into
+                // `<launcher>\main-profile\<name>` (falling back beside the slot on another drive).
+                let old_place = format!("{slot}{STASH_SUFFIX}");
+                let new_place = paths.stash_for(&slot);
+                let given = same_path(&self.stash);
+                if given == same_path(&old_place) {
+                    old_place
+                } else if given == same_path(&new_place) {
+                    new_place
+                } else {
+                    return Err(
+                        "the set-aside folder is not where the launcher puts it".to_string()
+                    );
+                }
+            }
+            2 => {
+                let expected = paths.stash_for(&slot);
+                if same_path(&self.stash) != same_path(&expected) {
+                    return Err(
+                        "the set-aside folder is not where the launcher puts it".to_string()
+                    );
+                }
+                expected
+            }
             other => return Err(format!("unknown version {other}")),
         };
-        if same_path(&self.stash) != same_path(&stash) {
-            return Err("the set-aside folder is not where the launcher puts it".to_string());
-        }
         self.stash = validate_main_path(&stash, local).map_err(|e| e.to_string())?;
         self.slot = slot;
 
@@ -230,6 +250,27 @@ mod tests {
         assert_eq!(marker.version, 1);
         assert_eq!(PathBuf::from(&marker.stash), world.stash_v1());
         assert_eq!(marker.account.email.as_deref(), Some("johndoe@email.com"));
+
+        // 1.0.6 writes version 1 with the stash in `<launcher>\main-profile\<name>`, case-insensitive.
+        let stash_106 = world.stash().to_string_lossy().to_uppercase();
+        write(
+            &world,
+            &json!({
+                "version": 1, "state": "signing-in", "slot": slot.to_uppercase(), "stash": stash_106,
+                "stashed": true, "mainWasRunning": false, "startedAt": 1_766_000_000_000u64,
+                "account": { "id": "work", "label": "Work", "profileDir": world.card, "isNew": true,
+                    "email": "johndoe@email.com", "realName": null },
+            }),
+        );
+        let MarkerRead::Valid(marker_106) = read(&world.paths) else {
+            panic!("a 1.0.6 version-1 marker in main-profile must be accepted");
+        };
+        assert_eq!(marker_106.version, 1);
+        assert_eq!(
+            same_path(&marker_106.stash),
+            same_path(&world.stash().to_string_lossy())
+        );
+        assert_eq!(same_path(&marker_106.slot), same_path(&slot));
     }
 
     // T14: empty, cut in half or from another version is "unreadable", never "no sign-in pending".

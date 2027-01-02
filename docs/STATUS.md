@@ -34,8 +34,10 @@ non-blocking Windows notices (`text.rs`, `window.rs`), live `sign_in_available` 
 `accounts.rs`/`diagnostics.rs`, synthetic SQLite cookie seeding in `tools/fake-claude/`, and end-to-end tests in
 `app-tests/signed-in.spec.ts`. Step 6 added the folder work of a sign-in and the recovery of an interrupted one
 (`src-tauri/src/sign_in/`): marker version 2, the Main profile set aside outside `Claude-Data` (#91), the new session
-moved to its card (also to another drive), and recovery before the window opens. **Add account** and **Sign in again**
-stay off until step 7. Until step 10, the Tauri build writes
+moved to its card (also to another drive), and recovery before the window opens. The first half of
+step 7 ported the sign-in itself (`sign_in/flow.rs`): closing the main Claude, detecting the new account, finishing,
+cancelling and continuing after a restart. **Add account** and **Sign in again** stay off (`SIGN_IN_ENABLED`) until the
+second half guards closing the window and updating. Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:

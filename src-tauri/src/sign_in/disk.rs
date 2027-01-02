@@ -198,19 +198,41 @@ impl Disk {
         }
         Ok(volume_of(a)? == volume_of(b)?)
     }
+
+    /// Free bytes available to the user on the drive holding `path` (or its closest existing parent).
+    pub fn free_bytes(&self, path: &str) -> io::Result<u64> {
+        #[cfg(test)]
+        if let Some(res) = self.faults.free_bytes.borrow().as_ref() {
+            return match res {
+                Ok(bytes) => Ok(*bytes),
+                Err(code) => Err(io::Error::from_raw_os_error(*code)),
+            };
+        }
+        free_bytes_of(path)
+    }
 }
 
-/// Serial number of the drive that holds `path`, or its closest folder that exists. Links are followed, because
-/// `ClaudeProfiles` may be a link to another drive.
-fn volume_of(path: &str) -> io::Result<u32> {
+/// Closest existing ancestor of `path` without skipping a broken link (matches `volume_of`).
+fn closest_existing_dir(path: &str) -> io::Result<PathBuf> {
     let mut dir: PathBuf = to_extended_length_path(path);
-    // Only a folder that is not there gives way to its parent, not a link to a drive that is disconnected.
     while let Err(err) = fs::symlink_metadata(&dir) {
         if err.kind() != io::ErrorKind::NotFound || !dir.pop() {
             return Err(err);
         }
     }
+    Ok(dir)
+}
+
+/// Serial number of the drive that holds `path`, or its closest folder that exists. Links are followed, because
+/// `ClaudeProfiles` may be a link to another drive.
+fn volume_of(path: &str) -> io::Result<u32> {
+    let dir = closest_existing_dir(path)?;
     volume_serial(&dir)
+}
+
+fn free_bytes_of(path: &str) -> io::Result<u64> {
+    let dir = closest_existing_dir(path)?;
+    free_bytes_for_dir(&dir)
 }
 
 #[cfg(target_os = "windows")]
@@ -251,9 +273,36 @@ fn rename_folder(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn free_bytes_for_dir(dir: &Path) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free_available: u64 = 0;
+    // SAFETY: `wide` is null-terminated UTF-16 and `free_available` is a valid out pointer.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(free_available)
+}
+
 #[cfg(not(target_os = "windows"))]
 fn volume_serial(_dir: &Path) -> io::Result<u32> {
     Ok(0)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn free_bytes_for_dir(_dir: &Path) -> io::Result<u64> {
+    Ok(u64::MAX)
 }
 
 #[cfg(not(target_os = "windows"))]
