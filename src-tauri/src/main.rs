@@ -174,10 +174,14 @@ fn main() {
         Ok(app) => {
             app.run(|app_handle, event| {
                 if let RunEvent::ExitRequested { code, api, .. } = &event {
-                    if sign_in::settle_before_leaving(app_handle, code.unwrap_or(0)) {
-                        api.prevent_exit();
-                    } else if *code == Some(0) && open_request::keep_running(app_handle) {
-                        sign_in::stay_open(app_handle);
+                    let stays = sign_in::settle_before_leaving(app_handle, code.unwrap_or(0))
+                        || match code {
+                            Some(0) => open_request::keep_running(app_handle),
+                            // The last window closed.
+                            None => open_request::quits_soon_with_work(app_handle),
+                            Some(_) => false,
+                        };
+                    if stays {
                         api.prevent_exit();
                     }
                 }

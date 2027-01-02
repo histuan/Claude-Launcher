@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_SETTINGS } from '../src/core/settings.js';
 import { expectShot, mock, mountLauncher, openCardMenu } from './app.js';
 
@@ -49,23 +49,37 @@ test.describe('Shortcuts', () => {
     await expect.poll(async () => (await mock.getCalls(page)).openAccount.map(([id]) => id)).toEqual(['main', 'studio', 'work']);
   });
 
+  /** The shell opens one at a time: a second one is refused at once, without a message. */
+  const oneAtATime = (page: Page): Promise<void> => page.evaluate(() => {
+    const open = window.launcher.openAccount.bind(window.launcher);
+    let busy = false;
+    window.launcher.openAccount = async (id, at) => {
+      if (busy) return { state: await window.launcher.getState(), error: null };
+      busy = true;
+      await new Promise((r) => { setTimeout(r, 300); });
+      busy = false;
+      return open(id, at);
+    };
+  });
+
+  test('a shortcut waits for the account a finished sign-in opens', async ({ page }) => {
+    await mountLauncher(page, withSettings);
+    await oneAtATime(page);
+    await page.evaluate(() => {
+      window.__mock!.signIn({ phase: 'done', account: { id: 'work', label: 'Work', email: '', realName: '', profileDir: '', isNew: true } });
+    });
+    await expect(page.locator('.card').first()).toBeVisible();
+    await mock.openRequest(page, { id: 'studio', error: null });
+    await expect.poll(async () => (await mock.getCalls(page)).openAccount.map(([id]) => id)).toEqual(['work', 'studio']);
+  });
+
   test('a click on another card while one opens does not lose the next shortcut', async ({ page }) => {
     await mountLauncher(page, withSettings);
-    await page.evaluate(() => {
-      const open = window.launcher.openAccount.bind(window.launcher);
-      let busy = false;
-      // The shell: a second one is refused at once, without a message.
-      window.launcher.openAccount = async (id, at) => {
-        if (busy) return { state: await window.launcher.getState(), error: null };
-        busy = true;
-        await new Promise((r) => { setTimeout(r, 300); });
-        busy = false;
-        return open(id, at);
-      };
+    await oneAtATime(page);
+    await page.evaluate(() => { // in one go: a slow PC would open the first before the second click
+      for (const card of [...document.querySelectorAll<HTMLElement>('.card-open')].slice(0, 2)) card.click();
+      window.__mock!.openRequest({ id: 'studio', error: null });
     });
-    await page.locator('.card-open').nth(0).click();
-    await page.locator('.card-open').nth(1).click();
-    await mock.openRequest(page, { id: 'studio', error: null });
     await expect.poll(async () => (await mock.getCalls(page)).openAccount.map(([id]) => id)).toEqual(['main', 'studio']);
   });
 
