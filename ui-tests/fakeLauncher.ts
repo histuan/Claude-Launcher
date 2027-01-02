@@ -21,6 +21,8 @@ export type NextErrorKey =
 export interface FakeLauncherConfig {
   state: LauncherState;
   running: string[];
+  /** Of those running, the ones without a window. */
+  hidden?: string[];
   history: ChangelogEntry[];
   whatsNew: ChangelogEntry[];
   holdWhatsNew?: boolean;
@@ -92,6 +94,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
 
   let state: LauncherState = structuredClone(config.state);
   let running: string[] = [...config.running];
+  const hidden: string[] = config.hidden ?? [];
   let history: ChangelogEntry[] = structuredClone(config.history);
   const initialWhatsNew: ChangelogEntry[] = structuredClone(config.whatsNew);
   const holdWhatsNew = config.holdWhatsNew === true;
@@ -275,6 +278,7 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
         state = { ...state, accounts: state.accounts.map((a) => (a.id === id ? { ...a, color: color ?? undefined } : a)) };
         return Promise.resolve(snapshot());
       },
+      hidden: () => Promise.resolve(hidden.filter((id) => running.includes(id))),
       move: (id, to) => {
         calls.move.push([id, to]);
         const list = state.antigravity?.some((a) => a.id === id) ? 'antigravity' : 'accounts';

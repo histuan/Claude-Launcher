@@ -20,6 +20,8 @@ export interface Account {
   signedIn: boolean | null;
   /** 1.4.0, only in the shell with settings. Absent = the launcher's own color. */
   color?: CardColor;
+  /** 1.5.0: when the launcher last opened it, in milliseconds since 1970. */
+  lastOpened?: number;
 }
 
 /** Last resolved Claude.exe and its PackageFamilyName (saves a slow PowerShell start on every click). */

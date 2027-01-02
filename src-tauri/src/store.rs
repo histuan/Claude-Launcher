@@ -184,6 +184,7 @@ fn first_account(id: &str) -> Account {
         profile_dir: None,
         signed_in: None,
         color: None,
+        last_opened: None,
     }
 }
 
@@ -352,6 +353,7 @@ fn parse_accounts(items: &[Value], seen: &mut HashSet<String>) -> (Option<Accoun
             profile_dir: text(a.get("profileDir")),
             signed_in: a.get("signedIn").and_then(Value::as_bool),
             color: a.get("color").and_then(|v| CardColor::deserialize(v).ok()),
+            last_opened: a.get("lastOpened").and_then(Value::as_u64),
         };
         if is_main(&account) {
             if main.is_some() {
@@ -551,6 +553,14 @@ pub fn set_color(cfg: &LauncherConfig, id: &str, color: Option<CardColor>) -> La
     let mut next = cfg.clone();
     if let Some(account) = next.find_mut(id) {
         account.color = color;
+    }
+    next
+}
+
+pub fn set_last_opened(cfg: &LauncherConfig, id: &str, at: u64) -> LauncherConfig {
+    let mut next = cfg.clone();
+    if let Some(account) = next.find_mut(id) {
+        account.last_opened = Some(at);
     }
     next
 }
@@ -767,6 +777,7 @@ pub fn after_sign_in(cfg: &LauncherConfig, account: &MarkerAccount) -> LauncherC
         profile_dir: Some(account.profile_dir.clone()),
         signed_in: Some(true),
         color: None,
+        last_opened: None,
     });
     next
 }
@@ -1676,6 +1687,21 @@ mod tests {
     }
 
     #[test]
+    fn the_last_opening_is_saved_with_its_card_and_a_bad_one_is_ignored() {
+        let raw = serde_json::json!({ "accounts": [
+            { "id": "main", "profileDir": null, "lastOpened": "yesterday" },
+            { "id": "work", "label": "Work", "profileDir": "w", "lastOpened": 1_700_000_000_000_u64 },
+        ] });
+        let cfg = parse_config(&raw).unwrap();
+        let times: Vec<_> = cfg.accounts.iter().map(|a| a.last_opened).collect();
+        assert_eq!(times, vec![None, Some(1_700_000_000_000)]);
+        let saved = serde_json::to_value(set_last_opened(&cfg, "main", 5)).unwrap();
+        assert_eq!(saved["accounts"][0]["lastOpened"], 5);
+        assert_eq!(saved["accounts"][1]["lastOpened"], 1_700_000_000_000_u64);
+        assert_eq!(set_last_opened(&cfg, "gone", 5), cfg);
+    }
+
+    #[test]
     fn cards_change_places_after_main_and_keep_their_color() {
         let raw = serde_json::json!({ "accounts": [
             { "id": "main", "profileDir": null, "color": "teal" },
@@ -1858,6 +1884,7 @@ mod tests {
                     profile_dir: Some(r"C:\Users\John\ClaudeProfiles\work".to_string()),
                     signed_in: None,
                     color: None,
+                    last_opened: None,
                 });
                 next
             })

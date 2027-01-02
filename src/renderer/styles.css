@@ -176,6 +176,10 @@ main {
 }
 .running[hidden] { display: none; }
 .running.checking::before, .running.signed-out::before { background: var(--text-real-name); }
+/* Open, but nothing to see: the same green, empty */
+.running.no-window::before { background: none; border: 1.5px solid var(--running); }
+.running.opened { color: var(--text-real-name); }
+.running.opened::before { content: none; }
 /* Fixed badge (Main), at the bottom of the card so it never meets "Running" or the ⋯ button. */
 .badge {
   position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); padding: 1px 8px;

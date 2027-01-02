@@ -23,6 +23,7 @@ const MIME_TYPES: Record<string, string> = {
 export interface MountOptions {
   state?: Partial<LauncherState>;
   running?: string[];
+  hidden?: string[];
   history?: ChangelogEntry[];
   whatsNew?: ChangelogEntry[];
   holdWhatsNew?: boolean;
@@ -52,6 +53,7 @@ export async function mountLauncher(page: Page, options: MountOptions = {}): Pro
   const config: FakeLauncherConfig = {
     state: createSampleState(options.state),
     running: options.running ?? ['work'],
+    hidden: options.hidden,
     history: options.history ?? SAMPLE_CHANGELOG,
     whatsNew: options.whatsNew ?? [],
     holdWhatsNew: options.holdWhatsNew ?? false,

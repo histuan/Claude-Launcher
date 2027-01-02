@@ -454,6 +454,7 @@ mod tests {
             profile_dir: folder.map(str::to_string),
             signed_in: None,
             color: None,
+            last_opened: None,
         };
         let accounts = [
             account("main", None),

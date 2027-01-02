@@ -1,6 +1,6 @@
 // Every user-facing text lives here, so other languages can be added later.
 import type { ActionError, OpenAt, StartStep } from '../core/api.js';
-import type { CardBadge, CardColor, CardStatus } from '../core/card.js';
+import type { AgoUnit, CardBadge, CardColor, CardStatus } from '../core/card.js';
 import type { DetailsError } from '../core/details.js';
 import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
@@ -9,6 +9,7 @@ import type { GreetingSlot } from '../core/greeting.js';
 import type { Settings, Theme } from '../core/settings.js';
 
 const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
+const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 
 export const strings = {
   appName: 'Multi-Account Launcher for AI',
@@ -351,9 +352,15 @@ export const strings = {
   status: {
     running: 'Running',
     runningSignedOut: 'Running · Not signed in',
+    hidden: 'Running (hidden)',
     checking: 'Checking…',
     signedOut: 'Not signed in',
   } satisfies Record<CardStatus, string>,
+  /** First line of the tooltip of a card whose Claude runs without a window. */
+  showHidden: 'Claude is open without a window. Click to show it.',
+  /** In the place of "Running" while the account is closed. */
+  openedAgo: (past: [number, AgoUnit] | null) => (past ? ago.format(-past[0], past[1]) : 'just now'),
+  lastOpened: (when: Date) => `Last opened: ${when.toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}`,
   /** Add account and Edit details (WINDOWS.md §5: typed by the person, not read from Claude). */
   details: {
     editTitle: (name: string) => `Details of “${name}”`,
@@ -363,6 +370,8 @@ export const strings = {
     realName: 'Account name (optional)',
     save: 'Save',
     nameMissing: 'Type a name for the card.',
+    /** Not an error: the same account can have two cards. */
+    emailUsed: (name: string) => `“${name}” already uses this email.`,
     errors: {
       emailMissing: 'Type the email of this Claude account.',
       emailInvalid: 'This does not look like an email address.',

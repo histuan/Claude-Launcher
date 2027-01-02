@@ -268,6 +268,19 @@ pub fn running_account_ids(accounts: &[Account], processes: &[ClaudeProcess]) ->
         .collect()
 }
 
+/// Accounts that run without any window to click on: Claude was closed, but stayed beside the clock.
+pub fn hidden_account_ids(accounts: &[Account], processes: &[ClaudeProcess]) -> Vec<String> {
+    let windowed: Vec<ClaudeProcess> = processes
+        .iter()
+        .filter(|p| p.has_window == Some(true))
+        .cloned()
+        .collect();
+    let shown = running_account_ids(accounts, &windowed);
+    let mut ids = running_account_ids(accounts, processes);
+    ids.retain(|id| !shown.contains(id));
+    ids
+}
+
 /// Real folder of the default profile from a running default Claude: its main process has no
 /// `--user-data-dir`, while its Chromium `--type=` children receive `--user-data-dir=<profile>`.
 pub(super) fn default_profile_from_processes(
@@ -2147,6 +2160,41 @@ mod tests {
     }
 
     #[test]
+    fn an_account_is_hidden_only_while_none_of_its_processes_has_a_window() {
+        let accounts = [
+            test_account("main", None),
+            test_account("work", Some(WORK)),
+            test_account("home", Some(HOME)),
+        ];
+        let process = |pid, dir: Option<&str>, window| ClaudeProcess {
+            pid,
+            profile_dir: dir.map(str::to_string),
+            has_window: Some(window),
+        };
+        let processes = [
+            process(1, None, false),
+            process(2, Some(WORK), false),
+            process(3, Some(WORK), true),
+        ];
+        assert_eq!(hidden_account_ids(&accounts, &processes), vec!["main"]);
+        assert!(hidden_account_ids(&accounts, &[]).is_empty());
+    }
+
+    fn test_account(id: &str, dir: Option<&str>) -> Account {
+        Account {
+            id: id.to_string(),
+            label: None,
+            email: None,
+            real_name: None,
+            photo: None,
+            profile_dir: dir.map(str::to_string),
+            signed_in: None,
+            color: None,
+            last_opened: None,
+        }
+    }
+
+    #[test]
     fn running_account_ids_matches_case_insensitively_and_ignores_trailing_slash() {
         let accounts = vec![
             Account {
@@ -2158,6 +2206,7 @@ mod tests {
                 profile_dir: None,
                 signed_in: None,
                 color: None,
+                last_opened: None,
             },
             Account {
                 id: "work".to_string(),
@@ -2168,6 +2217,7 @@ mod tests {
                 profile_dir: Some(WORK.to_string()),
                 signed_in: None,
                 color: None,
+                last_opened: None,
             },
             Account {
                 id: "home".to_string(),
@@ -2178,6 +2228,7 @@ mod tests {
                 profile_dir: Some(HOME.to_string()),
                 signed_in: None,
                 color: None,
+                last_opened: None,
             },
         ];
 

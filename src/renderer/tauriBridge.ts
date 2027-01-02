@@ -140,6 +140,7 @@ export function createTauriBridge(tauri: TauriGlobal, now: () => Date = () => ne
     cards: {
       setColor: (id, color) => invoke<LauncherState>('set_card_color', { id, color }),
       move: (id, to) => invoke<LauncherState>('move_card', { id, to }),
+      hidden: () => invoke<string[]>('hidden_accounts'),
     },
     antigravity: {
       add: (label, email, realName) => invoke<{ state: LauncherState; id: string }>('add_antigravity_account', { label, email, realName }),

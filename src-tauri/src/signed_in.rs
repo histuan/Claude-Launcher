@@ -509,6 +509,7 @@ mod tests {
             profile_dir: Some(format!(r"C:\Users\u\ClaudeProfiles\{id}")),
             signed_in,
             color: None,
+            last_opened: None,
         }
     }
 
@@ -522,6 +523,7 @@ mod tests {
             profile_dir: None,
             signed_in: None,
             color: None,
+            last_opened: None,
         }
     }
 
