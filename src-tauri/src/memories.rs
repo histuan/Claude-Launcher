@@ -73,17 +73,25 @@ fn exports(folder: &Path) -> io::Result<Vec<Export>> {
     Ok(found)
 }
 
-/// The whole .zip, or nothing while it is still being written: the record that ends a .zip is the last thing in it.
+/// The record that ends a .zip: 22 bytes, then a comment whose length is in the last two, and nothing after it.
+fn is_whole_zip(bytes: &[u8]) -> bool {
+    let Some(last) = bytes.len().checked_sub(22) else {
+        return false;
+    };
+    (last.saturating_sub(0xffff)..=last).any(|at| {
+        let comment = u16::from_le_bytes([bytes[at + 20], bytes[at + 21]]);
+        bytes[at..].starts_with(b"PK\x05\x06") && last - at == usize::from(comment)
+    })
+}
+
+/// The whole .zip, or nothing while it is still being written.
 fn read_export(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let file = fs::File::open(path).ok()?;
     file.take(MAX_EXPORT_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    let tail = bytes.len().saturating_sub(22 + 0xffff);
-    let whole = bytes.len() as u64 <= MAX_EXPORT_BYTES
-        && bytes[tail..].windows(4).any(|w| w == b"PK\x05\x06");
-    whole.then_some(bytes)
+    (bytes.len() as u64 <= MAX_EXPORT_BYTES && is_whole_zip(&bytes)).then_some(bytes)
 }
 
 trait Clipboard {
@@ -432,8 +440,14 @@ mod tests {
         // Still being written: left for the next look.
         file("claude-memory-1.zip", 1, b"");
         assert_eq!(memories.take_export(&dir), Ok(None));
-        file("claude-memory-1.zip", 1, b"PK half");
-        assert_eq!(memories.take_export(&dir), Ok(None));
+        for half in [
+            &b"PK half"[..],
+            b"PK\x05\x06 in the middle",
+            b"cut in its last record PK\x05\x06\0\0",
+        ] {
+            file("claude-memory-1.zip", 1, half);
+            assert_eq!(memories.take_export(&dir), Ok(None));
+        }
         file("claude-memory-1.zip", 1, &zip("one"));
         assert_eq!(memories.take_export(&dir), Ok(Some(zip("one"))));
         assert_eq!(memories.take_export(&dir), Ok(None));

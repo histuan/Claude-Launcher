@@ -104,6 +104,10 @@ test('redact: a name inside a longer word stays (no false matches), a bare drive
   assert.equal(redact('C:\\Windows', { USERPROFILE: 'C:\\' }, []), 'C:\\Windows');
   assert.equal(redact('folder of Doe, de novo', {}, ['John de Doe']), 'folder of <name>, de novo');
   assert.equal(redact('Claude: 1.2, Claude Doe, Doe', {}, ['Claude Doe']), 'Claude: 1.2, <name>, <name>');
+  assert.equal(redact('open joao-work, João, Joa\u0303o, joana', {}, ['João Doe']), 'open <name>-work, <name>, <name>, joana');
+  assert.equal(redact('Doe, Jean, Johnny', {}, ['Doe, Jean-Luc (Johnny)']), '<name>, <name>, <name>');
+  assert.equal(redact('name <john> %john% johndoe@email.com %APPDATA%', {}, ['John Name Mail', 'AppData']),
+    '<name> <<name>> %<name>% <e-mail> %APPDATA%');
 });
 
 test('(1.0.1) the Claude check, an unsure detection and the simulated mode each get a line; unknown cards say so', () => {

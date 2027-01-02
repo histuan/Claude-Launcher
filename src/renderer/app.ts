@@ -1182,7 +1182,7 @@ document.addEventListener('dragover', (e) => {
   if (dragged && e.dataTransfer && !byId('cards').contains(e.target as Node)) e.dataTransfer.dropEffect = 'none';
 });
 document.addEventListener('drop', (e) => e.preventDefault());
-memoriesText.addEventListener('dragenter', () => memoriesText.classList.add('drop'));
+memoriesText.addEventListener('dragenter', () => { if (receiving === 'memories') memoriesText.classList.add('drop'); });
 memoriesText.addEventListener('dragleave', () => memoriesText.classList.remove('drop'));
 memoriesText.addEventListener('drop', (e) => {
   e.preventDefault();

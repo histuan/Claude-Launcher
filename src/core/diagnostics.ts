@@ -74,34 +74,39 @@ function folderPattern(dir: string): RegExp {
   return new RegExp(`${body}(?![\\p{L}\\p{N}])`, 'giu');
 }
 
-/** A whole word (letters and digits around it do not count), case-insensitive. */
-function wordPattern(word: string): RegExp {
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(word)}(?![\\p{L}\\p{N}])`, 'giu');
-}
+const plain = (s: string): string => s.normalize('NFKD').replace(/\p{M}/gu, '');
 
-const REPORT_WORDS = /^(claude|windows|launcher|main|accounts?|profiles?)$/i;
+/** Words of the report itself: of a person called "Claude Doe", only "Doe" is hidden when it stands alone. */
+const REPORT_WORDS = /^(claude|windows|launcher|main|accounts?|profiles?|home|users?|data|program|files|log|app|open|check|card)$/i;
+
+/** Names as whole words (letters and digits around them do not count), in any case, with or without the accents. */
+function hideNames(text: string, names: string[]): string {
+  // "John Doe" can show up as "John" alone. Two letters is too short for a part: "de", "da".
+  const parts = names.flatMap((n) => n.split(/[^\p{L}\p{M}\p{N}]+/u)).filter((p) => p.length >= 3 && !REPORT_WORDS.test(p));
+  const words = [...new Set([...names, ...parts].flatMap((n) => [n, plain(n)]))]
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp);
+  if (words.length === 0) return text;
+  // What is already a placeholder is matched first and stays: a person can be called "Name".
+  const pattern = new RegExp(`<e-mail>|%(?:LOCALAPPDATA|APPDATA|USERPROFILE)%|(?<![\\p{L}\\p{M}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'giu');
+  return text.replace(pattern, (found) => (/^[<%]/.test(found) ? found : '<name>'));
+}
 
 /**
  * Removes everything personal from a text: user folders become environment variables (the deepest first, so
  * %LOCALAPPDATA% wins over %USERPROFILE%), e-mails, known names and the Windows user name become placeholders.
  */
 export function redact(text: string, env: DiagnosticsInput['env'], personal: DiagnosticsInput['personal']): string {
-  let out = text;
+  let out = text.normalize('NFC');
   const folders = (['LOCALAPPDATA', 'APPDATA', 'USERPROFILE'] as const)
     .map((name) => ({ name, dir: env[name]?.trim() ?? '' }))
     .filter((f) => f.dir.length > 3) // never a bare drive such as "C:\"
     .sort((a, b) => b.dir.length - a.dir.length);
   for (const { name, dir } of folders) out = out.replace(folderPattern(dir), `%${name}%`);
   out = out.replace(EMAIL, '<e-mail>');
-  // "John Doe" can show up as "John" alone. Two letters is too short for a part ("de", "da"), and a part that the report
-  // itself uses stays: of "Claude Doe" only "Doe" is hidden alone.
-  const parts = personal.flatMap((p) => (p ?? '').split(/\s+/)).filter((p) => p.length >= 3 && !REPORT_WORDS.test(p));
-  const words = [...personal, ...parts, env.USERNAME]
-    .map((p) => (p ?? '').trim())
-    .filter((p) => p.length >= 2)
-    .sort((a, b) => b.length - a.length);
-  for (const word of new Set(words)) out = out.replace(wordPattern(word), '<name>');
-  return out.replace(LONG_VALUE, '<value>');
+  const names = [...personal, env.USERNAME].map((p) => (p ?? '').trim().normalize('NFC')).filter((p) => !p.includes('@'));
+  return hideNames(out, names).replace(LONG_VALUE, '<value>');
 }
 
 /** The report. Account labels are kept (only e-mails are removed from them); every other line is redacted. */
