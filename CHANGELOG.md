@@ -31,7 +31,8 @@ Releases are tagged `vX.Y.Z` (up to 0.4.5: `launcher-vX.Y.Z`).
 - The launcher speaks **Portuguese (Brazil)**: it follows the language of Windows, or the one picked in Settings.
 - **Export accounts** and **Import accounts** in Settings: the same cards, photos and settings on another PC, in one file. Sign-ins
   never go in it: each account is signed in there once.
-- **Receive memories** opens Claude on its memory page, and the exported `.zip` comes in by itself from Downloads.
+- **Receive memories** opens Claude on its memory page, and the exported `.zip` comes in by itself from Downloads. The same
+  menu can bring the **instructions** of another account.
 - **Report a problem** in Settings → Help opens the form on GitHub with the diagnostics copied, ready to paste. Nothing is
   sent until you send the form.
 - A one-minute **tour** of every part of the window, offered once and always in Settings → Help.

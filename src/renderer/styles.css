@@ -268,6 +268,8 @@ img.avatar { object-fit: cover; background: var(--surface); }
 }
 .menu .colors [aria-checked="true"]::before { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
 .menu .menu-title { margin: 0; padding: 6px 10px 4px; font-size: 12px; color: var(--text-real-name); }
+.menu .menu-last { position: relative; margin-top: 9px; }
+.menu .menu-last::before { content: ''; position: absolute; inset: -5px 6px auto; border-top: 1px solid var(--border); }
 .menu .menu-email { display: block; font-size: 12px; color: var(--text-email); }
 .dialog-buttons button[hidden] { display: none; }
 #dialog:has(#dialog-other:not([hidden])) { width: min(480px, calc(100vw - 32px)); }

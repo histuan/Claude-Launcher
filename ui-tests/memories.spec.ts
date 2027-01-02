@@ -111,6 +111,40 @@ test.describe('Receive memories assistant', () => {
     await expect(page.locator('#memories-files')).toBeHidden();
   });
 
+  test('instructions: pasted text, the same two steps, and nothing about a .zip', async ({ page }) => {
+    await mountLauncher(page);
+    const looks = await page.evaluateHandle(() => {
+      const count = { n: 0 };
+      window.launcher.memories.exported = () => { count.n += 1; return Promise.resolve(new ArrayBuffer(0)); };
+      return count;
+    });
+    await openCardMenu(page, 1);
+    await page.locator('#menu button', { hasText: 'Receive memories from…' }).click();
+    await expectShot(page, 'instructions-menu');
+    await page.locator('#menu button', { hasText: 'Instructions instead…' }).click();
+    await expect(page.locator('#menu .menu-title')).toHaveText('Receive instructions from');
+    await expect(page.locator('#menu button').first()).toBeFocused();
+    await page.locator('#menu button').first().click();
+    await expect(page.locator('#dialog-title')).toHaveText('Receive instructions?');
+    await expectShot(page, 'instructions-warning');
+    await page.locator('#dialog-confirm').click();
+    await expect(page.locator('#memories-file')).toBeHidden();
+    await expectShot(page, 'instructions-step1');
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-error')).toHaveText('Paste the instructions first.');
+    await page.locator('#memories-text').fill('Answer in short sentences.');
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories-title')).toContainText('Step 2 of 2 · Paste into');
+    await expect(page.locator('#memories-split')).toBeHidden();
+    await expectShot(page, 'instructions-step2');
+    await page.locator('#memories-copy').click();
+    await expect(page.locator('#memories-tip')).toHaveText('The instructions are on the clipboard again.');
+    expect((await mock.getCalls(page)).memoriesUseParts).toEqual([['Answer in short sentences.']]);
+    expect(await looks.evaluate((count) => count.n), 'Downloads is not read').toBe(0);
+    await page.locator('#memories-next').click();
+    await expect(page.locator('#memories')).toBeHidden();
+  });
+
   test('multi-part zip import and Split into smaller parts', async ({ page }) => {
     await mountLauncher(page);
 

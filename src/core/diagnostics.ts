@@ -91,7 +91,9 @@ export function redact(text: string, env: DiagnosticsInput['env'], personal: Dia
     .sort((a, b) => b.dir.length - a.dir.length);
   for (const { name, dir } of folders) out = out.replace(folderPattern(dir), `%${name}%`);
   out = out.replace(EMAIL, '<e-mail>');
-  const words = [...personal, env.USERNAME]
+  // "John Doe" can show up as "John" alone. Two letters is too short for a part: "de", "da".
+  const parts = personal.flatMap((p) => (p ?? '').split(/\s+/)).filter((p) => p.length >= 3);
+  const words = [...personal, ...parts, env.USERNAME]
     .map((p) => (p ?? '').trim())
     .filter((p) => p.length >= 2)
     .sort((a, b) => b.length - a.length);
