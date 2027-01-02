@@ -104,8 +104,12 @@ pub fn refresh_jump_list(app: &AppHandle, cfg: &LauncherConfig) {
     if cfg!(debug_assertions) {
         return;
     }
-    // An Antigravity card nobody named or added is not worth a line.
-    let antigravity = cfg.antigravity.iter().filter(|a| a.label.is_some());
+    // One Antigravity card that nobody named is not worth a line.
+    let several = cfg.antigravity.len() > 1;
+    let antigravity = cfg
+        .antigravity
+        .iter()
+        .filter(|a| several || a.label.is_some());
     let items: Items = cfg
         .accounts
         .iter()

@@ -147,7 +147,7 @@ console.log(`1. New install of ${next}, then uninstall`);
 install(nextDir);
 assert.ok(versionOfFile(exe).startsWith(next));
 assert.equal(registry(`${uninstallKeys}\\${APP}`, 'DisplayVersion'), next);
-assert.ok(shortcuts(APP).some((f) => f.startsWith(programsMenu)), 'in the Start menu');
+assert.deepEqual(shortcuts(APP).map(path.dirname), [programsMenu], 'in the Start menu only');
 start(exe);
 await (await connect(PORT)).browser.close();
 await stop(exe);
@@ -183,19 +183,37 @@ assertDataKept();
 execFileSync('reg', ['add', runKey, '/v', APP, '/t', 'REG_SZ', '/d', `"${exe}"`, '/f'], { stdio: 'ignore' });
 await stop(exe);
 
-console.log(`3. ${next} refuses a ${later} that is not the signed one, then takes the real one`);
+/** An update that has to be refused, with the launcher left as it was. */
+async function assertRefused(from: string, name: string): Promise<{ browser: Browser; page: Page }> {
+  feed = from;
+  start(exe);
+  const app = await connect(PORT);
+  await acceptUpdate(app.page, later, name);
+  await until('the failure message', async () => await app.page.locator('#update-releases').isVisible(), 60_000);
+  await shot(app.page, `${name}-refused`);
+  assert.ok(versionOfFile(exe).startsWith(next));
+  return app;
+}
+
+console.log(`3. ${next} refuses an old installer with its own signature, sold as ${later}`);
+const replayed = path.join(out, 'replayed');
+mkdirSync(replayed, { recursive: true });
+interface Feed { version: string }
+writeFileSync(path.join(replayed, 'latest.json'), JSON.stringify({
+  ...JSON.parse(readFileSync(path.join(nextDir, 'latest.json'), 'utf8')) as Feed, version: later,
+}));
+copyFileSync(setupIn(nextDir), path.join(replayed, path.basename(setupIn(nextDir))));
+await (await assertRefused(replayed, 'replayed')).browser.close();
+await stop(exe);
+rmSync(replayed, { recursive: true });
+
+console.log(`   and a ${later} that is not the signed one, then takes the real one`);
 const forged = path.join(out, 'forged');
 mkdirSync(forged, { recursive: true });
 copyFileSync(path.join(laterDir, 'latest.json'), path.join(forged, 'latest.json'));
 copyFileSync(setupIn(nextDir), path.join(forged, path.basename(setupIn(laterDir))));
-feed = forged;
-start(exe);
 {
-  const { browser, page } = await connect(PORT);
-  await acceptUpdate(page, later, 'forged');
-  await until('the failure message', async () => await page.locator('#update-releases').isVisible(), 60_000);
-  await shot(page, 'forged-refused');
-  assert.ok(versionOfFile(exe).startsWith(next));
+  const { browser, page } = await assertRefused(forged, 'forged');
   feed = laterDir;
   const since = Date.now();
   await page.click('#update-install'); // Try again

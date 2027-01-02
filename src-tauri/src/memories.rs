@@ -143,7 +143,9 @@ impl MemoryTransfer {
 
     /// Forgets the text, and takes it off the clipboard unless the person copied something else since.
     fn forget(&self, clip: &dyn Clipboard) -> bool {
-        let Some(session) = self.lock().take() else {
+        // Held until the clipboard is clean: closing the launcher waits here instead of leaving the text behind.
+        let mut guard = self.lock();
+        let Some(session) = guard.take() else {
             return false;
         };
         if !session.parts.is_empty() {
@@ -331,6 +333,27 @@ mod tests {
         assert_eq!(*clip.text.borrow(), "tea");
         assert_eq!(memories.account_to_open().unwrap(), "main");
         assert!(memories.proceed().is_err(), "no way back to an older step");
+    }
+
+    #[test]
+    fn closing_the_launcher_waits_for_a_cancel_that_is_cleaning_the_clipboard() {
+        struct Watched<'a>(&'a MemoryTransfer, Cell<bool>);
+        impl Clipboard for Watched<'_> {
+            fn write(&self, _text: &str) -> io::Result<()> {
+                Ok(())
+            }
+            fn clear_if(&self, _ours: &dyn Fn(&str) -> bool) -> io::Result<()> {
+                self.1.set(self.0 .0.try_lock().is_err());
+                Ok(())
+            }
+        }
+        let (memories, clip) = at_copy();
+        memories
+            .take_parts(&clip, Step::Copy, parts(&["one"]))
+            .unwrap();
+        let watched = Watched(&memories, Cell::new(false));
+        assert!(memories.forget(&watched));
+        assert!(watched.1.get(), "locked while the clipboard is cleaned");
     }
 
     #[test]

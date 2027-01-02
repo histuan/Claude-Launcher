@@ -475,7 +475,7 @@ export const strings = {
     tryAgain: 'Try again',
     downloading: (percent: number) => `Downloading… ${percent}%`,
     // The install is silent (no installer window): say how long the gap is.
-    installing: 'Installing… the launcher opens again in about 20 seconds.',
+    installing: 'Installing… the launcher opens again in a few seconds.',
     busy: 'Finish the sign-in or the memory import first, then choose Install again.',
     failedTitle: (version: string) => `Couldn't update to version ${version}`,
     failed: 'The update could not be downloaded or installed. Nothing was changed.',

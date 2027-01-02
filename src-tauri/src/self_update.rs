@@ -184,6 +184,7 @@ impl<S: UpdateSystem> SelfUpdate<S> {
         if self.sys.remember(version.as_deref()).is_err() {
             self.sys
                 .log("update: could not save the known version".to_string());
+            return;
         }
         offer.known = version;
     }
@@ -223,7 +224,11 @@ impl<S: UpdateSystem> SelfUpdate<S> {
         }
         if !self.confirmed(&version) {
             let _checking = self.check_lock();
-            if !self.offer().confirmed {
+            let offer = self.offer();
+            // The check it waited for may have taken this version off.
+            let unsure = !offer.confirmed && offer.version.as_ref() == Some(&version);
+            drop(offer);
+            if unsure {
                 self.run_check();
             }
         }
@@ -573,6 +578,24 @@ mod tests {
         assert_eq!(newer.install(), Ok(None));
         assert_eq!(sent(&newer), [available("1.1.1"), available("1.1.2")]);
         assert!(!calls(&newer).contains(&"download".to_string()));
+    }
+
+    #[test]
+    fn a_version_taken_off_while_install_waits_for_the_first_check_is_not_checked_again() {
+        let u = updates(&[Some(Some("1.1.1"))], Some("1.1.1"));
+        u.offer().version = Some("1.1.1".to_string());
+        std::thread::scope(|s| {
+            let first_check = u.check_lock();
+            let install = s.spawn(|| u.install());
+            while !u.is_active() {
+                std::thread::yield_now();
+            }
+            u.offer().version = None;
+            drop(first_check);
+            assert_eq!(install.join().unwrap(), Ok(None));
+        });
+        assert!(calls(&u).is_empty());
+        assert!(sent(&u).is_empty());
     }
 
     #[test]
