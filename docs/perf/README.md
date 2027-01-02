@@ -83,6 +83,20 @@ Compare the outside clock: the two launchers start their own clocks at different
 installed 1.0.0 with its real config, polled every 25 ms (15 ms for Tauri), so the ~70 ms gap is approximate.
 Creating the WebView2 window takes ~350 ms of the Tauri start.
 
+### What the features of 1.1.0 cost (2027-01-02)
+
+Two release binaries on the same PC, 24 starts each, taking turns (`2027-01-02-tauri-startup.csv`): the sign-in branch of #83
+step 7, without anything new on screen, and the whole of 1.1.0. Medians, p90 in brackets, in ms.
+
+| Measurement | Before the new features | Everything |
+|---|---|---|
+| Start → "cards shown" line seen in the log (outside clock) | 630 (803) | 668 (734) |
+| Creating the window | 504 (662) | 499 (559) |
+| Process query after the cards | 23 (27) | 24 (27) |
+
+The new features cost ~40 ms, and the program grew from 5.5 to 6.3 MB. Both binaries were as slow as on the busy day above, so
+only the difference between the columns means something: these numbers do not replace the 486 ms.
+
 ## Research questions (`docs/ideas/performance-and-size.md`, "Deep study")
 
 Code facts come from reading Claude's own `app.asar` and `ion-dist.asar` in place (read-only, nothing copied or

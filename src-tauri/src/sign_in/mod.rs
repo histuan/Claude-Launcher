@@ -37,7 +37,8 @@ use crate::text;
 use crate::updates::Updates;
 use crate::window;
 
-use disk::{exists, real_dir_exists, Disk};
+pub use disk::exists;
+use disk::{real_dir_exists, Disk};
 use flow::{DefaultWindows, FlowSystem, FlowTimings, SignInFlow};
 use marker::{Marker, MarkerRead, Paths, State};
 

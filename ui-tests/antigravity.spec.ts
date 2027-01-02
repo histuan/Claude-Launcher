@@ -18,6 +18,29 @@ const side = (page: Page, name: string) => page.getByRole('radio', { name });
 const labels = (page: Page) => page.locator('.card .label').allTextContents();
 const theme = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme);
 
+test('the switch appears with the first imported Antigravity accounts', async ({ page }) => {
+  await mountLauncher(page, { state: { settings: DEFAULT_SETTINGS } });
+  await expect(page.locator('.app-switch')).toHaveCount(0);
+  await page.evaluate((accounts) => {
+    const { settings } = window.launcher;
+    const importCards = settings!.importCards;
+    settings!.importCards = async (text) => {
+      const result = (await importCards(text))!;
+      return { ...result, state: { ...result.state, antigravity: accounts } };
+    };
+  }, GOOGLE);
+  await page.click('#settings-open');
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('#setting-import');
+  await (await chooser).setFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from('{"launcherBackup":1}') });
+  await expect(page.locator('#toast')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.app-switch')).toHaveClass(/ready/);
+  await expect(page.locator('.app-switch .lit')).toHaveAttribute('style', /clip-path/);
+  await side(page, 'Antigravity').click();
+  expect(await labels(page)).toEqual(['Main', 'Lab', 'School']);
+});
+
 test('the switch shows the other accounts in their own look and remembers the side', async ({ page }) => {
   await mountLauncher(page, both());
   await expectShot(page, 'apps-claude');

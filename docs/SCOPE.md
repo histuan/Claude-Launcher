@@ -79,6 +79,12 @@ that is signed out offers **Sign in again**, because Claude's own sign-in screen
 (`docs/WINDOWS.md` §4). **Open anyway** is there in case the card is wrong. A shortcut to such an account shows the launcher
 with the same question.
 
+**Export and import (Settings, Tauri version):** one `.json` in Downloads with card names, e-mails, account names, colors, photos
+and the settings. No folders, ids, sign-ins or anything from a Claude profile. Importing only adds: a card with the same e-mail
+(or, without one, the same name) stays as it is, a new one starts signed out with a folder of its own on that PC, and the first
+card is filled only while nobody wrote on it. The settings of the file replace the ones here, and what it does not say stays.
+Refused while an account is busy or a sign-in is unfinished.
+
 ## 3. Look
 
 | Item | Definition |

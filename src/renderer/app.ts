@@ -1641,6 +1641,7 @@ if (state.settings && api.settings) {
   const settingsPage = new SettingsPage(api, state.settings, (next) => {
     const greetingChanged = next.settings?.greeting !== state.settings?.greeting;
     state = next;
+    addSwitch(); // imported Antigravity accounts can be the first ones here
     renderCards();
     renderName();
     renderVersionTip();
@@ -1653,9 +1654,10 @@ if (state.settings && api.settings) {
     (openedFrom?.isConnected ? openedFrom : gear).focus();
   }, async () => await ask({
     title: strings.settings.resetTitle, body: strings.settings.resetBody, confirm: strings.settings.resetConfirm, danger: true,
-  }) !== null, startTour);
-  if (state.antigravity) {
-    appSwitch = new AppSwitch(state.settings.provider, (provider) => {
+  }) !== null, startTour, toast);
+  const addSwitch = (): void => {
+    if (!state.antigravity || appSwitch) return;
+    appSwitch = new AppSwitch(state.settings!.provider, (provider) => {
       closeMenu();
       fadeLook();
       settingsPage.setProvider(provider);
@@ -1664,7 +1666,9 @@ if (state.settings && api.settings) {
       slideCards(provider === 'antigravity' ? 1 : -1);
     });
     byId('top').prepend(appSwitch.element);
-  }
+    appSwitch.ready();
+  };
+  addSwitch();
   let openedFrom: HTMLElement | null = null;
   const openSettings = (): void => {
     closeMenu();
@@ -1694,7 +1698,6 @@ updateGreetingForTime();
 renderName();
 renderCards();
 renderSignInAvailability();
-appSwitch?.ready();
 // Right after the cards are in the page: the startup time is logged and the cookie checks start (background).
 // Not requestAnimationFrame: the window is still hidden until ready-to-show, where frames may not run.
 setTimeout(() => void api.cardsShown(), 0);

@@ -137,6 +137,28 @@ test.describe('Settings', () => {
     await expect(page.locator('.settings .error')).toHaveText('The browser could not be opened.');
   });
 
+  test('accounts go to a file and come back from one', async ({ page }) => {
+    await mountLauncher(page, withSettings());
+    await page.click('#settings-open');
+    await page.click('#setting-export');
+    await expect(page.locator('#toast')).toHaveText('In Downloads: launcher-accounts-2027-01-02.json');
+    const choose = async (name: string, text: string): Promise<void> => {
+      const chooser = page.waitForEvent('filechooser');
+      await page.click('#setting-import');
+      await (await chooser).setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
+    };
+    await choose('other.json', '{}');
+    await expect(page.locator('.settings .error')).toHaveText('This file did not come from Export accounts.');
+    await choose('accounts.json', '{"launcherBackup":1}');
+    await expect(page.locator('#toast')).toHaveText('Settings and 1 account imported');
+    await expect(page.locator('.settings .error')).toBeEmpty();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('#setting-import')).toBeFocused();
+    await expectShot(page, 'settings-imported');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.card .label').last()).toHaveText('Imported');
+  });
+
   test('the bottom of the page at the smallest window', async ({ page }) => {
     await mountLauncher(page, { ...withSettings(), viewport: { width: 720, height: 480 } });
     await page.click('#settings-open');

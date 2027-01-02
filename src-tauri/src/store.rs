@@ -92,6 +92,12 @@ impl LauncherConfig {
             .any(|a| a.profile_dir.as_deref() == Some(profile_dir) && a.last_opened.is_some())
     }
 
+    pub fn saved_signed_out(&self, profile_dir: &str) -> bool {
+        self.accounts
+            .iter()
+            .any(|a| a.profile_dir.as_deref() == Some(profile_dir) && a.signed_in == Some(false))
+    }
+
     pub fn is_antigravity(&self, id: &str) -> bool {
         self.antigravity.iter().any(|a| a.id == id)
     }
@@ -284,11 +290,8 @@ pub fn clean_name(value: Option<&str>) -> Option<String> {
         .chars()
         .take(MAX_NAME_LENGTH)
         .collect();
-    if capped.is_empty() {
-        None
-    } else {
-        Some(capped)
-    }
+    let capped = capped.trim_end(); // the cut can leave a space
+    (!capped.is_empty()).then(|| capped.to_string())
 }
 
 /// Validates JSON read from disk. Returns Err when the root is not a config object at all.
@@ -743,6 +746,37 @@ pub fn add_antigravity(
     next.antigravity.push(Account {
         email: Some(details.email),
         real_name: details.real_name,
+        ..account
+    });
+    Some((next, id))
+}
+
+/// A new card of either app with only its name, signed out. None for an empty name.
+pub fn add_card(
+    cfg: &LauncherConfig,
+    antigravity: bool,
+    label: &str,
+    user_profile: &str,
+    folder_taken: impl Fn(&str) -> bool,
+) -> Option<(LauncherConfig, String)> {
+    let (folder, signed_in) = if antigravity {
+        (crate::antigravity::PROFILES_FOLDER, None)
+    } else {
+        ("ClaudeProfiles", Some(false))
+    };
+    let account = new_account(cfg, label, |id| {
+        let dir = win32_join(user_profile, &format!(r"{folder}\{id}"));
+        (!folder_taken(&dir)).then_some(dir)
+    })?;
+    let id = account.id.clone();
+    let mut next = cfg.clone();
+    let cards = if antigravity {
+        &mut next.antigravity
+    } else {
+        &mut next.accounts
+    };
+    cards.push(Account {
+        signed_in,
         ..account
     });
     Some((next, id))
@@ -1252,6 +1286,10 @@ mod tests {
         let cleaned = clean_name(Some(&with_emoji)).expect("non-empty");
         assert_eq!(cleaned.chars().count(), 40);
         assert!(cleaned.ends_with('🚀'));
+
+        // The space where it was cut goes too, so cleaning it again changes nothing.
+        let cut = clean_name(Some(&format!("{} extra", "a".repeat(39)))).unwrap();
+        assert_eq!(cut, "a".repeat(39));
     }
 
     #[test]

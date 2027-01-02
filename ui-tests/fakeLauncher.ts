@@ -257,6 +257,14 @@ export function installFakeLauncher(config: FakeLauncherConfig): void {
         calls.copyEmail.push(id);
         return Promise.resolve(true);
       },
+      exportCards: () => Promise.resolve('launcher-accounts-2027-01-02.json'),
+      importCards: (text) => {
+        if (!text.includes('launcherBackup')) return Promise.resolve(null);
+        const account = { ...state.accounts.at(-1)!, id: 'imported', label: 'Imported', photo: null, signedIn: false };
+        state = { ...state, accounts: [...state.accounts, account], signedOut: [...state.signedOut, 'imported'] };
+        if (state.settings) state.settings = { ...state.settings, theme: 'light' };
+        return Promise.resolve({ state: snapshot(), added: 1 });
+      },
       openBugForm: () => {
         calls.openBugForm += 1;
         return Promise.resolve();

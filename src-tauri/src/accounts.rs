@@ -60,6 +60,16 @@ struct LiveSignedInDeps {
 
 impl SignedInDeps for LiveSignedInDeps {
     fn session_cookie(&self, profile_dir: &str) -> CookieCheck {
+        // An imported account nobody signed in yet: no folder to read, so nothing to try again. One that was signed in keeps
+        // its state when the folder is gone.
+        let saved_out = self
+            .app
+            .as_ref()
+            .and_then(|app| app.try_state::<ConfigStore>())
+            .is_some_and(|store| store.current().saved_signed_out(profile_dir));
+        if saved_out && matches!(sign_in::exists(profile_dir), Ok(false)) {
+            return CookieCheck::Missing;
+        }
         read_session_cookie(Path::new(profile_dir), None, now_unix_ms(), SESSION_COOKIE)
     }
 
@@ -336,6 +346,11 @@ impl AccountsState {
         {
             self.signed_in.check(accounts, running_ids);
         }
+    }
+
+    /// New cards that came with a state of their own: it shows before the first read.
+    pub fn show_saved_states(&self, accounts: &[Account]) {
+        self.signed_in.seed(accounts);
     }
 
     pub fn forget_signed_in(&self, id: &str) {
@@ -817,7 +832,7 @@ fn refresh_windows_name_in_background(app: AppHandle) {
     });
 }
 
-fn apply_set_photo(
+pub fn apply_set_photo(
     store: &ConfigStore,
     accounts: &AccountsState,
     id: &str,

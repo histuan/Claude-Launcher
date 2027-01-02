@@ -163,6 +163,10 @@ export interface LauncherApi {
     openLogFolder(): Promise<void>;
     /** The bug form on GitHub, in the browser, with the version filled in. Nothing else goes with it. */
     openBugForm(): Promise<void>;
+    /** Saves the cards and the settings in Downloads and shows the file there. Its name. */
+    exportCards(): Promise<string>;
+    /** The text of that file. `added`: how many cards came in. null = it is another kind of file. */
+    importCards(text: string): Promise<{ state: LauncherState; added: number } | null>;
   };
   /** 1.4.0. Absent in a shell without settings. */
   shortcuts?: {

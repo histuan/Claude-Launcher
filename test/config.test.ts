@@ -57,6 +57,7 @@ test('greeting name: trimmed, empty restores the default (null)', () => {
   const cfg = defaultConfig();
   assert.equal(setGreetingName(cfg, '  Alex  ').greetingName, 'Alex');
   assert.equal(setGreetingName(cfg, '   ').greetingName, null);
+  assert.equal(setGreetingName(cfg, `${'a'.repeat(39)} b`).greetingName, 'a'.repeat(39));
   assert.equal(setGreetingName(cfg, null).greetingName, null);
   assert.equal(setGreetingName(cfg, 'x'.repeat(100)).greetingName?.length, 40);
   assert.equal(cfg.greetingName, null, 'does not mutate the input');

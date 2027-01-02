@@ -158,7 +158,7 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Signed-in & self-check: `src/main/signedIn.ts`, `src/main/system/cookies.ts`, `src/core/selfCheck.ts`
 - Sign-in flow (high-risk): `src/core/signIn.ts`, `src/main/signInFlow.ts`, `src/main/system/claudeProfile.ts`, `src/main/system/profileFolders.ts`
 - Receive memories: `src/core/memories.ts`, `src/core/memoryZip.ts`, `src/main/memoryTransfer.ts`, `src-tauri/src/memories.rs`
-- Settings & themes: `src/core/settings.ts`, `src/renderer/settings.ts`, `src-tauri/src/settings.rs`, `src-tauri/src/at_login.rs`, palettes in `src/renderer/styles.css`
+- Settings & themes: `src/core/settings.ts`, `src/renderer/settings.ts`, `src-tauri/src/settings.rs`, `src-tauri/src/at_login.rs`, `src-tauri/src/backup.rs` (export / import), palettes in `src/renderer/styles.css`
 - Antigravity accounts & the switch: `src-tauri/src/antigravity.rs`, `src/renderer/appSwitch.ts`, `docs/ideas/antigravity.md`
 - Shortcuts, taskbar list & `--open <card id>`: `src-tauri/src/shortcuts.rs`, `src-tauri/src/open_request.rs`
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`

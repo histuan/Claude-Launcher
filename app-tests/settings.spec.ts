@@ -1,5 +1,5 @@
 // Settings (1.2.0) in the compiled app: saved by Rust, still there after a restart, and "Keep the launcher open".
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
@@ -62,6 +62,25 @@ test.describe('Tauri app: settings', () => {
       await expect(app.page.locator('.card')).toHaveCount(3);
       expect(await app.page.evaluate(background)).toBe('rgb(250, 249, 245)');
       await expect(app.page.locator('#cards')).not.toContainText('johndoe');
+
+      // A file from another PC: the card that is missing comes in with its photo, and the settings are the ones of the file.
+      const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      await app.page.locator('#settings-open').click();
+      const chooser = app.page.waitForEvent('filechooser');
+      await app.page.locator('#setting-import').click();
+      await (await chooser).setFiles({
+        name: 'accounts.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+          launcherBackup: 1, settings: { theme: 'graphite', afterOpen: 'stay', privacy: false },
+          accounts: [{ main: true }, { label: 'Renamed', email: 'JohnDoe@email.com' }, { label: 'Lab', email: 'lab@email.com', photo }],
+        })),
+      });
+      await expect(app.page.locator('#toast')).toHaveText('Settings and 1 account imported');
+      await app.page.keyboard.press('Escape');
+      await expect(app.page.locator('.card .label')).toHaveText(['Main', 'Work', 'Home', 'Lab']);
+      await expect(app.page.locator('.card').nth(3).locator('img.avatar')).toBeVisible();
+      await expect(app.page.locator('.card').nth(3)).toContainText('Not signed in', { timeout: 1_000 });
+      expect(existsSync(path.join(env.photosDir, 'lab.png'))).toBe(true);
+      expect(existsSync(path.join(env.profilesDir, 'lab'))).toBe(false);
 
       // Another language: the page is drawn again in the settings, and the next start is in it from the first text.
       await app.page.locator('#settings-open').click();
