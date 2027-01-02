@@ -93,7 +93,8 @@ export class SettingsPage {
       if (!saved) this.failed = true;
       this.waiting -= 1;
       // The texts are read once, so another language is a new page. Nothing is waiting to be saved and nothing else is open.
-      if (this.waiting === 0 && this.spoken !== language) location.search = `?lang=${this.spoken}&settings`;
+      // It takes the place of this one: the mouse's Back button must not bring the old language back.
+      if (this.waiting === 0 && this.spoken !== language) location.replace(`?lang=${this.spoken}${this.isOpen ? '&settings' : ''}`);
       if (this.waiting === 0 && this.failed) {
         this.failed = false;
         const focused = document.activeElement?.id;

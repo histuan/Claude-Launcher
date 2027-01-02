@@ -81,10 +81,13 @@ function saveLastGreeting(template: string): void {
   }
 }
 
+/** The name in the greeting. A language without a word for "no name" leaves it out, with the comma before it. */
+const greetedName = (): string => (state.settings?.privacy ? '' : state.greetingName ?? state.defaultName) || strings.greetingNoName;
+
 function renderGreetingText(): void {
   if (!greetingTemplate) return;
   const { prefix, suffix } = splitGreeting(greetingTemplate);
-  byId('greeting-text').textContent = prefix;
+  byId('greeting-text').textContent = greetedName() ? prefix : prefix.replace(/[,:]? $/, '');
   byId('greeting-suffix').textContent = suffix;
 }
 
@@ -107,11 +110,12 @@ function useState(next: LauncherState): void {
 }
 
 function renderName(): void {
+  renderGreetingText();
+  const name = greetedName();
   if (state.settings?.privacy) { // not editable: the field would show the name
-    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, strings.greetingNoName));
+    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, name));
     return;
   }
-  const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
   }, name);
@@ -120,7 +124,7 @@ function renderName(): void {
   label.addEventListener('click', editName);
   label.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editName(); } });
   pencil.addEventListener('click', editName);
-  byId('name-wrap').replaceChildren(label, pencil);
+  byId('name-wrap').replaceChildren(...(name ? [label] : []), pencil);
 }
 
 /** Enter or leaving the field saves, Esc cancels, an empty field restores the Windows name. */
@@ -135,7 +139,7 @@ function editName(): void {
     done = true;
     if (save) useState(await api.setGreetingName(input.value));
     renderName();
-    byId('name-wrap').querySelector<HTMLElement>('.name')?.focus();
+    byId('name-wrap').querySelector<HTMLElement>('.name, .pencil')?.focus();
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void finish(true);
@@ -318,7 +322,8 @@ async function openNow(id: string, at?: OpenAt): Promise<void> {
   opening ??= mine; // the shell refuses a second one right away: the first is still the one to wait for
   try {
     const result = await mine;
-    if (!result.error) { // its window is back: no need to wait for the next look
+    // Its window is back: no need to wait for the next look. A second click is ignored, so it brings nothing back.
+    if (!result.error && opening === mine) {
       hidden.delete(id);
       windowless.delete(id);
     }
@@ -1117,7 +1122,7 @@ async function loadMemoryFile(file: File): Promise<void> {
   } else if (/\.(txt|md)$/i.test(file.name)) {
     // A UTF-8 character is at most 4 bytes: a bigger file cannot fit the limit.
     if (file.size > MAX_MEMORY_CHARS * 4) {
-      memoriesError.textContent = strings.memories.pastedTooLong(`more than ${characters(MAX_MEMORY_CHARS)}`);
+      memoriesError.textContent = strings.memories.pastedTooLong(strings.memories.moreThan(characters(MAX_MEMORY_CHARS)));
       return;
     }
     leaveZip();
@@ -1398,7 +1403,7 @@ let updateRunning = false;
 /** The newer version on offer (dialog and corner link), or null. */
 let updateOffer: string | null = null;
 /** Later was chosen: a re-sent notice only updates the corner link, it does not open the dialog again. */
-let updateDeferred = false;
+let updateDeferred = new URLSearchParams(location.search).has('settings'); // drawn again in another language: it was told already
 
 updateNotes.addEventListener('click', () => void api.updates.openNotes());
 updateReleases.addEventListener('click', () => void api.updates.openReleases());

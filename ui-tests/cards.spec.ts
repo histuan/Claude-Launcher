@@ -97,7 +97,18 @@ test.describe('Card color and order', () => {
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.mouse.move(0, 0);
     await expectShot(page, 'cards-opened-hidden');
-    // A click brings the window back, and the card says so at once.
+    // A click while another account opens is ignored: that window did not come back.
+    await page.evaluate(() => {
+      const open = window.launcher.openAccount.bind(window.launcher);
+      window.launcher.openAccount = async (id, at) => {
+        if (id === 'main') await new Promise((r) => { setTimeout(r, 500); });
+        return open(id, at);
+      };
+      for (const id of ['main', 'work']) document.querySelector<HTMLElement>(`.card[data-id="${id}"] .card-open`)!.click();
+    });
+    await expect.poll(async () => (await mock.getCalls(page)).openAccount.length).toBe(2);
+    await expect(status('work')).toHaveText('Running (hidden)');
+    // Alone, it brings the window back, and the card says so at once.
     await page.locator('.card[data-id="work"] .card-open').click();
     await expect(status('work')).toHaveText('Running');
   });

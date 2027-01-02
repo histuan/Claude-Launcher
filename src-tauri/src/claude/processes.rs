@@ -10,6 +10,7 @@
 //   holding the process handle open, kills mains first then descendants, and waits on the handles.
 // - A program with its own window that was opened from Claude (a browser, an editor) is left running.
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -165,7 +166,8 @@ fn is_chromium_child(args: &[String]) -> bool {
 
 /// A process that is not an open account: a Chromium child or, in Antigravity, its own exe running a script for an
 /// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account. Any other
-/// path is a project or a file the person opened with it.
+/// path is a project or a file the person opened with it, a folder called `three.js` included.
+/// shortcut: a single .js file opened with Antigravity closed passes for a script, until its next start.
 fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
     is_chromium_child(args)
         || (is_other_app(known_exe)
@@ -174,11 +176,14 @@ fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
                 .iter()
                 .skip(1)
                 .find(|a| !a.starts_with('-'))
-                .and_then(|a| Path::new(a).extension())
-                .is_some_and(|e| {
-                    ["js", "cjs", "mjs"]
-                        .iter()
-                        .any(|js| e.eq_ignore_ascii_case(js))
+                .is_some_and(|a| {
+                    let path = Path::new(a);
+                    let script = |e: &OsStr| {
+                        ["js", "cjs", "mjs"]
+                            .iter()
+                            .any(|js| e.eq_ignore_ascii_case(js))
+                    };
+                    path.extension().is_some_and(script) && !path.is_dir()
                 }))
 }
 
@@ -518,7 +523,7 @@ fn helpers_in(plan: ClosePlan, known_exe: Option<&str>) -> Vec<SelectedProcess> 
 
 /// The processes with a window and what they started: a browser shows one window and keeps its tabs in other processes.
 #[cfg(any(target_os = "windows", test))]
-fn with_a_window(helpers: &[&SelectedProcess], mut windowed: HashSet<u32>) -> HashSet<u32> {
+fn with_a_window(helpers: &[SelectedProcess], mut windowed: HashSet<u32>) -> HashSet<u32> {
     // A parent always comes before its children here.
     for helper in helpers {
         if windowed.contains(&helper.parent_pid) {
@@ -1350,7 +1355,7 @@ mod win {
         grace: Duration,
     ) -> usize {
         let self_pid = std::process::id();
-        let (helpers, handles): (Vec<&SelectedProcess>, Vec<OwnedHandle>) = helpers
+        let (live, handles): (Vec<&SelectedProcess>, Vec<OwnedHandle>) = helpers
             .iter()
             .filter_map(|helper| {
                 match open_and_verify_for_terminate(helper, profile_dir, known_exe, self_pid) {
@@ -1362,9 +1367,10 @@ mod win {
         if handles.is_empty() || wait_for_handles(&handles, Instant::now() + grace) {
             return 0;
         }
-        // A browser that Claude had just started may have its window only now.
-        let spared = super::with_a_window(&helpers, pids_with_visible_window());
-        let ended: Vec<OwnedHandle> = helpers
+        // A browser that Claude had just started may have its window only now. Asked about all of them: one that ended
+        // meanwhile still links a browser to its tabs.
+        let spared = super::with_a_window(helpers, pids_with_visible_window());
+        let ended: Vec<OwnedHandle> = live
             .iter()
             .zip(handles)
             .filter(|(helper, handle)| {
@@ -1934,6 +1940,19 @@ mod tests {
 
     const ANTIGRAVITY: &str = r"C:\Users\alex\AppData\Local\Programs\antigravity\Antigravity.exe";
     const LAB: &str = r"C:\Users\alex\AntigravityProfiles\lab\data";
+
+    #[test]
+    fn a_project_folder_with_the_name_of_a_script_is_not_a_helper() {
+        let folder = std::env::temp_dir().join(format!("launcher-{}-three.js", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let args = [
+            ANTIGRAVITY.to_string(),
+            folder.to_string_lossy().to_string(),
+        ];
+        assert!(!is_helper(&args, Some(ANTIGRAVITY)));
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(is_helper(&args, Some(ANTIGRAVITY)));
+    }
 
     /// Claude's Main and Antigravity's first account both run with no flags: each app sees only its own.
     #[test]
@@ -2874,7 +2893,6 @@ mod tests {
         assert_eq!(pids, vec![101, 102, 103]);
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
     fn a_browser_that_got_its_window_keeps_its_tabs() {
         let process = |pid, parent_pid| SelectedProcess {
@@ -2887,10 +2905,11 @@ mod tests {
             is_main: false,
         };
         let all = [process(2, 1), process(3, 2), process(4, 3), process(5, 1)];
-        let spared = with_a_window(&all.iter().collect::<Vec<_>>(), HashSet::from([2, 99]));
+        let spared = with_a_window(&all, HashSet::from([2, 99]));
         assert_eq!(spared, HashSet::from([2, 3, 4, 99]));
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn a_helper_that_stays_is_ended_and_one_that_is_not_the_same_is_left_alone() {
         let mut child = std::process::Command::new("ping")

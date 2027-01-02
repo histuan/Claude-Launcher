@@ -456,6 +456,7 @@ const english = {
     errors: {
       empty: 'Paste the memories first, or drop the exported .zip.',
     } satisfies Record<Exclude<MemoryTextError, 'tooLong'>, string>, // tooLong: pastedTooLong below
+    moreThan: (chars: string) => `more than ${chars}`,
     /** Pasted text (or a .txt / .md file) cannot be split by file: nothing is cut. */
     pastedTooLong: (chars: string) => `This text has ${chars} characters, over the limit of ${MEMORY_LIMIT}. `
       + 'Nothing was cut: drop the exported .zip instead (it is imported in parts, by whole files), or shorten the text.',
