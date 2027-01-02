@@ -7,6 +7,7 @@ mod clipboard;
 mod diagnostics;
 mod dwm;
 mod log;
+mod memories;
 mod self_check;
 mod sign_in;
 mod signed_in;
@@ -83,6 +84,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(updates_state)
         .manage(window::WindowState::new(started))
+        .manage(memories::MemoryTransfer::default())
         .setup(move |app| {
             // Tauri panics if setup() returns Err inside the Windows Ready handler; handle startup
             // failures here so the user always sees a native error dialog and gets exit code 1.
@@ -119,14 +121,14 @@ fn main() {
             stubs::update_install,
             stubs::update_open_notes,
             stubs::update_open_releases,
-            stubs::memories_begin,
-            stubs::memories_proceed,
-            stubs::memories_open_claude,
-            stubs::memories_use_parts,
-            stubs::memories_replace_parts,
-            stubs::memories_copy_part,
-            stubs::memories_finish,
-            stubs::memories_cancel,
+            memories::memories_begin,
+            memories::memories_proceed,
+            memories::memories_open_claude,
+            memories::memories_use_parts,
+            memories::memories_replace_parts,
+            memories::memories_copy_part,
+            memories::memories_finish,
+            memories::memories_cancel,
         ])
         .build(tauri::generate_context!());
 
@@ -134,6 +136,7 @@ fn main() {
         Ok(app) => {
             app.run(|app_handle, event| {
                 if matches!(event, RunEvent::Exit) {
+                    app_handle.state::<memories::MemoryTransfer>().forget_on_exit();
                     claude::cookies::stop_new_copies();
                     if let Some(timings) = app_handle.try_state::<log::TimingsLog>() {
                         timings.flush();

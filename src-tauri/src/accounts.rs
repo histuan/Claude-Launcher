@@ -304,6 +304,11 @@ impl AccountsState {
         self.signed_in.forget(id);
     }
 
+    /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
+    fn allow_actions(&self) {
+        self.action_busy.store(false, Ordering::SeqCst);
+    }
+
     pub fn last_running(&self) -> Vec<String> {
         self.last_running
             .lock()
@@ -1018,20 +1023,13 @@ pub fn running_accounts(
     ids
 }
 
-#[tauri::command(async)]
-pub fn open_account(
-    app: AppHandle,
-    store: State<'_, ConfigStore>,
-    accounts: State<'_, AccountsState>,
-    log: State<'_, TimingsLog>,
-    id: String,
-) -> ActionResult {
-    let cfg = store.current();
-    let outcome = execute_open_account(
-        &accounts,
-        &cfg,
-        &id,
-        || find_claude_logged(&store, &log),
+fn run_open_account(app: &AppHandle, id: &str) -> OpenOutcome {
+    let store = app.state::<ConfigStore>();
+    execute_open_account(
+        &app.state::<AccountsState>(),
+        &store.current(),
+        id,
+        || find_claude_logged(&store, &app.state::<TimingsLog>()),
         |dir| {
             let user_profile = std::env::var("USERPROFILE").map_err(|_| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE is not set")
@@ -1040,7 +1038,26 @@ pub fn open_account(
         },
         claude::launch_and_wait_for_window,
         claude::bring_to_front,
-    );
+    )
+}
+
+/// Opens the account's Claude and leaves the launcher open, so the next click must work too.
+pub fn open_and_stay(app: &AppHandle, id: &str) -> Option<ActionError> {
+    let outcome = run_open_account(app, id);
+    if outcome.should_exit {
+        app.state::<AccountsState>().allow_actions();
+    }
+    outcome.error
+}
+
+#[tauri::command(async)]
+pub fn open_account(
+    app: AppHandle,
+    store: State<'_, ConfigStore>,
+    accounts: State<'_, AccountsState>,
+    id: String,
+) -> ActionResult {
+    let outcome = run_open_account(&app, &id);
 
     if outcome.should_exit {
         // Close the launcher only after the IPC response has reached the renderer.
