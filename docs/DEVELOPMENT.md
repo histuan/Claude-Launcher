@@ -47,6 +47,29 @@ Windows when the files it depends on change.
 The tests also run the launcher's parsers against stored files from each Claude Desktop version it was tested with
 (`test/fixtures/claude-<version>/`), so a change in what Claude writes shows up as a failing test.
 
+### Update files and the release key (Tauri, from 1.1.0)
+
+`scripts/update-feeds.ts` takes the built installer and writes two files for the release: `latest.json`, read by the Tauri
+launcher, and `latest.yml`, read by 1.0.x, which then downloads the same installer and updates to it. 1.0.x only reads the
+newest release, so **every** later release needs both files.
+
+The Tauri launcher installs only what was signed with the release key, and only the version the signature names. The key
+is made once:
+
+1. In the repository folder: `npx tauri signer generate -w "<a folder outside the repository>\launcher.key"`. It asks for
+   a password. Type it there, not on the command line, which PowerShell keeps in its history.
+2. The text inside `launcher.key.pub` goes to `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, in one line, with no
+   space or line break at the end (one is enough for every update to be refused). It is public.
+3. On GitHub, Settings → Secrets and variables → Actions gets two secrets: `TAURI_SIGNING_PRIVATE_KEY`, with the text
+   inside `launcher.key` (not its path), and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. The file and the password also go to a password manager.
+
+Losing the key means that installed launchers refuse every later version, and each person has to install by hand. With no
+public key in the build, the launcher does not look for updates.
+
+`installer.yml` proves all of this on a clean Windows with a throwaway key: a new install, the published 1.0.5 updating
+itself, a forged installer being refused, the next update, the uninstall, and going back to 1.0.5.
+
 ### Installing a PR build (for testers)
 
 [![CI](https://github.com/histuan/Claude-Launcher/actions/workflows/claude-launcher.yml/badge.svg)](https://github.com/histuan/Claude-Launcher/actions/workflows/claude-launcher.yml)

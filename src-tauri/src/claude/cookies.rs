@@ -167,6 +167,11 @@ pub fn stop_new_copies() {
     EXITING.store(true, Ordering::SeqCst);
 }
 
+/// The launcher did not close after all.
+pub fn allow_new_copies() {
+    EXITING.store(false, Ordering::SeqCst);
+}
+
 /// Deletes temporary copies whose `Drop` never ran because the launcher ended in the middle of a read:
 /// `own` = this process's copies (on exit), otherwise the ones other launcher processes left (on start).
 pub fn remove_leftover_copies(root: &Path, own: bool) {

@@ -145,8 +145,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - **Architecture:** `src/core/` (pure logic); `src/main/` (Electron main + `preload.cts` CJS); `src/main/system/` (only
   place touching Windows, injectable for mocks); `src/renderer/` (`contextIsolation`, `tauriBridge.ts` typed
   `window.launcher` loaded before `app.js` in `out/web/`; **all user-facing texts** in `src/renderer/strings.ts`,
-  English); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command modules and temporary
-  `stubs.rs`). Config JSON in `userData` (`%APPDATA%\claude-launcher-tauri-dev` for Tauri until step 10 of #83).
+  English); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command
+  modules). Config JSON in `userData` (`%APPDATA%\claude-launcher-tauri-dev` for Tauri until step 10 of #83).
 
 ## Where things live
 
@@ -163,7 +163,8 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - Self-update & What's new: `src/main/selfUpdate.ts`, `src/core/updateView.ts`, `src/core/changelog.ts`, `src/renderer/whatsNew.ts`
 - Diagnostics & renderer UI: `src/core/diagnostics.ts`, `src/renderer/app.ts`, `src/renderer/styles.css`, `src/renderer/strings.ts`
 - Electron shell: `src/main/main.ts`, `src/main/preload.cts`
-- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/` (`lookup.rs`, `processes.rs`, `cookies.rs`, `profile.rs`), `signed_in.rs`, `self_check.rs`, `sign_in/` (high-risk: `marker.rs`, `disk.rs`, folder moves and recovery), `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `stubs.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Tauri 2 shell: `src-tauri/src/main.rs`, `store.rs`, `claude/` (`lookup.rs`, `processes.rs`, `cookies.rs`, `profile.rs`), `signed_in.rs`, `self_check.rs`, `sign_in/` (high-risk: `marker.rs`, `disk.rs`, folder moves and recovery), `accounts.rs`, `updates.rs`, `window.rs`, `diagnostics.rs`, `self_update.rs`, `installer-hooks.nsh`, `clipboard.rs`, `log.rs`, `text.rs`, `api.rs`, `dwm.rs`, `src/renderer/tauriBridge.ts`
+- Releases: `scripts/update-feeds.ts`, `app-tests/install.ts` (CI only), `.github/workflows/installer.yml`
 - Build & verification: `scripts/build-web.ts`, `scripts/moduleGraph.ts`, `test/fixtures/`, `ui-tests/*.spec.ts`, `app-tests/*.spec.ts`, `tools/fake-claude/`, `tools/check.ps1`, `tools/hidden-desktop.ps1`
 
 ## Rules that must never be broken
