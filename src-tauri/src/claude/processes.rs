@@ -164,7 +164,8 @@ fn is_chromium_child(args: &[String]) -> bool {
 }
 
 /// A process that is not an open account: a Chromium child or, in Antigravity, its own exe running a script for an
-/// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account.
+/// agent (`Antigravity.exe server.js`), which has no `--user-data-dir` and would pass for the first account. A folder
+/// is a project the person opened with it.
 fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
     is_chromium_child(args)
         || (is_other_app(known_exe)
@@ -172,7 +173,7 @@ fn is_helper(args: &[String], known_exe: Option<&str>) -> bool {
             && args
                 .iter()
                 .skip(1)
-                .any(|a| !a.starts_with('-') && !a.contains("://")))
+                .any(|a| !a.starts_with('-') && !a.contains("://") && !Path::new(a).is_dir()))
 }
 
 fn extract_profile_dir(args: &[String]) -> Option<String> {
@@ -1904,6 +1905,7 @@ mod tests {
     #[test]
     fn claude_and_antigravity_never_see_each_other() {
         let lab_cmd = format!("\"{ANTIGRAVITY}\" --user-data-dir=\"{LAB}\"");
+        let with_folder = format!("\"{ANTIGRAVITY}\" \"{}\"", env!("CARGO_MANIFEST_DIR"));
         let processes = [
             raw(1, Some(APP), Some(APP), None),
             raw(2, Some(ANTIGRAVITY), Some(ANTIGRAVITY), None),
@@ -1923,6 +1925,8 @@ mod tests {
                 Some(&format!("\"{ANTIGRAVITY}\" antigravity://open")),
                 None,
             ),
+            // Opened with a project folder: an account, not a helper.
+            raw(6, Some(ANTIGRAVITY), Some(&with_folder), None),
         ];
         let pids = |known: &str| -> Vec<(u32, Option<String>)> {
             classify_claude_processes(&processes, Some(known))
@@ -1934,7 +1938,7 @@ mod tests {
         assert_eq!(pids(APP), [(1, None)]);
         assert_eq!(
             pids(ANTIGRAVITY),
-            [(2, None), (3, Some(LAB.to_string())), (5, None)]
+            [(2, None), (3, Some(LAB.to_string())), (5, None), (6, None)]
         );
     }
 

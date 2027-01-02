@@ -62,6 +62,13 @@ export class AppSwitch {
     });
     pill.addEventListener('pointercancel', () => { this.stopDrag(); this.show(); });
     this.show();
+    // It may change sides while the settings cover it, when it has no size to measure.
+    new ResizeObserver(() => { if (!this.drag) this.clip(PROVIDERS.indexOf(this.on)); }).observe(pill);
+  }
+
+  /** The side on screen: the saved state may still be on its way. */
+  get side(): Provider {
+    return this.on;
   }
 
   /** Measured: only when it is on the page. The first placement does not slide. */
@@ -92,6 +99,7 @@ export class AppSwitch {
   }
 
   private clip(at: number): void {
+    if (this.element.clientWidth === 0) return;
     const first = this.buttons[0]!.offsetWidth;
     const second = this.element.clientWidth - first;
     this.lit.style.clipPath = `inset(0 ${second * (1 - at)}px 0 ${first * at}px round 999px)`;
