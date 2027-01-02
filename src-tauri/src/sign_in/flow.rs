@@ -1164,7 +1164,6 @@ impl<S: FlowSystem> SignInFlow<S> {
     /// or `finish()` in flight to settle, cancels if the sign-in is still active (e.g. waiting or
     /// `notSaved`), and returns only once nothing is in flight, every status was delivered and no
     /// active session remains. From the first moment, no other sign-in can begin.
-    #[cfg_attr(not(test), allow(dead_code))] // Wired into the window-close handler in step 7B.
     pub fn cancel_and_wait_for_close(self: &Arc<Self>) {
         loop {
             let action = {

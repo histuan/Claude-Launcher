@@ -34,10 +34,10 @@ non-blocking Windows notices (`text.rs`, `window.rs`), live `sign_in_available` 
 `accounts.rs`/`diagnostics.rs`, synthetic SQLite cookie seeding in `tools/fake-claude/`, and end-to-end tests in
 `app-tests/signed-in.spec.ts`. Step 6 added the folder work of a sign-in and the recovery of an interrupted one
 (`src-tauri/src/sign_in/`): marker version 2, the Main profile set aside outside `Claude-Data` (#91), the new session
-moved to its card (also to another drive), and recovery before the window opens. The first half of
-step 7 ported the sign-in itself (`sign_in/flow.rs`): closing the main Claude, detecting the new account, finishing,
-cancelling and continuing after a restart. **Add account** and **Sign in again** stay off (`SIGN_IN_ENABLED`) until the
-second half guards closing the window and updating. Step 8 ported **Receive memories from…** (`memories.rs`): the text
+moved to its card (also to another drive), and recovery before the window opens. Step 7 ported
+the sign-in itself (`sign_in/flow.rs`): closing the main Claude, detecting the new account, finishing, cancelling and
+continuing after a restart. Closing the launcher in the middle waits until the main profile is back
+(`settle_before_leaving`). Step 8 ported **Receive memories from…** (`memories.rs`): the text
 stays in memory, and leaves the clipboard on Done, on Cancel and when the launcher closes. Until step 10, the Tauri build writes
 only to `%APPDATA%\claude-launcher-tauri-dev` and `%LOCALAPPDATA%\claude-launcher-tauri-dev`. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
@@ -145,7 +145,15 @@ What each version changed: [`CHANGELOG.md`](../CHANGELOG.md). How the work is do
    once, and the card's previous session exists until the new one is in place.
 2. `app-tests/sign-in-recovery.spec.ts` starts the real app with each kind of marker. It runs only in CI: recovery closes
    the Claude that uses the Main profile, which on a personal PC is the real one.
-3. There is no manual test yet: a sign-in cannot be started before step 7.
+
+### Tauri sign-in (step 7 of #83)
+
+1. `app-tests/sign-in.spec.ts` runs whole sign-ins in the real app with a stand-in Claude: a new account, **Sign in
+   again**, **Cancel**, closing the launcher while it waits and while it saves, a Claude that only shows its window the
+   second time, and **Continue sign-in** after a crash. Only in CI: each one closes the main Claude.
+2. By hand, with a copy of `%LOCALAPPDATA%\Claude-Data\claude_<id>` first: **Add account**. Claude's folder message does not
+   appear and the window to sign in opens by itself. Close the launcher: it stays until the main profile is back, then
+   quits, and the Main card still has its account.
 
 ### Tauri signed-in state, Main profile lookup and self-check (step 5b of #83)
 

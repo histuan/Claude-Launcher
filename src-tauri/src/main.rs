@@ -157,11 +157,10 @@ fn main() {
     match built {
         Ok(app) => {
             app.run(|app_handle, event| {
-                if let RunEvent::ExitRequested {
-                    code: Some(0), api, ..
-                } = &event
-                {
-                    if open_request::keep_running(app_handle) {
+                if let RunEvent::ExitRequested { code, api, .. } = &event {
+                    if sign_in::settle_before_leaving(app_handle, code.unwrap_or(0))
+                        || (*code == Some(0) && open_request::keep_running(app_handle))
+                    {
                         api.prevent_exit();
                     }
                 }

@@ -40,14 +40,6 @@ use disk::{exists, real_dir_exists, Disk};
 use flow::{DefaultWindows, FlowSystem, FlowTimings, SignInFlow};
 use marker::{Marker, MarkerRead, Paths, State};
 
-/// Master switch keeping sign-in off for the user during step 7A.
-/// Step 7B flips this to `true` together with window-close guards (F15 T2/T6) and update refusal (T15).
-pub const SIGN_IN_ENABLED: bool = false;
-
-fn sign_in_enabled() -> bool {
-    std::hint::black_box(SIGN_IN_ENABLED)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActiveLiveSignIn {
     target_card_id: Option<String>,
@@ -775,32 +767,8 @@ fn notice((title, body): (&'static str, String)) -> Notice {
     Notice { title, body }
 }
 
-fn decide_startup_recovery_choice(
-    n: Notice,
-    allow_continue: bool,
-    enabled: bool,
-    ask: impl FnOnce(&str, &str, bool) -> bool,
-) -> RecoveryChoice {
-    let offer = allow_continue && enabled;
-    let body = if offer {
-        n.body
-    } else {
-        // When Continue is disabled (step 7A), keep the Restore-only wording.
-        n.body.replace(
-            "Restore it now, or continue the sign-in.",
-            "Press OK to restore it now.",
-        )
-    };
-    if ask(n.title, &body, offer) && offer {
-        RecoveryChoice::Continue
-    } else {
-        RecoveryChoice::Restore
-    }
-}
-
 fn recover_at_startup_with<FAsk, FReopen, FResume, FNotify>(
     flow: &SignIn,
-    enabled: bool,
     ask: FAsk,
     reopen_main: FReopen,
     resume_continued: FResume,
@@ -812,7 +780,11 @@ fn recover_at_startup_with<FAsk, FReopen, FResume, FNotify>(
     FNotify: FnOnce(Notice),
 {
     match recover_pending(flow, &|n, allow_continue| {
-        decide_startup_recovery_choice(n, allow_continue, enabled, |t, b, o| ask(t, b, o))
+        if ask(n.title, &n.body, allow_continue) && allow_continue {
+            RecoveryChoice::Continue
+        } else {
+            RecoveryChoice::Restore
+        }
     }) {
         StartupOutcome::Done { reopen_main: true } => reopen_main(),
         StartupOutcome::Done { reopen_main: false } => {}
@@ -860,7 +832,6 @@ pub fn recover_at_startup(
     let mut unread = None;
     recover_at_startup_with(
         &flow,
-        sign_in_enabled(),
         window::ask_recovery_choice,
         || {
             // Parity with 1.0.6 (`SignInFlow::restore` + `openDefaultClaude`): after a clean
@@ -923,7 +894,7 @@ fn refuses(paths: &Paths, action: Action, account: &Account) -> bool {
 
 /// Whether an update install must be refused (F15 T15): any active sign-in in memory, any marker on
 /// disk (valid or unreadable), or any set-aside Main profile (including "could not tell").
-#[cfg_attr(not(test), allow(dead_code))] // Wired into update commands in step 7B / 9.
+#[cfg_attr(not(test), allow(dead_code))] // Used by the update commands in step 9.
 pub fn blocks_update(paths: &Paths, flow_active: bool) -> bool {
     flow_active
         || marker::read(paths) != MarkerRead::Missing
@@ -1140,6 +1111,45 @@ impl FlowSystem for LiveFlowSystem {
 pub struct SignInManager {
     flow: Option<Arc<SignInFlow<LiveFlowSystem>>>,
     live_slot: &'static LiveSignInSlot,
+    leaving: Mutex<Leaving>,
+}
+
+/// What closing the launcher is waiting for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    No,
+    /// A thread is finishing or undoing the sign-in, and then closes the launcher.
+    Waiting,
+    Ready,
+}
+
+/// The launcher is about to close. True = not yet: a sign-in moves the Main profile back first, and the launcher closes
+/// by itself right after, with `code` (F15 T2, T6). A crash in between is handled at the next start.
+pub fn settle_before_leaving(app: &AppHandle, code: i32) -> bool {
+    let Some(manager) = app.try_state::<SignInManager>() else {
+        return false;
+    };
+    let mut leaving = manager.leaving.lock().unwrap_or_else(|e| e.into_inner());
+    if *leaving != Leaving::No {
+        return *leaving == Leaving::Waiting;
+    }
+    let Some(flow) = manager.flow.clone().filter(|_| manager.is_active()) else {
+        return false;
+    };
+    let app = app.clone();
+    let waiting = std::thread::Builder::new()
+        .name("sign-in-leaving".to_string())
+        .spawn(move || {
+            flow.cancel_and_wait_for_close();
+            let manager = app.state::<SignInManager>();
+            *manager.leaving.lock().unwrap_or_else(|e| e.into_inner()) = Leaving::Ready;
+            app.exit(code);
+        })
+        .is_ok();
+    if waiting {
+        *leaving = Leaving::Waiting;
+    }
+    waiting
 }
 
 impl SignInManager {
@@ -1162,6 +1172,7 @@ impl SignInManager {
         Self {
             flow,
             live_slot: &ACTIVE_LIVE_SIGN_IN,
+            leaving: Mutex::new(Leaving::No),
         }
     }
 
@@ -1171,7 +1182,6 @@ impl SignInManager {
         }
     }
 
-    #[allow(dead_code)] // Used by step 7B window-close and update checks.
     pub fn is_active(&self) -> bool {
         self.live_slot.is_active() || self.flow.as_ref().is_some_and(|f| f.is_active())
     }
@@ -1351,7 +1361,6 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn run_start_sign_in_with<S, FFind, FProfile, FRunning, FBeforeStart, FStarted>(
-    enabled: bool,
     store: &ConfigStore,
     accounts: &AccountsState,
     flow: Option<&Arc<SignInFlow<S>>>,
@@ -1372,9 +1381,6 @@ where
     FBeforeStart: FnOnce(&str),
     FStarted: FnOnce(),
 {
-    if !enabled {
-        return Some(ActionError::NoProfile);
-    }
     let Some(flow) = flow else {
         return Some(ActionError::NoProfile);
     };
@@ -1500,7 +1506,6 @@ fn run_start_sign_in(
     target: SignInTarget,
 ) -> Option<ActionError> {
     run_start_sign_in_with(
-        sign_in_enabled(),
         store,
         accounts,
         sign_in.flow.as_ref(),
