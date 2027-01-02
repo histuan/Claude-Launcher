@@ -969,7 +969,7 @@ test('(1.0.6) a main profile set aside without a readable marker is reported wit
     await mkdir(path.join(path.dirname(w.stash), 'Claude'));
     if (marker !== null) await writeFile(w.markerFile, marker);
     assert.equal(await flow.pending(), null);
-    assert.deepEqual(await flow.leftAside(), [
+    assert.deepEqual((await flow.leftAside()).sort((a, b) => (a.folder < b.folder ? -1 : 1)), [
       { folder: path.join(path.dirname(w.stash), 'Claude'), place: null },
       { folder: w.stash, place: w.slot },
     ]);
@@ -979,18 +979,50 @@ test('(1.0.6) a main profile set aside without a readable marker is reported wit
   assert.deepEqual(await new SignInFlow((await world(t)).deps).leftAside(), [], 'the folder does not exist yet');
 });
 
+/** As on a disconnected drive: a link whose target is gone, so Windows says "not found" for everything behind it. */
+async function disconnect(dir: string): Promise<() => Promise<void>> {
+  await rename(dir, `${dir}-away`);
+  await symlink(`${dir}-gone`, dir, 'junction');
+  return async () => {
+    await unlink(dir);
+    await rename(`${dir}-away`, dir);
+  };
+}
+
 test('(1.0.6) a set-aside main profile that cannot be checked is not taken for missing: the marker stays', async (t) => {
   const w = await world(t);
   const flow = new SignInFlow(w.deps);
   assert.equal(await flow.start(w.slot, w.account), null);
-  await rename(w.stash, `${w.stash}-away`);
-  await symlink(w.stash, w.stash, 'junction'); // leads to itself: an error, not "not there"
+  const back = await disconnect(path.dirname(w.stash));
   await flow.cancel();
   assert.deepEqual(last(w), { phase: 'failed', stashPath: w.stash });
   assert.equal(existsSync(w.markerFile), true);
-  await unlink(w.stash);
-  await rename(`${w.stash}-away`, w.stash);
+  await assert.rejects(flow.leftAside(), 'nor for "nothing set aside"');
+  await back();
   await flow.recover((await flow.pending())!, 'restore');
+  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+});
+
+test('(1.0.6) the drive of the main profile goes away while Claude closes: nothing starts, Claude is opened again', async (t) => {
+  const w = await world(t);
+  let back!: () => Promise<void>;
+  w.deps.kill = async () => { w.pids = []; back = await disconnect(path.dirname(w.slot)); };
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), 'folder');
+  assert.equal(existsSync(w.markerFile), false, 'no marker says that there was no main profile');
+  assert.equal(w.launches, 1);
+  await back();
+  assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
+});
+
+test('(1.0.6) a file where the main profile would wait: the 1.0.5 place is used', async (t) => {
+  const w = await world(t);
+  await mkdir(path.dirname(w.markerFile), { recursive: true });
+  await writeFile(path.dirname(w.stash), 'a file');
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), null);
+  assert.equal(await read(path.join(w.slot + STASH_SUFFIX, 'main.txt')), 'MAIN');
+  await flow.cancel();
   assert.equal(await read(path.join(w.slot, 'main.txt')), 'MAIN');
 });
 
@@ -1019,6 +1051,24 @@ test('(1.0.6) no sign-in window: Claude is opened again, but never once the sign
   w.deps.launchDefault = async () => { w.launches++; };
   await openAgain();
   assert.equal(w.launches, 3, 'the main Claude is not opened by a late second launch');
+});
+
+test('(1.0.6) after "not saved yet" opens Claude again, the earlier window wait opens nothing more', async (t) => {
+  const w = await existingCard(t);
+  const waits: (() => Promise<void>)[] = [];
+  w.deps.focusDefault = async (again) => { waits.push(again); };
+  const flow = new SignInFlow(w.deps);
+  assert.equal(await flow.start(w.slot, w.account), null);
+  await blankClaude(w);
+  await writeFile(cookieFile(w), 'claude.ai otherCookie');
+  await flow.finishByHand();
+  assert.deepEqual(last(w), { phase: 'notSaved' });
+  assert.equal(waits.length, 2);
+  const { launches } = w;
+  await waits[0]!();
+  assert.equal(w.launches, launches);
+  await waits[1]!();
+  assert.equal(w.launches, launches + 1);
 });
 
 test('(1.0.6) Continue after a restart also opens Claude again when no window shows', async (t) => {

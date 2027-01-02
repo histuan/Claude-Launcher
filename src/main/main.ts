@@ -495,13 +495,16 @@ async function recoverSignIn(marker: Marker): Promise<void> {
 /** No readable marker, but a main profile in the launcher's folder: nothing is moved on a guess, the person is told. */
 async function reportLeftAside(): Promise<void> {
   try {
-    const [left] = (await flow?.leftAside()) ?? [];
-    if (!left || !markerFile) return;
+    const left = (await flow?.leftAside()) ?? [];
+    if (left.length === 0 || !markerFile) return;
     logTiming('startup: a main profile is set aside without a readable marker');
+    const saved = store.current.defaultProfile; // tells the place of an old MSIX profile, whose folder is just "Claude"
     dialog.showErrorBox(strings.recovery.noRecord.title,
-      strings.recovery.noRecord.body(left.folder, left.place, existsSync(markerFile) ? markerFile : null));
+      strings.recovery.noRecord.body(left.map(({ folder, place }) => ({
+        folder, place: place ?? (saved && path.basename(saved) === path.basename(folder) ? saved : null),
+      })), existsSync(markerFile) ? markerFile : null));
   } catch (err) {
-    console.warn(`Could not look for a main profile set aside: ${(err as Error).message}`);
+    logTiming(`startup: could not look for a main profile set aside: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
   }
 }
 

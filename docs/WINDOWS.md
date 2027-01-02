@@ -114,6 +114,8 @@ Flow rules:
 - The stash is **never** deleted or copied: only renamed back. If renaming back fails, stop and show the exact stash path.
 - Markers of 1.0.5 and earlier, with the stash in the old place, are still read. 1.0.5 does not read a 1.0.6 marker: it
   moves nothing and refuses a new sign-in, and 1.0.6 finishes the restore.
+- Since 1.0.6, "not found" counts as missing only when the closest folder above can be reached: behind a link to a
+  disconnected drive, Windows gives the same answer. Otherwise the work stops and the marker stays.
 - A main profile in the launcher's folder with no readable marker: startup shows where it is and where it goes, and
   moves nothing. Claude does not look there, so nobody else would mention it.
 - On startup, the launcher looks for the marker **before anything else**. If it exists: offer "restore main profile" (default)

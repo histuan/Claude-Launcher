@@ -162,10 +162,13 @@ export const strings = {
     continue: 'Continue sign-in',
     noRecord: {
       title: 'Your main Claude profile was set aside',
-      body: (folder: string, place: string | null, record: string | null) => 'A sign-in did not finish, and the launcher '
-        + 'has no usable record of it. Nothing was changed, and your main Claude profile is safe.\n\nTo restore it, close '
-        + `Claude first. ${place ? `Move this folder:\n${folder}\nto:\n${place}\n\nIf there is already a folder in that `
-          + 'place, rename that one instead of deleting it.' : `Move this folder back to where it was:\n${folder}`}`
+      body: (found: { folder: string; place: string | null }[], record: string | null) => 'A sign-in did not finish, and '
+        + 'the launcher has no usable record of it. Nothing was changed, and your main Claude profile is safe.\n\nTo '
+        + 'restore it, close Claude first. '
+        + found.map(({ folder, place }) => (place ? `Move this folder:\n${folder}\nto:\n${place}`
+          : `Move this folder back to where it was:\n${folder}`)).join('\n\n')
+        + '\n\nIf there is already a folder in that place, move that one somewhere else first, such as your Desktop. Do '
+        + 'not delete it.'
         + (record ? `\n\nThen delete this file:\n${record}` : ''),
     },
   },

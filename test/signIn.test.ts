@@ -24,6 +24,8 @@ test('marker: round trip; the stash in the launcher\'s folder or the 1.0.5 place
   const real = 'C:\\L\\Claude-Data\\claude_pzs8sxrjxfjjc';
   assert.equal(parseMarker({ ...marker, slot: real, stash: real + '.launcher-stash' }, STASH_DIR)?.slot, real);
   assert.equal(parseMarker({ ...marker, state: 'weird' }, STASH_DIR), null);
+  assert.equal(parseMarker({ ...moved, version: 2 }, STASH_DIR), null, 'a 1.1.0 marker is not half understood');
+  assert.deepEqual(parseMarker(moved, STASH_DIR.toLowerCase()), moved, 'letter case does not matter in a Windows path');
   assert.equal(parseMarker({ ...marker, account: null }, STASH_DIR), null);
   assert.equal(parseMarker('nope', STASH_DIR), null);
 });

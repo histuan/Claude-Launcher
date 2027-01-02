@@ -51,14 +51,19 @@ export function stashIn(dir: string, slot: string): string {
   return dir + slot.slice(Math.max(slot.lastIndexOf('/'), slot.lastIndexOf('\\')));
 }
 
-/** Validates a marker read from disk; null if it is not one we wrote (the 1.0.5 place is still read). */
+/**
+ * Validates a marker read from disk; null if it is not one we wrote (the 1.0.5 place is still read). Another version is
+ * refused: 1.1.0 (version 2) has states and folders this one cannot finish.
+ */
 export function parseMarker(raw: unknown, stashDir: string): Marker | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const m = raw as Record<string, unknown>;
   const a = m.account as Record<string, unknown> | null;
-  if (m.state !== 'signing-in' && m.state !== 'adopted') return null;
+  if (m.version !== MARKER_VERSION || (m.state !== 'signing-in' && m.state !== 'adopted')) return null;
   if (!str(m.slot) || !SLOT.test(m.slot) || !str(m.stash)) return null;
-  if (m.stash !== stashIn(stashDir, m.slot) && m.stash !== m.slot + STASH_SUFFIX) return null;
+  // Windows paths: LOCALAPPDATA in another letter case is the same folder.
+  const isStash = (place: string): boolean => place.toLowerCase() === (m.stash as string).toLowerCase();
+  if (!isStash(stashIn(stashDir, m.slot)) && !isStash(m.slot + STASH_SUFFIX)) return null;
   if (typeof a !== 'object' || a === null || !str(a.id) || !str(a.label) || !str(a.profileDir)) return null;
   return {
     version: MARKER_VERSION,
