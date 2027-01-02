@@ -81,20 +81,16 @@ pub fn launch_and_wait_for_window(exe: &str, profile_dir: Option<&str>) -> io::R
     })
 }
 
-pub fn running_ids(exe: &str, accounts: &[Account]) -> Result<Vec<String>, ProcessQueryError> {
-    let processes = claude::query_claude_processes(Some(exe))?;
-    Ok(claude::running_account_ids(
-        &with_data_dirs(accounts),
-        &processes,
-    ))
-}
-
-/// Closing its window only hides it beside the clock.
-pub fn hidden_ids(exe: &str, accounts: &[Account]) -> Result<Vec<String>, ProcessQueryError> {
+/// The open accounts, and the ones among them without a window: closing it only hides it beside the clock.
+pub fn running_ids(
+    exe: &str,
+    accounts: &[Account],
+) -> Result<(Vec<String>, Vec<String>), ProcessQueryError> {
     let processes = claude::query_claude_windows(Some(exe))?;
-    Ok(claude::hidden_account_ids(
-        &with_data_dirs(accounts),
-        &processes,
+    let accounts = with_data_dirs(accounts);
+    Ok((
+        claude::running_account_ids(&accounts, &processes),
+        claude::hidden_account_ids(&accounts, &processes),
     ))
 }
 

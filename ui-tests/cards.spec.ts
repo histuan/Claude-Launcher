@@ -44,8 +44,20 @@ test.describe('Card color and order', () => {
     await expect(page.locator('.card[data-id="main"] .card-open')).toHaveAttribute('title', /Last opened: Nov 11, 2026/);
     // Not at once: a Claude that is starting has no window either.
     await expect(status('work')).toHaveText('Running');
+    // An open menu is not taken away, and the focus stays on its card.
+    await openCardMenu(page, 2);
+    await page.waitForTimeout(10_000);
+    await expect(page.locator('#menu')).toBeVisible();
+    await expect(status('work')).toHaveText('Running');
+    await page.keyboard.press('Escape');
     await expect(status('work')).toHaveText('Running (hidden)', { timeout: 20_000 });
+    await expect(page.locator('.card').nth(2).locator('.card-menu')).toBeFocused();
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.mouse.move(0, 0);
     await expectShot(page, 'cards-opened-hidden');
+    // A click brings the window back, and the card says so at once.
+    await page.locator('.card[data-id="work"] .card-open').click();
+    await expect(status('work')).toHaveText('Running');
   });
 
   test('the same e-mail on two cards is pointed out and still allowed', async ({ page }) => {

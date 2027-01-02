@@ -134,6 +134,7 @@ pub struct AccountsState {
     cards_shown: AtomicBool,
     /// A process query already worked, so `last_running` is real (an empty list means nothing is open).
     running_known: AtomicBool,
+    last_hidden: Mutex<Vec<String>>,
     last_running: Mutex<Vec<String>>,
     /// Shared lock preventing open, close, remove and sign-in start from running at the same time.
     action_busy: Arc<AtomicU8>,
@@ -237,6 +238,7 @@ impl AccountsState {
             signed_in,
             cards_shown: AtomicBool::new(false),
             running_known: AtomicBool::new(false),
+            last_hidden: Mutex::default(),
             last_running: Mutex::new(Vec::new()),
             action_busy: Arc::new(AtomicU8::new(ACTION_IDLE)),
             first_state_timing: OnceLock::new(),
@@ -329,12 +331,17 @@ impl AccountsState {
         self.signed_in.forget(id);
     }
 
-    /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
     /// An account is being opened, closed, removed or signed in.
     pub fn is_action_busy(&self) -> bool {
         self.action_busy.load(Ordering::SeqCst) != ACTION_IDLE
     }
 
+    /// Nothing of that begins while the answer is kept. None when something already did.
+    pub fn hold_actions(&self) -> Option<impl Sized> {
+        ActionGuard::try_acquire_account(&self.action_busy).ok()
+    }
+
+    /// A successful open keeps the actions locked, because the launcher is about to close. Not when it stays.
     pub fn allow_actions(&self) {
         self.action_busy.store(ACTION_IDLE, Ordering::SeqCst);
     }
@@ -659,7 +666,7 @@ pub fn on_cards_shown(app: AppHandle) {
             // 1. Initial process query (so running accounts are skipped by cookie checks).
             let cfg = store.current();
             let proc_t0 = Instant::now();
-            let running = accounts.resolve_running(Some(&log), || query_running(&cfg));
+            let running = accounts.resolve_running(Some(&log), || Ok(query_running(&cfg)?.0));
             if !accounts.first_process_query.swap(true, Ordering::SeqCst) {
                 log.write(format!(
                     "startup: process query: {} ms",
@@ -1167,28 +1174,28 @@ where
     }
 }
 
-/// Ids of the accounts that are open, in both apps.
-fn query_running(cfg: &LauncherConfig) -> Result<Vec<String>, ProcessQueryError> {
+/// Ids of the accounts that are open, in both apps, and of the ones among them with no window on the screen.
+fn query_running(cfg: &LauncherConfig) -> Result<(Vec<String>, Vec<String>), ProcessQueryError> {
     let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
-    let processes = claude::query_claude_processes(known_exe)?;
+    let processes = claude::query_claude_windows(known_exe)?;
     let mut ids = claude::running_account_ids(&cfg.accounts, &processes);
+    let mut hidden = claude::hidden_account_ids(&cfg.accounts, &processes);
     if let Some(exe) = antigravity::find() {
-        ids.extend(antigravity::running_ids(&exe, &cfg.antigravity)?);
+        let (open, without_window) = antigravity::running_ids(&exe, &cfg.antigravity)?;
+        ids.extend(open);
+        hidden.extend(without_window);
     }
-    Ok(ids)
+    Ok((ids, hidden))
 }
 
-/// The ones that run with no window on the screen.
-#[tauri::command(async)]
-pub fn hidden_accounts(store: State<'_, ConfigStore>) -> Result<Vec<String>, String> {
-    let cfg = store.current();
-    let known_exe = cfg.claude_app.as_ref().map(|c| c.exe.as_str());
-    let windows = claude::query_claude_windows(known_exe).map_err(|e| e.to_string())?;
-    let mut ids = claude::hidden_account_ids(&cfg.accounts, &windows);
-    if let Some(exe) = antigravity::find() {
-        ids.extend(antigravity::hidden_ids(&exe, &cfg.antigravity).map_err(|e| e.to_string())?);
-    }
-    Ok(ids)
+/// The ones with no window, as `running_accounts` last saw them: the page asks right after it.
+#[tauri::command]
+pub fn hidden_accounts(accounts: State<'_, AccountsState>) -> Vec<String> {
+    accounts
+        .last_hidden
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 #[tauri::command(async)]
@@ -1199,7 +1206,14 @@ pub fn running_accounts(
 ) -> Vec<String> {
     let cfg = store.current();
     let t0 = Instant::now();
-    let ids = accounts.resolve_running(Some(&log), || query_running(&cfg));
+    let ids = accounts.resolve_running(Some(&log), || {
+        let (ids, hidden) = query_running(&cfg)?;
+        *accounts
+            .last_hidden
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hidden;
+        Ok(ids)
+    });
     if !accounts.first_process_query.swap(true, Ordering::SeqCst) {
         log.write(format!(
             "startup: process query: {} ms",
@@ -1227,10 +1241,10 @@ fn find_antigravity() -> ClaudeLookup {
 
 fn run_open_account(app: &AppHandle, id: &str, at: Option<OpenAt>) -> OpenOutcome {
     let outcome = open_in_its_app(app, id, at);
-    if outcome.error.is_none() {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+    // Not when the click was ignored because another account was opening: that is no error either.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+    if let Some(now) = now.filter(|_| outcome.should_exit) {
+        let now = u64::try_from(now.as_millis()).unwrap_or(0);
         // Only for the "2 hours ago" of the card: the account is open either way.
         let _ = app
             .state::<ConfigStore>()
@@ -1289,17 +1303,18 @@ pub fn open_account(
 
     // Read now: the person may have changed it while Claude was opening.
     let latest = store.current();
-    let stay =
-        latest.settings.after_open == AfterOpen::Stay || !crate::open_request::may_close(&app);
-    if outcome.should_exit && stay {
-        accounts.allow_actions();
-    } else if outcome.should_exit {
-        // Close the launcher only after the IPC response has reached the renderer.
-        let app_to_exit = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            app_to_exit.exit(0);
-        });
+    // Nothing opened: nothing closes, and `may_close` would already count on it.
+    if outcome.should_exit {
+        if latest.settings.after_open == AfterOpen::Stay || !crate::open_request::may_close(&app) {
+            accounts.allow_actions();
+        } else {
+            // Close the launcher only after the IPC response has reached the renderer.
+            let app_to_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                app_to_exit.exit(0);
+            });
+        }
     }
 
     ActionResult {

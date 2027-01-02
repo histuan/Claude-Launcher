@@ -37,7 +37,7 @@ if (
   || !verify(null, Buffer.concat([signed.subarray(10), Buffer.from(comment)]), ed25519, Buffer.from(globalLine, 'base64'))
 ) throw new Error('The installer is not signed with the key the app trusts');
 // The launcher asks for it (requireSignedVersion), so that an old signed installer cannot pass for a new one.
-if (!comment.split('\t').includes(`version:${version}`)) throw new Error(`The signature does not name version ${version}`);
+if (comment.split('\t').find((field) => field.startsWith('version:')) !== `version:${version}`) throw new Error(`The signature does not name version ${version}`);
 
 // 1.0.x and the README button know the installer by this name.
 const name = `Claude-Launcher-Setup-${version}.exe`;
