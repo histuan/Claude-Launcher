@@ -497,7 +497,7 @@ pub fn move_account(cfg: &LauncherConfig, id: &str, to: usize) -> LauncherConfig
     let mut next = cfg.clone();
     if let Some(from) = cfg.accounts.iter().position(|a| a.id == id && !is_main(a)) {
         let account = next.accounts.remove(from);
-        let to = to.clamp(1, next.accounts.len());
+        let to = to.max(1).min(next.accounts.len());
         next.accounts.insert(to, account);
     }
     next

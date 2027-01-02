@@ -1,5 +1,5 @@
 import {
-  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type SignInStatus, type SignInTarget, type StartStep,
+  START_STEPS, type ActionResult, type LauncherApi, type LauncherState, type OpenRequest, type SignInStatus, type SignInTarget, type StartStep,
   type UpdateStatus, type ChangelogEntry, type OpenAt,
 } from '../core/api.js';
 import { CARD_COLORS, cardBadge, cardStatus, type CardColor } from '../core/card.js';
@@ -179,6 +179,7 @@ function renderCards(): void {
 
 let dragged: HTMLElement | null = null;
 let dropped = false;
+let moving = false;
 
 /** Puts a card before another one; the cards that gave way slide to their new place. */
 function slideBefore(card: HTMLElement, next: Node | null): void {
@@ -193,7 +194,7 @@ function slideBefore(card: HTMLElement, next: Node | null): void {
 }
 
 async function moveCard(id: string, to: number): Promise<void> {
-  state = { ...await api.cards!.move(id, to), settings: state.settings };
+  useState(await api.cards!.move(id, to));
   renderCards();
 }
 
@@ -233,10 +234,16 @@ byId('cards').addEventListener('keydown', (e) => {
   const open = (e.target as HTMLElement).closest<HTMLElement>('.card[draggable="true"] .card-open');
   if (!open || !e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
   e.preventDefault();
+  if (moving || e.repeat) return;
   const id = open.parentElement!.dataset.id!;
   const to = state.accounts.findIndex((a) => a.id === id) + (e.key === 'ArrowLeft' ? -1 : 1);
   if (to < 1 || to >= state.accounts.length) return;
-  void moveCard(id, to).then(() => focusCard(id, '.card-open'), () => undefined);
+  moving = true;
+  void moveCard(id, to).then(() => {
+    focusCard(id, '.card-open');
+    const place = state.accounts.findIndex((a) => a.id === id);
+    if (place >= 0) toast(strings.cardMoved(cardName(state.accounts[place]!), place + 1, state.accounts.length));
+  }, () => undefined).finally(() => { moving = false; });
 });
 
 /** The cards are drawn again after a change: the keyboard stays on the same one. */
@@ -252,19 +259,24 @@ function avatar(account: Account, name: string): HTMLElement {
     : h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial(name));
 }
 
+/** The account being opened now, if any: one from a shortcut waits for it. */
+let opening: Promise<ActionResult> | null = null;
+
 async function openAccount(account: Account, button: HTMLButtonElement, at?: OpenAt): Promise<void> {
   if (button.disabled) return;
   button.disabled = true; // no double launch while Claude starts
   try {
-    await showResult(await api.openAccount(account.id, at)); // on success the launcher closes by itself
+    opening = api.openAccount(account.id, at);
+    await showResult(await opening); // on success the launcher closes by itself
   } finally {
+    opening = null;
     button.disabled = false;
   }
 }
 
 /** Keys 1 to 9 open the first nine cards (1.4.0), only on the main screen and never while typing. */
 document.addEventListener('keydown', (e) => {
-  if (!state.settings || !/^[1-9]$/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  if (!state?.settings || dragged || !/^[1-9]$/.test(e.key) || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
   if (menuOwner || !byId('cards').offsetParent || document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement) return;
   byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[Number(e.key) - 1]?.click();
 });
@@ -383,7 +395,7 @@ function colorRow(account: Account): HTMLElement {
     dot.addEventListener('click', () => {
       closeMenu(true);
       void api.cards!.setColor(account.id, color).then((next) => {
-        state = { ...next, settings: state.settings };
+        useState(next);
         renderCards();
         focusCard(account.id, '.card-menu');
       }).catch(() => undefined);
@@ -414,9 +426,13 @@ async function createShortcut(account: Account): Promise<void> {
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 function toast(text: string): void {
-  byId('toast').textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3_000);
+  // Empty for a moment: a screen reader does not speak the same words twice in a row.
+  byId('toast').textContent = '';
+  toastTimer = setTimeout(() => {
+    byId('toast').textContent = text;
+    toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3_000);
+  }, 50);
 }
 
 /** "Open at…": the menu turns into the screens of Claude that have a link (1.4.0). */
@@ -457,8 +473,9 @@ menu.addEventListener('keydown', (e) => {
   const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
   const index = items.indexOf(document.activeElement as HTMLElement);
   if (e.key === 'Escape') closeMenu(true);
-  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') items[(index + 1) % items.length]?.focus();
-  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') items[(index - 1 + items.length) % items.length]?.focus();
+  const sideways = document.activeElement?.closest('.colors') != null;
+  if (e.key === 'ArrowDown' || (sideways && e.key === 'ArrowRight')) items[(index + 1) % items.length]?.focus();
+  if (e.key === 'ArrowUp' || (sideways && e.key === 'ArrowLeft')) items[(index - 1 + items.length) % items.length]?.focus();
   if (e.key === 'Tab') closeMenu();
 });
 document.addEventListener('mousedown', (e) => {
@@ -1029,7 +1046,10 @@ memoriesFileInput.addEventListener('change', () => {
   memoriesFileInput.value = ''; // the same file can be chosen again
   if (file) void loadMemoryFile(file);
 });
-document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (dragged && e.dataTransfer && !byId('cards').contains(e.target as Node)) e.dataTransfer.dropEffect = 'none';
+});
 document.addEventListener('drop', (e) => e.preventDefault());
 memoriesText.addEventListener('dragenter', () => memoriesText.classList.add('drop'));
 memoriesText.addEventListener('dragleave', () => memoriesText.classList.remove('drop'));
@@ -1203,14 +1223,34 @@ async function showResult(result: ActionResult): Promise<void> {
 }
 
 /** An account a shortcut asked for while the launcher is open, or that did not open without its window (1.4.0). */
-async function openRequested(): Promise<void> {
-  const request = await api.shortcuts?.takeRequest();
-  // Something is being asked or done here: the launcher came to the front and that goes first.
-  if (!request || document.querySelector('dialog[open]')) return;
-  const index = state.accounts.findIndex((a) => a.id === request.id);
-  const error = index < 0 ? 'gone' : request.error;
+async function openRequest(request: OpenRequest): Promise<void> {
+  const account = state.accounts.find((a) => a.id === request.id);
+  const button = byId('cards').querySelector<HTMLButtonElement>(`.card[data-id="${CSS.escape(request.id)}"] .card-open`);
+  const error = account && button ? request.error : 'gone';
   if (error) return showResult({ state, error });
-  await openAccount(state.accounts[index]!, byId('cards').querySelectorAll<HTMLButtonElement>('.card-open')[index]!);
+  await openAccount(account!, button!);
+}
+
+let serving = false;
+let askedAgain = false;
+/** One at a time. The launcher does not close while there is another one to take. */
+async function openRequested(): Promise<void> {
+  askedAgain = true;
+  if (serving || !api.shortcuts) return;
+  serving = true;
+  try {
+    while (askedAgain) {
+      askedAgain = false;
+      await opening?.catch(() => undefined);
+      const request = await api.shortcuts.takeRequest();
+      if (!request) continue;
+      askedAgain = true;
+      // Something is being asked or done here: the launcher came to the front and that goes first.
+      if (!document.querySelector('dialog[open]')) await openRequest(request);
+    }
+  } finally {
+    serving = false;
+  }
 }
 
 // ---------- Self-update (Phase 5.2, 0.6.2): What's new / Later / Install; nothing is ever forced ----------
@@ -1444,5 +1484,5 @@ setTimeout(() => void api.cardsShown(), 0);
 setInterval(() => updateGreetingForTime(), 30_000); // follows time-of-day slot boundaries
 void pollRunning();
 if (state.signIn) showSignIn(state.signIn); // a sign-in resumed on startup
-api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined));
-void openRequested().catch(() => undefined).then(showWhatsNew);
+void Promise.resolve(api.shortcuts?.onRequest(() => void openRequested().catch(() => undefined))).catch(() => undefined)
+  .then(openRequested).catch(() => undefined).then(showWhatsNew);

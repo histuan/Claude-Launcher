@@ -162,7 +162,8 @@ export interface LauncherApi {
   shortcuts?: {
     /** An account that a shortcut asked for: to open here, or that did not open (`error`). null = none. */
     takeRequest(): Promise<OpenRequest | null>;
-    onRequest(listener: () => void): void;
+    /** Ready when the promise is: a request from before it has to be taken by hand. */
+    onRequest(listener: () => void): Promise<void>;
     /** Puts a shortcut to this account on the desktop. Rejects when Windows refuses it. */
     create(accountId: string): Promise<void>;
   };

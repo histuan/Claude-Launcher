@@ -66,6 +66,7 @@ test.describe('Card color and order', () => {
     await page.keyboard.press('Alt+ArrowRight');
     await expect.poll(() => names(page)).toEqual([before[0], before[2], before[1], ...before.slice(3)]);
     expect(await activeElementSummary(page)).toBe('card-open | Open Work');
+    await expect(page.getByRole('status')).toHaveText(`3 of ${before.length}: “Work”`);
   });
 
   test('a shell without settings has neither', async ({ page }) => {

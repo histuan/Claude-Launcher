@@ -218,7 +218,8 @@ export const strings = {
     },
   },
   /** Short notices at the bottom of the window. */
-  shortcutCreated: (name: string) => `“${name}” is on your desktop`,
+  shortcutCreated: (name: string) => `On your desktop: “${name}”`,
+  cardMoved: (name: string, place: number, cards: number) => `${place} of ${cards}: “${name}”`,
   shortcutFailed: 'The shortcut could not be created',
   errors: {
     gone: {

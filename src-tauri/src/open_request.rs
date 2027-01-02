@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::api::ActionError;
+use crate::sign_in::Notice;
 use crate::{accounts, window};
 
 /// An account for the page to open, or one that did not open and why.
@@ -16,11 +17,85 @@ pub struct OpenRequest {
     pub error: Option<ActionError>,
 }
 
+/// Only one of them may create the window, open accounts or quit at a time.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// The config is not loaded yet, and a startup message may be waiting for the person.
+    #[default]
+    Starting,
+    /// A thread is opening accounts with no window on screen.
+    Quiet,
+    /// The window exists or is being created: the page takes the accounts.
+    Window,
+    /// Nothing left to do with no window on screen.
+    Quitting,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Open(OpenRequest),
+    ShowWindow,
+    Quit,
+}
+
 #[derive(Default)]
 struct Requests {
     waiting: VecDeque<OpenRequest>,
-    /// A thread is opening accounts with no window on screen.
-    working: bool,
+    window_wanted: bool,
+    stage: Stage,
+}
+
+impl Requests {
+    fn add(&mut self, id: Option<String>) {
+        match id {
+            Some(id) => self.waiting.push_back(OpenRequest { id, error: None }),
+            None => self.window_wanted = true,
+        }
+    }
+
+    /// The config is loaded. `id` came on this launcher's own command line, before anything asked for meanwhile.
+    fn start(&mut self, id: Option<String>) -> Stage {
+        match id {
+            Some(id) => self.waiting.push_front(OpenRequest { id, error: None }),
+            None => self.window_wanted = true,
+        }
+        self.stage = if self.window_wanted {
+            Stage::Window
+        } else {
+            Stage::Quiet
+        };
+        self.stage
+    }
+
+    fn next(&mut self) -> Step {
+        if self.window_wanted {
+            self.stage = Stage::Window;
+            return Step::ShowWindow;
+        }
+        match self.waiting.pop_front() {
+            Some(request) => Step::Open(request),
+            None => {
+                self.stage = Stage::Quitting;
+                Step::Quit
+            }
+        }
+    }
+
+    /// It did not open: the window says why, before anything else.
+    fn failed(&mut self, request: OpenRequest) {
+        self.waiting.push_front(request);
+        self.window_wanted = true;
+    }
+
+    /// Asked for in the moment it takes to quit: true when a thread has to start again.
+    fn resume(&mut self) -> bool {
+        let more =
+            self.stage == Stage::Quitting && (self.window_wanted || !self.waiting.is_empty());
+        if more {
+            self.stage = Stage::Quiet;
+        }
+        more
+    }
 }
 
 #[derive(Default)]
@@ -30,30 +105,6 @@ impl OpenRequests {
     fn with<T>(&self, run: impl FnOnce(&mut Requests) -> T) -> T {
         run(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
-
-    /// True when the caller has to start the thread.
-    fn add(&self, id: String) -> bool {
-        self.with(|r| {
-            r.waiting.push_back(OpenRequest { id, error: None });
-            !std::mem::replace(&mut r.working, true)
-        })
-    }
-
-    fn next(&self) -> Option<OpenRequest> {
-        self.with(|r| {
-            let next = r.waiting.pop_front();
-            r.working = next.is_some();
-            next
-        })
-    }
-
-    /// Leaves it, first in line, for the window.
-    fn give_back(&self, request: OpenRequest) {
-        self.with(|r| {
-            r.waiting.push_front(request);
-            r.working = false;
-        });
-    }
 }
 
 /// The id after `--open`. Anything else on the command line is ignored.
@@ -62,61 +113,81 @@ pub fn from_args(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.next().filter(|id| !id.trim().is_empty())
 }
 
-fn has_window(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some()
-}
-
-/// A launcher that starts with `--open`, or that gets one while it has no window.
-pub fn open_without_window(app: &AppHandle, id: String) {
-    if app.state::<OpenRequests>().add(id) {
-        let app = app.clone();
-        std::thread::spawn(move || work(&app));
+/// The last step of starting: the window, or the account with no window. `notice` is what the person must read first.
+pub fn start(app: &AppHandle, id: Option<String>, notice: Option<Notice>) -> tauri::Result<()> {
+    if app.state::<OpenRequests>().with(|r| r.start(id)) == Stage::Window {
+        if let Some(notice) = notice {
+            window::show_warning_box_async(notice.title, notice.body);
+        }
+        window::create_main_window(app)?;
+        return Ok(());
     }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Waited for: the launcher quits by itself, and the message would go with it.
+        if let Some(notice) = notice {
+            window::show_warning_box(notice.title, &notice.body);
+        }
+        window::show_corrupt_notice_now(&app);
+        work(&app);
+    });
+    Ok(())
 }
 
 fn work(app: &AppHandle) {
     let requests = app.state::<OpenRequests>();
-    while let Some(mut request) = requests.next() {
-        if !has_window(app) {
-            request.error = accounts::open_and_stay(app, &request.id);
-            if request.error.is_none() {
-                continue;
+    loop {
+        match requests.with(Requests::next) {
+            Step::Open(mut request) => {
+                request.error = accounts::open_and_stay(app, &request.id);
+                if request.error.is_some() {
+                    requests.with(|r| r.failed(request));
+                }
             }
-            show_window(app);
+            Step::ShowWindow => {
+                if let Err(err) = window::create_main_window(app) {
+                    window::show_startup_error_box(&err.to_string());
+                    app.exit(1);
+                }
+                return;
+            }
+            Step::Quit => {
+                app.exit(0);
+                return;
+            }
         }
-        requests.give_back(request);
-        let _ = app.emit("launcher:open-request", ());
-        return;
-    }
-    // shortcut: a shortcut clicked in the few ms it takes to quit is lost; a click opens it again.
-    if !has_window(app) {
-        app.exit(0);
     }
 }
 
-fn show_window(app: &AppHandle) {
-    if let Err(err) = window::create_main_window(app) {
-        window::show_startup_error_box(&err.to_string());
-        app.exit(1);
+/// The event loop is about to end. True = not yet: another shortcut was clicked in the meantime.
+pub fn keep_running(app: &AppHandle) -> bool {
+    let more = app.state::<OpenRequests>().with(Requests::resume);
+    if more {
+        let app = app.clone();
+        // Not on this thread: WebView2 would wait for it forever.
+        std::thread::spawn(move || work(&app));
     }
+    more
+}
+
+/// True while the page still has accounts to open: the launcher does not close after the first one.
+pub fn has_more(app: &AppHandle) -> bool {
+    app.state::<OpenRequests>().with(|r| !r.waiting.is_empty())
 }
 
 /// Another launcher started and handed over its command line.
 pub fn second_launch(app: &AppHandle, args: Vec<String>) {
     let id = from_args(args);
-    if has_window(app) {
+    let asked = id.is_some();
+    let stage = app.state::<OpenRequests>().with(|r| {
+        r.add(id);
+        r.stage
+    });
+    if stage == Stage::Window {
         window::reveal_existing_window(app);
-        if let Some(id) = id {
-            app.state::<OpenRequests>()
-                .with(|r| r.waiting.push_back(OpenRequest { id, error: None }));
+        if asked {
             let _ = app.emit("launcher:open-request", ());
         }
-    } else if let Some(id) = id {
-        open_without_window(app, id);
-    } else {
-        // Not on this thread: WebView2 would wait for it forever.
-        let app = app.clone();
-        std::thread::spawn(move || show_window(&app));
     }
 }
 
@@ -154,22 +225,58 @@ mod tests {
         }
     }
 
+    fn request(id: &str) -> OpenRequest {
+        OpenRequest {
+            id: id.to_string(),
+            error: None,
+        }
+    }
+
     #[test]
-    fn one_thread_opens_them_in_order_and_a_failure_stays_for_the_window() {
-        let requests = OpenRequests::default();
-        assert!(requests.add("work".into()));
-        assert!(!requests.add("home".into()), "already working");
-        let mut first = requests.next().unwrap();
-        assert_eq!(first.id, "work");
+    fn accounts_open_in_order_and_then_it_quits() {
+        let mut r = Requests::default();
+        r.add(Some("home".into())); // during a startup message
+        assert_eq!(r.stage, Stage::Starting, "nothing runs before the config");
+        assert_eq!(r.start(Some("work".into())), Stage::Quiet);
+        assert_eq!(r.next(), Step::Open(request("work")));
+        assert_eq!(r.next(), Step::Open(request("home")));
+        assert_eq!(r.next(), Step::Quit);
+        assert!(!r.resume(), "nothing came meanwhile");
+        r.add(Some("work".into()));
+        assert!(r.resume(), "a shortcut clicked while it quits still opens");
+        assert!(!r.resume(), "only one thread");
+        assert_eq!(r.next(), Step::Open(request("work")));
+    }
+
+    #[test]
+    fn a_failure_goes_first_to_the_window_and_the_others_wait_there() {
+        let mut r = Requests::default();
+        r.start(Some("work".into()));
+        r.add(Some("home".into()));
+        let Step::Open(mut first) = r.next() else {
+            panic!("nothing to open")
+        };
         first.error = Some(ActionError::NoWindow);
-        requests.give_back(first.clone());
-        assert!(!requests.with(|r| r.working));
-        assert_eq!(requests.with(|r| r.waiting.pop_front()), Some(first));
-        assert_eq!(requests.next().unwrap().id, "home");
-        assert!(requests.next().is_none());
-        assert!(
-            requests.add("work".into()),
-            "a new thread after the last one ended"
-        );
+        r.failed(first.clone());
+        assert_eq!(r.next(), Step::ShowWindow);
+        assert_eq!(r.stage, Stage::Window);
+        assert_eq!(r.waiting, [first, request("home")]);
+    }
+
+    #[test]
+    fn a_plain_second_launch_gets_exactly_one_window() {
+        let mut r = Requests::default();
+        r.add(None); // during a startup message
+        assert_eq!(r.start(Some("work".into())), Stage::Window);
+        assert_eq!(r.waiting, [request("work")], "the page opens it");
+
+        let mut r = Requests::default();
+        r.start(Some("work".into()));
+        assert_eq!(r.next(), Step::Open(request("work")));
+        r.add(None);
+        r.add(None);
+        assert_eq!(r.next(), Step::ShowWindow);
+        assert_eq!(r.stage, Stage::Window);
+        assert!(!r.resume());
     }
 }

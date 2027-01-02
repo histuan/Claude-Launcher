@@ -17,7 +17,8 @@ use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
     DestinationList, EnumerableObjectCollection, FOLDERID_Desktop, ICustomDestinationList,
-    IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
+    IShellLinkW, SHGetKnownFolderPath, SetCurrentProcessExplicitAppUserModelID, ShellLink,
+    KF_FLAG_DEFAULT,
 };
 
 use crate::api::Account;
@@ -67,7 +68,7 @@ fn open_link(exe: &Path, id: &str, icon: &Path) -> Result<IShellLinkW> {
 
 /// Ids come from config.json, which anyone can edit: only a plain one goes on a command line.
 fn usable(account: &Account) -> bool {
-    store::is_main(account) || store::is_account_id(&account.id)
+    store::is_account_id(&account.id)
 }
 
 fn card_name(account: &Account) -> &str {
@@ -76,36 +77,73 @@ fn card_name(account: &Account) -> &str {
 
 // ---------- Taskbar list ----------
 
-/// What the list shows now, so it is only written when a card changed.
+type Items = Vec<(String, String)>;
+
+/// The list is only written when a card changed, by one thread at a time.
 #[derive(Default)]
-pub struct JumpList(Mutex<Vec<(String, String)>>);
+pub struct JumpList {
+    wanted: Mutex<Items>,
+    /// What Windows has. Locked while it is written.
+    shown: Mutex<Items>,
+}
+
+fn lock(items: &Mutex<Items>) -> std::sync::MutexGuard<'_, Items> {
+    items.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Windows joins the taskbar button and its list by this name; the installer puts the same one on the Start menu.
+/// Debug builds have neither.
+pub fn name_process(app_id: &str) {
+    if !cfg!(debug_assertions) {
+        let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id)) };
+    }
+}
 
 /// Debug builds leave it alone: Windows keeps one list per app id, and it would point to them.
 pub fn refresh_jump_list(app: &AppHandle, accounts: &[Account]) {
     if cfg!(debug_assertions) {
         return;
     }
-    let items: Vec<(String, String)> = accounts
+    let items: Items = accounts
         .iter()
         .filter(|a| usable(a))
         .map(|a| (a.id.clone(), card_name(a).to_string()))
         .collect();
     let state = app.state::<JumpList>();
-    let mut shown = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    if *shown == items {
+    if std::mem::replace(&mut *lock(&state.wanted), items.clone()) == items {
         return;
     }
-    shown.clone_from(&items);
-    let app_id = app.config().identifier.clone();
+    let app = app.clone();
     std::thread::spawn(move || {
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let written = Com::start().and_then(|_com| write_jump_list(&app_id, &exe, &items));
-        if let Err(err) = written {
-            eprintln!("Could not write the taskbar list: {err}");
-        }
+        let app_id = app.config().identifier.clone();
+        app.state::<JumpList>().bring_up_to_date(|items| {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            Com::start()
+                .and_then(|_com| write_jump_list(&app_id, &exe, items))
+                .map_err(|e| e.to_string())
+        });
     });
+}
+
+impl JumpList {
+    /// Always the newest items, even when an older thread gets here last.
+    fn bring_up_to_date(&self, write: impl FnOnce(&Items) -> std::result::Result<(), String>) {
+        let mut shown = lock(&self.shown);
+        let items = lock(&self.wanted).clone();
+        if *shown == items {
+            return;
+        }
+        match write(&items) {
+            Ok(()) => *shown = items,
+            Err(err) => {
+                eprintln!("Could not write the taskbar list: {err}");
+                let mut wanted = lock(&self.wanted);
+                if *wanted == items {
+                    wanted.clone_from(&shown); // tried again the next time the cards are read
+                }
+            }
+        }
+    }
 }
 
 fn write_jump_list(app_id: &str, exe: &Path, items: &[(String, String)]) -> Result<()> {
@@ -158,15 +196,24 @@ fn file_stem(name: &str) -> String {
         .to_string()
 }
 
-/// Never over a file that is already there.
-fn free_path(dir: &Path, stem: &str) -> PathBuf {
-    (1..)
-        .map(|n| match n {
-            1 => dir.join(format!("{stem}.lnk")),
-            n => dir.join(format!("{stem} ({n}).lnk")),
-        })
-        .find(|path| !path.exists())
-        .expect("some number is free")
+/// Never over a file that is already there: an empty one keeps the name until the shortcut is saved.
+fn reserve_path(dir: &Path, stem: &str) -> io::Result<PathBuf> {
+    for n in 1..1000 {
+        let path = dir.join(match n {
+            1 => format!("{stem}.lnk"),
+            n => format!("{stem} ({n}).lnk"),
+        });
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 /// An .ico with the card photo inside. Windows reads a PNG of up to 256 x 256 in it.
@@ -174,6 +221,7 @@ fn photo_icon(png: &[u8]) -> Option<Vec<u8>> {
     let size = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
     let (width, height) = (size(16)?, size(20)?);
     if !png.starts_with(b"\x89PNG\r\n\x1a\n")
+        || png.get(12..16) != Some(b"IHDR")
         || !(1..=256).contains(&width)
         || !(1..=256).contains(&height)
     {
@@ -192,16 +240,17 @@ fn write_photo_icon(photos_dir: &Path, account: &Account) -> Option<PathBuf> {
     let png = fs::read(photos_dir.join(store::photo_file_name(&account.id)?)).ok()?;
     account.photo.as_ref()?;
     let path = photos_dir.join(format!("{}.ico", account.id));
-    fs::write(&path, photo_icon(&png)?).ok()?;
+    store::write_bytes_atomic(&path, &photo_icon(&png)?).ok()?;
     Some(path)
 }
 
 fn save_shortcut(exe: &Path, account: &Account, icon: &Path, dir: &Path) -> Result<PathBuf> {
-    let path = free_path(dir, &file_stem(card_name(account)));
     let link = open_link(exe, &account.id, icon)?;
-    unsafe {
-        link.cast::<IPersistFile>()?
-            .Save(&HSTRING::from(path.as_path()), true)?;
+    let file = link.cast::<IPersistFile>()?;
+    let path = reserve_path(dir, &file_stem(card_name(account)))?;
+    if let Err(err) = unsafe { file.Save(&HSTRING::from(path.as_path()), true) } {
+        let _ = fs::remove_file(&path);
+        return Err(err);
     }
     Ok(path)
 }
@@ -287,6 +336,13 @@ mod tests {
     fn only_plain_ids_reach_a_command_line() {
         assert!(usable(&account("main", None)));
         assert!(usable(&account("work-2", Some("Work"))));
+        assert!(
+            !usable(&Account {
+                profile_dir: None,
+                ..account("a b", None)
+            }),
+            "the first card is no exception"
+        );
         for bad in [r#"x" --user-data-dir=C:\"#, "a b", "--open", ""] {
             assert!(!usable(&account(bad, Some("Work"))), "{bad}");
         }
@@ -330,6 +386,22 @@ mod tests {
             b"someone else's"
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_taskbar_list_ends_with_the_newest_cards_and_a_failure_is_tried_again() {
+        let items = |name: &str| vec![("work".to_string(), name.to_string())];
+        let list = JumpList::default();
+        *lock(&list.wanted) = items("Work");
+        list.bring_up_to_date(|_| Err("busy".to_string()));
+        assert_ne!(*lock(&list.wanted), items("Work"), "wanted again next time");
+
+        *lock(&list.wanted) = items("Office");
+        list.bring_up_to_date(|written| {
+            assert_eq!(*written, items("Office"));
+            Ok(())
+        });
+        list.bring_up_to_date(|_| panic!("an older thread has nothing left to write"));
     }
 
     /// Windows keeps the list under an app id of this test, which is removed at the end.
