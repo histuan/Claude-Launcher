@@ -32,6 +32,7 @@ export interface MountOptions {
   /** An account a shortcut asked for before the page opened. */
   openRequest?: OpenRequest;
   viewport?: { width: number; height: number };
+  language?: 'en' | 'pt';
   /** The tour was neither taken nor refused yet, so its offer is in the corner. */
   offerTour?: boolean;
 }
@@ -85,7 +86,7 @@ export async function mountLauncher(page: Page, options: MountOptions = {}): Pro
     });
   });
 
-  await page.goto(`${ORIGIN}/renderer/index.html`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${ORIGIN}/renderer/index.html?lang=${options.language ?? 'en'}`, { waitUntil: 'domcontentloaded' });
   await page.locator('.card').first().waitFor({ state: 'visible' });
   if (config.running.length > 0) {
     await page.locator('.card .running:not([hidden])').first().waitFor({ state: 'visible' });

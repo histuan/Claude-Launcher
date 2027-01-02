@@ -38,6 +38,7 @@ fn init_app(app: &mut tauri::App, started: Instant, updated_flag: bool) -> Resul
     let config_store = store::ConfigStore::load(data_dir).map_err(|e| e.to_string())?;
     let timings_log = log::TimingsLog::new(config_store.data_dir().join("sign-in-timings.log"));
     app.state::<window::WindowState>().record_config_loaded();
+    text::speak_portuguese(config_store.current().settings.language.is_portuguese());
 
     app.manage(config_store);
     app.manage(timings_log);
@@ -95,6 +96,7 @@ fn fail_startup(reason: &str) -> ! {
 
 fn main() {
     let started = Instant::now();
+    text::speak_portuguese(settings::Language::default().is_portuguese()); // until the settings are read
     let context = tauri::generate_context!();
     shortcuts::name_process(&context.config().identifier);
     let updates_state = updates::UpdatesState::from_args();

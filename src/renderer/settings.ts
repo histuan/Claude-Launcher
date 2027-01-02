@@ -2,7 +2,7 @@
 import type { LauncherApi, LauncherState } from '../core/api.js';
 import { DEFAULT_SETTINGS, shownTheme, THEMES, type Provider, type Settings } from '../core/settings.js';
 import { h } from './dom.js';
-import { strings } from './strings.js';
+import { language, strings } from './strings.js';
 
 const text = strings.settings;
 const systemLight = window.matchMedia('(prefers-color-scheme: light)');
@@ -35,6 +35,7 @@ export class SettingsPage {
   /** Also set from outside: the switch between the apps is on the main screen. */
   private settings: Settings;
   private atLogin = false;
+  private spoken: 'en' | 'pt' = language;
   /** Clicks on "Open when Windows starts" not saved yet. */
   private atLoginClicks = 0;
   private last: Promise<unknown> = Promise.resolve();
@@ -91,6 +92,9 @@ export class SettingsPage {
       const saved = await task().then(() => true, () => false);
       if (!saved) this.failed = true;
       this.waiting -= 1;
+      // The texts are read once, so another language is a new page. Nothing is waiting to be saved and nothing else is open.
+      // It takes the place of this one: the mouse's Back button must not bring the old language back.
+      if (this.waiting === 0 && this.spoken !== language) location.replace(`?lang=${this.spoken}${this.isOpen ? '&settings' : ''}`);
       if (this.waiting === 0 && this.failed) {
         this.failed = false;
         const focused = document.activeElement?.id;
@@ -112,6 +116,7 @@ export class SettingsPage {
       void applyTheme(this.api, this.settings).catch(() => undefined);
       try {
         const state = await this.api.settings!.set(change);
+        this.spoken = state.language ?? language;
         // The switch may have changed sides meanwhile: that is saved next.
         if (state.settings) this.settings = { ...state.settings, provider: this.settings.provider };
         this.changed(state);
@@ -143,8 +148,8 @@ export class SettingsPage {
     if (!await this.confirmReset()) return;
     // The side on screen stays, and the tour is not offered again.
     const { provider: _side, tourOffered: _tour, ...defaults } = DEFAULT_SETTINGS;
-    const saved = await this.set(defaults);
-    if (!saved || (this.atLogin && !await this.setAtLogin(false))) return;
+    // The settings last: another language draws the page again.
+    if ((this.atLogin && !await this.setAtLogin(false)) || !await this.set(defaults)) return;
     this.draw();
     this.page.querySelector<HTMLElement>('#setting-reset')?.focus();
   }
@@ -183,6 +188,7 @@ export class SettingsPage {
       h('h2', {}, text.appearance),
       themes,
       ...(s.provider === 'antigravity' ? [h('p', { class: 'hint' }, text.themeElsewhere)] : []),
+      row({ label: text.language, control: this.choice(s.language, text.languages, (language) => this.set({ language })) }, 'setting-language'),
       row({ label: text.privacy, hint: text.privacyHint, control: this.toggle(s.privacy, (privacy) => this.set({ privacy })) }, 'setting-privacy'),
       row({ label: text.greeting, control: this.choice(s.greeting, text.greetings, (greeting) => this.set({ greeting })) }, 'setting-greeting'),
       h('h2', {}, text.opening),

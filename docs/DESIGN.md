@@ -115,7 +115,7 @@ dialog over that screen.
 - Dark warm greys by default, one clay accent, no gradients. Light and Graphite are the same roles in other values.
 - Serif for names and titles, sans for everything you read or click.
 - Flat surfaces with 1px borders; the only shadow is the floating card menu.
-- Short plain English; every text lives in `src/renderer/strings.ts`.
+- Short plain English; every text lives in `src/renderer/strings.ts`, and in Portuguese in `src/renderer/strings.pt.ts`.
 
 ## Colors
 

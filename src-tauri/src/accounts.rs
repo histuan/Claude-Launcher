@@ -29,6 +29,7 @@ use crate::shortcuts;
 use crate::sign_in::{self, Action};
 use crate::signed_in::{CardChecks, SignedInDeps, SignedInTracker};
 use crate::store::{self, ClaudeCheck, ConfigStore, LauncherConfig};
+use crate::text;
 use crate::window;
 
 const SELF_CHECK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -549,6 +550,7 @@ pub fn build_state(
             .try_state::<sign_in::SignInManager>()
             .and_then(|s| s.current_status()),
         version: app.package_info().version.to_string(),
+        language: text::page_language(),
         settings,
     }
 }
@@ -933,6 +935,7 @@ pub fn set_settings(
             next
         })
         .map_err(|e| e.to_string())?;
+    text::speak_portuguese(cfg.settings.language.is_portuguese());
     Ok(build_state(&app, &store, &accounts, &cfg))
 }
 

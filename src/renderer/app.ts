@@ -17,7 +17,7 @@ import type { Provider } from '../core/settings.js';
 import { AppSwitch } from './appSwitch.js';
 import { h } from './dom.js';
 import { applyTheme, SettingsPage } from './settings.js';
-import { strings } from './strings.js';
+import { LOCALE, strings } from './strings.js';
 import { Tour, type TourStep } from './tour.js';
 import { releaseList } from './whatsNew.js';
 
@@ -81,10 +81,13 @@ function saveLastGreeting(template: string): void {
   }
 }
 
+/** The name in the greeting. A language without a word for "no name" leaves it out, with the comma before it. */
+const greetedName = (): string => (state.settings?.privacy ? '' : state.greetingName ?? state.defaultName) || strings.greetingNoName;
+
 function renderGreetingText(): void {
   if (!greetingTemplate) return;
   const { prefix, suffix } = splitGreeting(greetingTemplate);
-  byId('greeting-text').textContent = prefix;
+  byId('greeting-text').textContent = greetedName() ? prefix : prefix.replace(/[,:]? $/, '');
   byId('greeting-suffix').textContent = suffix;
 }
 
@@ -107,11 +110,12 @@ function useState(next: LauncherState): void {
 }
 
 function renderName(): void {
+  renderGreetingText();
+  const name = greetedName();
   if (state.settings?.privacy) { // not editable: the field would show the name
-    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, strings.greetingNoName));
+    byId('name-wrap').replaceChildren(h('span', { class: 'name clip private' }, name));
     return;
   }
-  const name = state.greetingName ?? (state.defaultName || strings.greetingNoName);
   const label = h('span', {
     class: 'name clip', role: 'button', tabindex: '0', title: strings.editName, 'data-default-title': strings.editName,
   }, name);
@@ -120,7 +124,7 @@ function renderName(): void {
   label.addEventListener('click', editName);
   label.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editName(); } });
   pencil.addEventListener('click', editName);
-  byId('name-wrap').replaceChildren(label, pencil);
+  byId('name-wrap').replaceChildren(...(name ? [label] : []), pencil);
 }
 
 /** Enter or leaving the field saves, Esc cancels, an empty field restores the Windows name. */
@@ -135,7 +139,7 @@ function editName(): void {
     done = true;
     if (save) useState(await api.setGreetingName(input.value));
     renderName();
-    byId('name-wrap').querySelector<HTMLElement>('.name')?.focus();
+    byId('name-wrap').querySelector<HTMLElement>('.name, .pencil')?.focus();
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void finish(true);
@@ -805,7 +809,7 @@ let importFiles: MemoryFile[] | null = null;
 let importLimit = MAX_MEMORY_CHARS;
 let importTarget: Account | null = null;
 
-const characters = (n: number): string => n.toLocaleString('en');
+const characters = (n: number): string => n.toLocaleString(LOCALE);
 
 function copyTip(): string {
   return zipFiles
@@ -1111,7 +1115,7 @@ async function loadMemoryFile(file: File): Promise<void> {
   } else if (/\.(txt|md)$/i.test(file.name)) {
     // A UTF-8 character is at most 4 bytes: a bigger file cannot fit the limit.
     if (file.size > MAX_MEMORY_CHARS * 4) {
-      memoriesError.textContent = strings.memories.pastedTooLong(`more than ${characters(MAX_MEMORY_CHARS)}`);
+      memoriesError.textContent = strings.memories.pastedTooLong(strings.memories.moreThan(characters(MAX_MEMORY_CHARS)));
       return;
     }
     leaveZip();
@@ -1437,6 +1441,7 @@ function showUpdate(status: UpdateStatus): void {
   }
   if (status.phase === 'available') {
     updateOffer = status.version;
+    updateDeferred ||= status.deferred === true;
     // After Later the corner link is enough. Never on top of another dialog: it waits until that one is closed.
     if (updateDeferred && !updateDialog.open) return renderUpdateLink();
     if (!updateDialog.open && document.querySelector('dialog[open]')) {
@@ -1586,6 +1591,7 @@ async function offerTour(updated: boolean): Promise<void> {
 
 // ---------- Start ----------
 
+document.documentElement.lang = LOCALE;
 document.title = strings.appName;
 byId('app-name').textContent = strings.appName;
 byId('cards').setAttribute('aria-label', strings.accounts);
@@ -1663,6 +1669,10 @@ if (state.settings && api.settings) {
   });
   // Before the cards are shown: the window is still hidden, so the first thing on screen has the right colours.
   await applyTheme(api, state.settings).catch(() => undefined);
+  if (new URLSearchParams(location.search).has('settings')) { // drawn again in another language, from the settings
+    openSettings();
+    byId('setting-language').focus();
+  }
 }
 updateGreetingForTime();
 renderName();

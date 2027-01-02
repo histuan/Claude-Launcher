@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -110,6 +111,18 @@ pub fn start_check(app: &AppHandle) {
     let _ = std::thread::Builder::new()
         .name("update-check".to_string())
         .spawn(move || app.state::<Updates>().start());
+}
+
+/// The page that knew about the version on offer is gone.
+pub fn tell_again(app: &AppHandle) {
+    let updates = app.state::<Updates>();
+    if let Some(version) = updates.offered() {
+        let deferred = updates.is_deferred();
+        let _ = app.emit(
+            "launcher:update",
+            json!({ "phase": "available", "version": version, "deferred": deferred }),
+        );
+    }
 }
 
 /// The reason goes to stderr only: it can carry addresses and folders.

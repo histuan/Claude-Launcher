@@ -1,4 +1,4 @@
-// Every user-facing text lives here, so other languages can be added later.
+// Every user-facing text lives here, in English; strings.pt.ts has the same keys in Portuguese.
 import type { ActionError, OpenAt, StartStep } from '../core/api.js';
 import type { AgoUnit, CardBadge, CardColor, CardStatus } from '../core/card.js';
 import type { DetailsError } from '../core/details.js';
@@ -6,12 +6,13 @@ import { MAX_MEMORY_CHARS, type MemoryTextError } from '../core/memories.js';
 import type { MemoryZipError } from '../core/memoryZip.js';
 import type { DiagnosticsText } from '../core/diagnostics.js';
 import type { GreetingSlot } from '../core/greeting.js';
-import type { Settings, Theme } from '../core/settings.js';
+import type { Language, Settings, Theme } from '../core/settings.js';
+import { portuguese } from './strings.pt.js';
 
 const MEMORY_LIMIT = MAX_MEMORY_CHARS.toLocaleString('en');
 const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 
-export const strings = {
+const english = {
   appName: 'Multi-Account Launcher for AI',
   /** First template in each slot is the classic line (weighted higher and used when varied greetings are off). */
   greetings: {
@@ -116,6 +117,8 @@ export const strings = {
     themes: { system: 'System', light: 'Light', warm: 'Warm dark', graphite: 'Graphite' } satisfies Record<Theme, string>,
     /** Under the themes, while the Antigravity side is on. */
     themeElsewhere: 'For the Claude side. Antigravity has a look of its own.',
+    language: 'Language',
+    languages: { system: 'Same as Windows', en: 'English', pt: 'Português (Brasil)' } satisfies Record<Language, string>,
     privacy: 'Privacy mode',
     privacyHint: 'Hides e-mails, photos, real names and your name in the greeting',
     greeting: 'Greeting',
@@ -171,7 +174,7 @@ export const strings = {
         text: 'A blank Claude window opens for you to sign in. Your main Claude closes for a moment and comes back.',
       },
       addAntigravity: { title: 'Another account', text: 'The new card opens an Antigravity window of its own, where you sign in.' },
-      settings: { title: 'Settings', text: 'Themes, privacy mode, what happens after an account opens, and this tour again.' },
+      settings: { title: 'Settings', text: 'Themes, language, privacy mode, what happens after an account opens, and this tour again.' },
       corner: { title: 'What’s new', text: 'What changed in each version. “Copy diagnostics” gathers what a problem report needs.' },
     },
   },
@@ -443,6 +446,7 @@ export const strings = {
     errors: {
       empty: 'Paste the memories first, or drop the exported .zip.',
     } satisfies Record<Exclude<MemoryTextError, 'tooLong'>, string>, // tooLong: pastedTooLong below
+    moreThan: (chars: string) => `more than ${chars}`,
     /** Pasted text (or a .txt / .md file) cannot be split by file: nothing is cut. */
     pastedTooLong: (chars: string) => `This text has ${chars} characters, over the limit of ${MEMORY_LIMIT}. `
       + 'Nothing was cut: drop the exported .zip instead (it is imported in parts, by whole files), or shorten the text.',
@@ -515,31 +519,6 @@ export const strings = {
     link: 'Copy diagnostics',
     copied: 'Copied',
     failed: 'Could not copy',
-    report: {
-      title: 'Multi-Account Launcher for AI — diagnostics',
-      created: 'Created',
-      launcher: 'Launcher',
-      claude: 'Claude',
-      unknown: 'not found',
-      windows: 'Windows',
-      accounts: (count: number, signedIn: number) => `Accounts: ${count} (${signedIn} signed in)`,
-      states: { signedIn: 'signed in', signedOut: 'not signed in', checking: 'checking', unknown: 'unknown' },
-      running: 'running',
-      paths: 'Paths',
-      claudeExe: 'Claude.exe',
-      mainProfile: 'Main profile',
-      extraProfiles: 'Other profiles',
-      logFile: 'Log',
-      notCached: 'not known yet',
-      logTail: (lines: number) => `Last ${lines} lines of sign-in-timings.log`,
-      emptyLog: '(empty)',
-      selfCheck: 'Claude check',
-      checkOk: (claude: string) => `ok (Claude ${claude})`,
-      checkFailed: (claude: string, failed: string) => `failed: ${failed} (Claude ${claude})`,
-      checkNotRun: 'not run yet',
-      unsure: 'Sign-in detection: unsure (every signed-in card read as signed out after a Claude update)',
-      simulated: 'Simulated Claude change: yes',
-    } satisfies DiagnosticsText,
   },
   photo: {
     failed: {
@@ -548,3 +527,43 @@ export const strings = {
     },
   },
 } as const;
+
+/** In English in every language: it goes into a problem report. */
+export const diagnosticsReport = {
+  title: 'Multi-Account Launcher for AI — diagnostics',
+  created: 'Created',
+  launcher: 'Launcher',
+  claude: 'Claude',
+  unknown: 'not found',
+  windows: 'Windows',
+  accounts: (count: number, signedIn: number) => `Accounts: ${count} (${signedIn} signed in)`,
+  states: { signedIn: 'signed in', signedOut: 'not signed in', checking: 'checking', unknown: 'unknown' },
+  running: 'running',
+  paths: 'Paths',
+  claudeExe: 'Claude.exe',
+  mainProfile: 'Main profile',
+  extraProfiles: 'Other profiles',
+  logFile: 'Log',
+  notCached: 'not known yet',
+  logTail: (lines: number) => `Last ${lines} lines of sign-in-timings.log`,
+  emptyLog: '(empty)',
+  selfCheck: 'Claude check',
+  checkOk: (claude: string) => `ok (Claude ${claude})`,
+  checkFailed: (claude: string, failed: string) => `failed: ${failed} (Claude ${claude})`,
+  checkNotRun: 'not run yet',
+  unsure: 'Sign-in detection: unsure (every signed-in card read as signed out after a Claude update)',
+  simulated: 'Simulated Claude change: yes',
+} satisfies DiagnosticsText;
+
+type Text<T> = T extends string ? string
+  : T extends (...args: infer A) => string ? (...args: A) => string
+    : T extends readonly unknown[] ? readonly string[]
+      : { readonly [K in keyof T]: Text<T[K]> };
+export type Strings = Text<typeof english>;
+
+/** The shell puts the language in the page's address (`?lang=pt`), so the first text drawn is already the right one. */
+export const language: 'en' | 'pt' = new URLSearchParams(globalThis.location?.search ?? '').get('lang') === 'pt' ? 'pt' : 'en';
+export const LOCALE = { en: 'en', pt: 'pt-BR' }[language];
+export const strings: Strings = language === 'pt' ? portuguese : english;
+/** Both, for the tests. */
+export const tables = { english: english as Strings, portuguese };

@@ -46,7 +46,10 @@ same folders as 1.0.x (`%APPDATA%\claude-launcher`, `%LOCALAPPDATA%\ClaudeLaunch
 workflow publish it. The first-run tour (`src/renderer/tour.ts`, `src/core/tour.ts`) is the first feature on top of it: to
 test it, open the launcher with a new config, or Settings → Help → Take the tour. The cards also say
 how long ago each account was opened and when its Claude runs without a window: close a Claude window to the tray and wait
-about ten seconds. Debug builds keep `claude-launcher-tauri-dev` in both places. Works on Windows 10 and 11 (Windows 10
+about ten seconds. Settings → Language changes the whole interface to Portuguese (Brazil) at once: the page is loaded again
+with `?lang=pt`, which picks `strings.pt.ts`. "Same as Windows" is the default, except in debug builds, which start in
+English so that the compiled-app tests read the same words on every PC. The version history and the diagnostics stay in
+English. Debug builds keep `claude-launcher-tauri-dev` in both places. Works on Windows 10 and 11 (Windows 10
 confirmed by users); e-mail and Google sign-in both tested. Roadmap and release order:
 [`PHASES.md`](./PHASES.md) → "After v1.0". Ideas, verdicts and what was decided against:
 [`IDEAS.md`](./IDEAS.md).

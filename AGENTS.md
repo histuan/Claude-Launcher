@@ -145,7 +145,7 @@ Mistakes that already happened here. Propose new lines in the report; I approve 
 - **Architecture:** `src/core/` (pure logic); `src/main/` (Electron main + `preload.cts` CJS); `src/main/system/` (only
   place touching Windows, injectable for mocks); `src/renderer/` (`contextIsolation`, `tauriBridge.ts` typed
   `window.launcher` loaded before `app.js` in `out/web/`; **all user-facing texts** in `src/renderer/strings.ts`,
-  English); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command
+  English, and `strings.pt.ts`, Portuguese: a new text goes in both); `src-tauri/` (Tauri 2 Rust shell, `store.rs` config/photos, per-feature command
   modules). Config JSON in `%APPDATA%\claude-launcher`, shared with 1.0.x; debug builds use
   `%APPDATA%\claude-launcher-tauri-dev`.
 

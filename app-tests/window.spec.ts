@@ -119,7 +119,7 @@ test.describe('Real Tauri app: window behaviour, notices, log and Copy diagnosti
     const errors = trackPageErrors(app.page);
     try {
       const initialUrl = app.page.url();
-      expect(initialUrl).toBe('http://tauri.localhost/renderer/index.html');
+      expect(initialUrl).toBe('http://tauri.localhost/renderer/index.html?lang=en');
 
       // Plant a sentinel on window so any reload or navigation is caught immediately.
       await app.page.evaluate(() => {

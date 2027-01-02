@@ -29,7 +29,7 @@ export type SignInStatus =
 /** Self-update (Phase 5.2), sent from the main process to the window. */
 export type UpdateStatus =
   /** A newer release: "Version X is available. Install now?" (What's new / Later / Install). */
-  | { phase: 'available'; version: string }
+  | { phase: 'available'; version: string; /** Later was chosen before the page was drawn again. */ deferred?: boolean }
   | { phase: 'downloading'; version: string; percent: number }
   /** Downloaded: the launcher closes, installs silently and opens again. */
   | { phase: 'installing'; version: string }
@@ -66,6 +66,8 @@ export interface LauncherState {
   version: string;
   /** 1.2.0. Absent in a shell without settings: the gear button is not shown. */
   settings?: Settings;
+  /** 1.8.0: what the "system" language comes to. Absent in a shell with English only. */
+  language?: 'en' | 'pt';
 }
 
 /** Add account (new card, created when the sign-in succeeds) or Sign in on an existing card. */
